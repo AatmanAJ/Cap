@@ -5,7 +5,7 @@ Native Android app for Cap, written in Kotlin and Jetpack Compose. This is the s
 ## Layout
 
 - `capkit/` is a plain Kotlin module on the JVM with no Android imports, the counterpart of the Foundation-only CapKit Swift package. Its tests run without an emulator.
-- `media/` is an Android library, `so.cap.media`, for everything that touches codecs. It holds the H.264 and AAC encoder wrappers and the fragmented MP4 writer that turns encoded samples into the `init.mp4` and numbered `.m4s` segments the Cap server takes a recording as.
+- `media/` is an Android library, `so.cap.media`, for everything that touches codecs. `SegmentWriter` owns an H.264 and an AAC encoder and a fragmented MP4 writer per track, and turns frames drawn into its input surface and 48 kHz mono PCM into the `init.mp4` and numbered `.m4s` segments the Cap server takes a recording as. It names the files as the iOS recorder does (`video_init.mp4`, `video_000001.m4s`) and reports each one, with its index and duration, on its own thread.
 - `app/` is the Android application, `so.cap.mobile`. For now it is one Compose activity that shows a blank screen titled "Cap".
 - `gradle/libs.versions.toml` is the one place versions are pinned. The Gradle wrapper is checked in with its distribution checksum.
 
