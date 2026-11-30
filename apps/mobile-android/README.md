@@ -5,6 +5,7 @@ Native Android app for Cap, written in Kotlin and Jetpack Compose. This is the s
 ## Layout
 
 - `capkit/` is a plain Kotlin module on the JVM with no Android imports, the counterpart of the Foundation-only CapKit Swift package. Its tests run without an emulator.
+- `media/` is an Android library, `so.cap.media`, for everything that touches codecs. It holds the fragmented MP4 writer that turns encoded samples into the `init.mp4` and numbered `.m4s` segments the Cap server takes a recording as.
 - `app/` is the Android application, `so.cap.mobile`. For now it is one Compose activity that shows a blank screen titled "Cap".
 - `gradle/libs.versions.toml` is the one place versions are pinned. The Gradle wrapper is checked in with its distribution checksum.
 
@@ -25,9 +26,15 @@ Run the checks from this directory. This is also what CI runs, apart from the de
 ./gradlew spotlessCheck :capkit:test :app:lintDebug :app:assembleDebug :app:assembleRelease
 ```
 
+The `media` module has its own checks:
+
+```sh
+./gradlew :media:lintDebug :media:testDebugUnitTest
+```
+
 - `spotlessCheck` checks Kotlin sources and Gradle scripts against ktfmt in the kotlinlang style. `./gradlew spotlessApply` rewrites them.
-- Kotlin warnings fail the build in both modules.
-- Android Lint treats warnings as errors. `app/lint-baseline.xml` is empty and should stay empty.
+- Kotlin warnings fail the build in every module.
+- Android Lint treats warnings as errors. `app/lint-baseline.xml` and `media/lint-baseline.xml` are empty and should stay empty.
 
 ## Run on an emulator
 
