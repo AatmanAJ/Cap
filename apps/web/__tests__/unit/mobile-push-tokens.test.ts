@@ -237,4 +237,124 @@ describe("mobile push tokens", () => {
 		expect(sql).toContain("`mobile_push_tokens`.`userId` = ?");
 		expect(params).toEqual([token.toLowerCase(), "user"]);
 	});
+
+	const fcmToken = `dQw4w9WgXcQ_-AbCdEfGhIj:APA91b${"Zk3_-Qx7".repeat(16)}`;
+
+	it("writes an iPhone registration exactly as it did before providers", async () => {
+		expect(
+			(await post("user/push-tokens", { token, environment: "production" }))
+				.status,
+		).toBe(200);
+		expect(mocks.inserts[0]?.values).toEqual({
+			id: expect.any(String),
+			userId: "user",
+			token: token.toLowerCase(),
+			sessionHash,
+			environment: "production",
+		});
+		expect(mocks.inserts[0]?.onDuplicate).toEqual({
+			set: { userId: "user", sessionHash, environment: "production" },
+		});
+	});
+
+	it("accepts an iPhone registration that names its provider", async () => {
+		expect(
+			(
+				await post("user/push-tokens", {
+					provider: "apns",
+					token,
+					environment: "sandbox",
+				})
+			).status,
+		).toBe(200);
+		expect(mocks.inserts[0]?.values).toEqual({
+			id: expect.any(String),
+			userId: "user",
+			token: token.toLowerCase(),
+			sessionHash,
+			environment: "sandbox",
+		});
+	});
+
+	it("registers an FCM token as it was sent, with no environment", async () => {
+		const response = await post("user/push-tokens", {
+			provider: "fcm",
+			token: fcmToken,
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true });
+		expect(mocks.inserts).toHaveLength(1);
+		expect(mocks.inserts[0]?.values).toEqual({
+			id: expect.any(String),
+			userId: "user",
+			token: fcmToken,
+			sessionHash,
+			provider: "fcm",
+			environment: null,
+		});
+		expect(mocks.inserts[0]?.onDuplicate).toEqual({
+			set: { userId: "user", sessionHash, provider: "fcm", environment: null },
+		});
+	});
+
+	it("accepts FCM tokens from an installation ID's length up to the column's", async () => {
+		for (const accepted of ["c".repeat(22), `${"a:B_-".repeat(102)}zz`]) {
+			expect(
+				(await post("user/push-tokens", { provider: "fcm", token: accepted }))
+					.status,
+			).toBe(200);
+		}
+		expect(mocks.inserts.map((insert) => insert.values.token)).toEqual([
+			"c".repeat(22),
+			`${"a:B_-".repeat(102)}zz`,
+		]);
+	});
+
+	it("rejects malformed FCM registrations", async () => {
+		const rejected: unknown[] = [
+			{ provider: "fcm" },
+			{ provider: "fcm", token: "" },
+			{ provider: "fcm", token: "c".repeat(21) },
+			{ provider: "fcm", token: "c".repeat(513) },
+			{ provider: "fcm", token: `${fcmToken} ` },
+			{ provider: "fcm", token: `${fcmToken}\n` },
+			{ provider: "fcm", token: `${fcmToken}é` },
+			{ provider: "fcm", token },
+			{ provider: "fcm", token, environment: "production" },
+			{ provider: "wns", token, environment: "production" },
+			{ token: fcmToken, environment: "production" },
+		];
+		for (const body of rejected) {
+			expect((await post("user/push-tokens", body)).status).toBe(400);
+		}
+		expect(mocks.inserts).toHaveLength(0);
+	});
+
+	it("removes an FCM token without changing its case", async () => {
+		expect(
+			(
+				await post("user/push-tokens/remove", {
+					provider: "fcm",
+					token: fcmToken,
+				})
+			).status,
+		).toBe(200);
+		expect(mocks.deletes).toHaveLength(1);
+		const { sql, params } = query(mocks.deletes[0]);
+		expect(sql).toContain("`mobile_push_tokens`.`token` = ?");
+		expect(sql).toContain("`mobile_push_tokens`.`userId` = ?");
+		expect(params).toEqual([fcmToken, "user"]);
+	});
+
+	it("rejects a removal for an unknown provider or an overlong token", async () => {
+		expect(
+			(await post("user/push-tokens/remove", { provider: "wns", token }))
+				.status,
+		).toBe(400);
+		expect(
+			(await post("user/push-tokens/remove", { token: "c".repeat(513) }))
+				.status,
+		).toBe(400);
+		expect(mocks.deletes).toHaveLength(0);
+	});
 });

@@ -198,13 +198,31 @@ export const MobileNotificationPreferencesInput = Schema.Struct({
 	reactions: Schema.optional(Schema.Boolean),
 });
 
-export const MobilePushTokenInput = Schema.Struct({
-	token: Schema.String.pipe(Schema.pattern(/^[0-9a-fA-F]{32,200}$/)),
-	environment: Schema.Literal("sandbox", "production"),
-});
+const apnsDeviceToken = /^[0-9a-fA-F]{32,200}$/;
+// Firebase documents no format or length for a registration token and says not to truncate one, so
+// this only keeps out whitespace and bounds the length: 22 is a Firebase installation ID, which FCM
+// also accepts as a token, and 512 is the column. A string shaped like an APNs token is refused so
+// that no string is valid for both providers and a row in the shared unique token column never has
+// to change provider.
+const FcmRegistrationToken = Schema.String.pipe(
+	Schema.pattern(/^[\x21-\x7e]{22,512}$/),
+	Schema.filter((token) => !apnsDeviceToken.test(token)),
+);
+export const MobilePushTokenInput = Schema.Union(
+	Schema.Struct({
+		provider: Schema.Literal("fcm"),
+		token: FcmRegistrationToken,
+	}),
+	Schema.Struct({
+		provider: Schema.optional(Schema.Literal("apns")),
+		token: Schema.String.pipe(Schema.pattern(apnsDeviceToken)),
+		environment: Schema.Literal("sandbox", "production"),
+	}),
+);
 
 export const MobilePushTokenRemoveInput = Schema.Struct({
-	token: Schema.String.pipe(Schema.maxLength(200)),
+	provider: Schema.optional(Schema.Literal("apns", "fcm")),
+	token: Schema.String.pipe(Schema.maxLength(512)),
 });
 
 export const mobileEventBatchLimit = 50;
