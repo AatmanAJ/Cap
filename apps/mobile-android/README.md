@@ -5,7 +5,7 @@ Native Android app for Cap, written in Kotlin and Jetpack Compose. This is the s
 ## Layout
 
 - `capkit/` is a plain Kotlin module on the JVM with no Android imports, the counterpart of the Foundation-only CapKit Swift package. Its tests run without an emulator.
-- `media/` is an Android library, `so.cap.media`, for everything that touches codecs. It holds the fragmented MP4 writer that turns encoded samples into the `init.mp4` and numbered `.m4s` segments the Cap server takes a recording as.
+- `media/` is an Android library, `so.cap.media`, for everything that touches codecs. It holds the H.264 encoder wrapper and the fragmented MP4 writer that turns encoded samples into the `init.mp4` and numbered `.m4s` segments the Cap server takes a recording as.
 - `app/` is the Android application, `so.cap.mobile`. For now it is one Compose activity that shows a blank screen titled "Cap".
 - `gradle/libs.versions.toml` is the one place versions are pinned. The Gradle wrapper is checked in with its distribution checksum.
 
@@ -26,10 +26,11 @@ Run the checks from this directory. This is also what CI runs, apart from the de
 ./gradlew spotlessCheck :capkit:test :app:lintDebug :app:assembleDebug :app:assembleRelease
 ```
 
-The `media` module has its own checks:
+The `media` module has its own checks. The last one drives real encoders, so it needs a running emulator or a connected device:
 
 ```sh
 ./gradlew :media:lintDebug :media:testDebugUnitTest
+./gradlew :media:connectedDebugAndroidTest
 ```
 
 - `spotlessCheck` checks Kotlin sources and Gradle scripts against ktfmt in the kotlinlang style. `./gradlew spotlessApply` rewrites them.
@@ -60,6 +61,7 @@ Read from each artefact's published POM on 30 November 2026.
 | Shipped in the app | Jetpack Compose (BOM 2026.11.01, Material 3 1.5.0), AndroidX Activity Compose 1.13.0 and what they bring in: 100 artefacts on the release runtime classpath, all AndroidX, Kotlin and kotlinx libraries apart from JSpecify, JetBrains annotations and Guava's ListenableFuture | Apache 2.0 for all 100. 99 state it in their own POM; `com.google.guava:listenablefuture:1.0` states none and inherits it from `guava-parent` |
 | Tests only | JUnit 4.13.2 | Eclipse Public License 1.0 |
 | Tests only | Hamcrest core 1.3, brought in by JUnit | New BSD, stated in `hamcrest-parent` |
+| Tests only | AndroidX Test runner 1.7.0 for the `media` module's instrumented tests, and what it brings in: AndroidX Test monitor 1.8.0, AndroidX Test services storage 1.6.0, AndroidX Tracing 1.1.0 | Apache 2.0, stated in each POM |
 | Build | Android Gradle plugin 9.5.3 | Apache 2.0 |
 | Build | Kotlin Gradle plugin and Compose compiler plugin 2.4.21 | Apache 2.0 |
 | Build | Spotless Gradle plugin 8.12.0, ktfmt 0.64 | Apache 2.0 |
