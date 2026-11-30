@@ -3466,7 +3466,7 @@ const createUpload = Effect.fn("Mobile.createUpload")(function* (
 				fields: {
 					"Content-Type": screenshotContentType,
 					"x-amz-meta-userid": user.id,
-					"x-amz-meta-source": "cap-mobile-ios",
+					"x-amz-meta-source": `cap-mobile-${input.platform ?? "ios"}`,
 				},
 			},
 		);
@@ -3509,7 +3509,7 @@ const createUpload = Effect.fn("Mobile.createUpload")(function* (
 		fields: {
 			"Content-Type": storedContentType,
 			"x-amz-meta-userid": user.id,
-			"x-amz-meta-source": "cap-mobile-ios",
+			"x-amz-meta-source": `cap-mobile-${input.platform ?? "ios"}`,
 		},
 	});
 	return {

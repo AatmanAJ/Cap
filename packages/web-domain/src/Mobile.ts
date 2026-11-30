@@ -620,6 +620,7 @@ export const MobileUploadCreateInput = Schema.Struct({
 	width: Schema.optional(Schema.Number),
 	height: Schema.optional(Schema.Number),
 	fps: Schema.optional(Schema.Number),
+	platform: Schema.optional(MobilePlatform),
 });
 
 export const MobileUploadCreateResponse = Schema.Struct({

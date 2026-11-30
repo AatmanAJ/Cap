@@ -150,12 +150,21 @@ vi.mock("@/lib/server", async () => {
 
 const { POST } = await import("@/app/api/mobile/[...route]/route");
 
-function createUpload(fileName: string, contentType: string) {
+function createUpload(
+	fileName: string,
+	contentType: string,
+	platform?: string,
+) {
 	return POST(
 		new Request("http://localhost/api/mobile/uploads", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ fileName, contentType, contentLength: 1024 }),
+			body: JSON.stringify({
+				fileName,
+				contentType,
+				contentLength: 1024,
+				platform,
+			}),
 		}),
 	);
 }
@@ -210,6 +219,36 @@ describe("POST /api/mobile/uploads", () => {
 			);
 		},
 	);
+
+	it.each([
+		["Clip.mp4", "video/mp4", undefined, "cap-mobile-ios"],
+		["Screen.png", "image/png", undefined, "cap-mobile-ios"],
+		["Clip.mp4", "video/mp4", "ios", "cap-mobile-ios"],
+		["Clip.mp4", "video/mp4", "android", "cap-mobile-android"],
+		["Screen.png", "image/png", "android", "cap-mobile-android"],
+	])(
+		"tags %s sent as %s from platform %s with the source %s",
+		async (fileName, contentType, platform, source) => {
+			const response = await createUpload(fileName, contentType, platform);
+
+			expect(response.status).toBe(200);
+			const body = await response.json();
+			expect(mocks.createUploadTarget).toHaveBeenCalledWith(
+				body.rawFileKey,
+				expect.objectContaining({
+					fields: expect.objectContaining({ "x-amz-meta-source": source }),
+				}),
+			);
+		},
+	);
+
+	it("refuses an upload from a platform it does not know", async () => {
+		const response = await createUpload("Clip.mp4", "video/mp4", "windows");
+
+		expect(response.status).toBe(400);
+		expect(mocks.createVideo).not.toHaveBeenCalled();
+		expect(mocks.createUploadTarget).not.toHaveBeenCalled();
+	});
 
 	it.each([
 		["page.html", "text/html"],
