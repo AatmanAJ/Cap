@@ -47,7 +47,6 @@ import so.cap.mobile.features.cap.LocalPictureInPicture
 import so.cap.mobile.features.cap.PictureInPicture
 import so.cap.mobile.features.cap.PictureInPictureContent
 import so.cap.mobile.features.cap.PictureInPictureParamsEffect
-import so.cap.mobile.features.settings.SettingsScreen
 
 class MainActivity : ComponentActivity() {
     private val services
@@ -208,13 +207,9 @@ private fun Root(
                             capModels = capModels,
                             shareLink = model.pendingShareLink,
                             onShareLinkOpened = { model.pendingShareLink = null },
-                            settings = {
-                                SettingsScreen(
-                                    version,
-                                    model.isSigningOut,
-                                    onSignOut = { model.signOut() },
-                                )
-                            },
+                            version = version,
+                            signingOut = model.isSigningOut,
+                            onSignOut = { model.signOut() },
                         )
                     }
         }
