@@ -34,6 +34,7 @@ import so.cap.kit.CommentThread
 import so.cap.kit.CommentThreads
 import so.cap.kit.SafeUrl
 import so.cap.kit.ShareTarget
+import so.cap.kit.TimelineMarker
 import so.cap.kit.TranscriptCue
 import so.cap.kit.TranscriptionStatus
 import so.cap.kit.WebVtt
@@ -426,6 +427,16 @@ class CapDetailModel(
             }
             .take(MAX_BURSTS_PER_STEP)
             .forEach { burst(it.content) }
+    }
+
+    fun markerSelected(marker: TimelineMarker) {
+        if (!commentsEnabled) return
+        val first =
+            detail?.comments?.firstOrNull {
+                it.type == CommentKind.TEXT && it.id in marker.commentIds
+            } ?: return
+        section = Section.Comments
+        highlightedCommentId = first.id
     }
 
     fun isMine(comment: CapComment): Boolean = comment.author.id == session.credentials.userId
