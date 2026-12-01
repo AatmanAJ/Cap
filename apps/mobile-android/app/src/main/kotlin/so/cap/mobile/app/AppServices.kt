@@ -3,17 +3,22 @@ package so.cap.mobile.app
 import android.content.Context
 import coil3.ImageLoader
 import coil3.disk.DiskCache
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import so.cap.kit.CapApi
 import so.cap.kit.CapEnvironment
 import so.cap.kit.CredentialSnapshot
+import so.cap.kit.RecordingUploads
 import so.cap.kit.SnapshotCache
+import so.cap.kit.UploadEngine
 
 class AppVersion(val name: String, val build: Long)
 
@@ -49,6 +54,17 @@ class AppServices(
 
     val cache = SnapshotCache(context.cacheDir.resolve("snapshots"))
 
+    val recordingUploads: RecordingUploads by lazy {
+        val origin = environment.baseUrl.toHttpUrl()
+        RecordingUploads(
+            root = context.noBackupFilesDir.resolve("recordings/${origin.host}-${origin.port}"),
+            api = api,
+            engine = UploadEngine(environment),
+            currentUserId = { vault.credentials?.userId },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+    }
+
     val images: ImageLoader =
         imageLoader(
             context,
@@ -59,6 +75,7 @@ class AppServices(
     suspend fun removeLocalData() {
         cache.removeAll()
         withContext(Dispatchers.IO) {
+            recordingUploads.discardAll()
             images.memoryCache?.clear()
             imageCache.clear()
         }

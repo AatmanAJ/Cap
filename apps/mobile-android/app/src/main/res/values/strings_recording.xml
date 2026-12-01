@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_upload_channel">Recording uploads</string>
+    <string name="recording_upload_title">Uploading recording</string>
+</resources>
