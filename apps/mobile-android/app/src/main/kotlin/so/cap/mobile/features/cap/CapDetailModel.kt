@@ -156,6 +156,8 @@ class CapDetailModel(
     private var burstCount = 0L
     private var lastBurst: TimeMark? = null
 
+    private var deletedCommentIds = emptySet<String>()
+
     internal var poll: Job? = null
         private set
 
@@ -271,7 +273,18 @@ class CapDetailModel(
     }
 
     private fun apply(fresh: CapDetail) {
-        content = Content.Loaded(fresh)
+        val deleted = deletedCommentIds
+        content =
+            Content.Loaded(
+                if (deleted.isEmpty()) fresh
+                else
+                    fresh.copy(
+                        comments =
+                            fresh.comments.filter {
+                                it.id !in deleted && it.parentCommentId !in deleted
+                            }
+                    )
+            )
         if (fresh.cap.isOwned(session.credentials.userId)) session.capChanged(fresh.cap)
         startPollingIfNeeded(fresh)
     }
@@ -479,6 +492,7 @@ class CapDetailModel(
                 session.toasts.show(failure.error)
                 return@launch
             }
+            deletedCommentIds = deletedCommentIds + comment.id
             val current = detail ?: return@launch
             content =
                 Content.Loaded(
