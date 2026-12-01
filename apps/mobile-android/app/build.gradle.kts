@@ -48,6 +48,7 @@ kotlin {
 
 dependencies {
     implementation(project(":capkit"))
+    implementation(project(":media"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.browser)
@@ -65,8 +66,6 @@ dependencies {
     implementation(libs.media3.ui.compose)
     implementation(libs.okhttp)
     implementation(libs.work.runtime)
-
-    debugImplementation(project(":media"))
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
