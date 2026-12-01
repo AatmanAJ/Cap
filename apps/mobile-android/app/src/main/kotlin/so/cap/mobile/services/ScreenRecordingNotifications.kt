@@ -76,6 +76,37 @@ class ScreenRecordingNotifications(private val context: Context) {
         return builder.build()
     }
 
+    fun saved(capId: String?, text: String): Notification =
+        Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_check_circle)
+            .setContentTitle(context.getString(R.string.screen_recording_saved))
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(open(capId?.let { "cap://s/$it" }))
+            .build()
+
+    fun failed(message: String): Notification =
+        Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_error)
+            .setContentTitle(message)
+            .setAutoCancel(true)
+            .setContentIntent(open(null))
+            .build()
+
+    private fun open(link: String?): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).apply {
+                if (link != null) {
+                    action = Intent.ACTION_VIEW
+                    data = link.toUri()
+                }
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
     fun show(id: Int, notification: Notification) {
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
