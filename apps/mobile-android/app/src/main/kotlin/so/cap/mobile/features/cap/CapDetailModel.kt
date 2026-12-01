@@ -111,6 +111,11 @@ class CapDetailModel(
 
     var composerTimestamp: Double? by mutableStateOf(null)
 
+    var replyingTo: CapComment? by mutableStateOf(null)
+        private set
+
+    var highlightedCommentId: String? by mutableStateOf(target.commentId)
+
     var isSendingComment by mutableStateOf(false)
         private set
 
@@ -304,23 +309,36 @@ class CapDetailModel(
         if (composerTimestamp == null) composerTimestamp = feedbackTimestamp(playbackTime)
     }
 
+    fun startReply(comment: CapComment) {
+        replyingTo = comment
+    }
+
+    fun cancelReply() {
+        replyingTo = null
+    }
+
     fun sendComment(): Job? {
         val detail = detail ?: return null
         val text = draft.trim().take(MAX_COMMENT)
         if (!commentsEnabled || text.isEmpty() || isSendingComment) return null
         isSendingComment = true
-        val timestamp = composerTimestamp
-        val placeholder = localComment(CommentKind.TEXT, text, timestamp)
+        val parent = replyingTo
+        val timestamp = if (parent == null) composerTimestamp else null
+        val placeholder = localComment(CommentKind.TEXT, text, timestamp, parent?.id)
         content = Content.Loaded(detail.copy(comments = detail.comments + placeholder))
         pendingCommentIds = pendingCommentIds + placeholder.id
         draft = ""
+        replyingTo = null
         composerTimestamp = null
         return scope.launch {
             try {
-                replaceLocal(placeholder.id, api.createComment(id, text, timestamp))
+                val created = api.createComment(id, text, timestamp, parent?.id)
+                replaceLocal(placeholder.id, created)
+                highlightedCommentId = created.parentCommentId ?: created.id
             } catch (failure: CapApiException) {
                 removeLocal(placeholder.id)
                 draft = text
+                replyingTo = parent
                 composerTimestamp = timestamp
                 session.toasts.show(failure.error)
             } finally {
@@ -329,7 +347,12 @@ class CapDetailModel(
         }
     }
 
-    private fun localComment(kind: CommentKind, text: String, timestamp: Double?): CapComment {
+    private fun localComment(
+        kind: CommentKind,
+        text: String,
+        timestamp: Double?,
+        parentId: String?,
+    ): CapComment {
         val user = session.bootstrap?.user
         val now = Instant.now()
         return CapComment(
@@ -338,7 +361,7 @@ class CapDetailModel(
             type = kind,
             content = text,
             timestamp = timestamp,
-            parentCommentId = null,
+            parentCommentId = parentId,
             createdAt = now,
             updatedAt = now,
             author = CommentAuthor(session.credentials.userId, user?.displayName, user?.imageUrl),
