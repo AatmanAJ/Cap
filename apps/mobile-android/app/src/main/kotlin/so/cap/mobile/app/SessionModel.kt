@@ -29,6 +29,7 @@ import so.cap.kit.PlanStatus
 import so.cap.kit.SnapshotCache
 import so.cap.kit.Space
 import so.cap.mobile.R
+import so.cap.mobile.features.settings.NotificationSettingsModel
 
 class SessionModel(
     val api: CapApi,
@@ -192,6 +193,8 @@ class SessionModel(
             }
         }
     }
+
+    val notificationSettings by lazy { NotificationSettingsModel(api, scope) }
 
     fun updateUser(user: CapUser) {
         bootstrap = bootstrap?.copy(user = user)
