@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -40,11 +41,13 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import kotlinx.serialization.Serializable
+import so.cap.kit.CapId
 import so.cap.kit.ShareTarget
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.ToastHost
+import so.cap.mobile.features.analytics.AnalyticsScope
 import so.cap.mobile.features.analytics.AnalyticsScreen
 import so.cap.mobile.features.cap.CapDetailModels
 import so.cap.mobile.features.cap.CapDetailScreen
@@ -101,7 +104,8 @@ fun MainShell(
         }
 
     LaunchedEffect(capModels, capsStack) {
-        snapshotFlow { capsStack.filterIsInstance<Route.Cap>() }.collect(capModels::keep)
+        snapshotFlow { (capsStack + analyticsStack).filterIsInstance<Route.Cap>() }
+            .collect(capModels::keep)
     }
 
     LaunchedEffect(shareLink) {
@@ -206,10 +210,10 @@ fun MainShell(
                                 model = capModels.model(route, session),
                                 player = capModels.player(route),
                                 session = session,
-                                onBack = { capsStack.removeLastOrNull() },
-                                onEdit = { cap -> capsStack.add(Route.CapEdit(cap.id, cap.title)) },
+                                onBack = { backStack.removeLastOrNull() },
+                                onEdit = { cap -> backStack.add(Route.CapEdit(cap.id, cap.title)) },
                                 onAnalytics = { cap ->
-                                    capsStack.add(Route.CapAnalytics(cap.id, cap.title))
+                                    backStack.add(Route.CapAnalytics(cap.id, cap.title))
                                 },
                             )
                         }
@@ -217,15 +221,31 @@ fun MainShell(
                             BackPlaceholder(
                                 title = stringResource(R.string.cap_action_edit),
                                 body = route.title,
-                                onBack = { capsStack.removeLastOrNull() },
+                                onBack = { backStack.removeLastOrNull() },
                             )
                         }
                         entry<Route.CapAnalytics> { route ->
-                            BackPlaceholder(
-                                title = stringResource(R.string.cap_action_analytics),
-                                body = route.title,
-                                onBack = { capsStack.removeLastOrNull() },
-                            )
+                            val stack = backStack
+                            val model =
+                                remember(route) {
+                                    CapId.parse(route.id)?.let {
+                                        session.analytics(AnalyticsScope.Cap(it, route.title))
+                                    }
+                                }
+                            if (model == null) {
+                                BackPlaceholder(
+                                    title = stringResource(R.string.cap_action_analytics),
+                                    body = route.title,
+                                    onBack = { stack.removeLastOrNull() },
+                                )
+                            } else {
+                                AnalyticsScreen(
+                                    model = model,
+                                    session = session,
+                                    onBack = { stack.removeLastOrNull() },
+                                    onOpenCap = {},
+                                )
+                            }
                         }
                         entry<Route.Pending> { route ->
                             BackPlaceholder(
@@ -235,7 +255,16 @@ fun MainShell(
                             )
                         }
                         entry<Route.Analytics> {
-                            AnalyticsScreen(session.analytics, session, onBack = null)
+                            AnalyticsScreen(
+                                model = session.analytics,
+                                session = session,
+                                onBack = null,
+                                onOpenCap = { id ->
+                                    if (analyticsStack.lastOrNull() == Route.Analytics) {
+                                        analyticsStack.add(Route.Cap(id))
+                                    }
+                                },
+                            )
                         }
                         entry<Route.Settings> { settings() }
                     },
