@@ -525,6 +525,171 @@ class DiskCacheTest {
     }
 }
 
+class CaptionPhraseTest {
+    private val long =
+        TranscriptCue(
+            0,
+            10.0,
+            20.0,
+            "So the first thing you will notice is that the timeline now snaps clips to each other and to the playhead, which makes trimming much faster",
+        )
+
+    @Test
+    fun shortCuesShowWhole() {
+        val cue = TranscriptCue(0, 0.0, 2.0, "Short and sweet.")
+        assertEquals("Short and sweet.", cue.caption(1.0))
+    }
+
+    @Test
+    fun longCuesSplitIntoEvenPhrasesOfWholeWords() {
+        val phrases = TranscriptCue.phrases(long.text, 64)
+        assertEquals(3, phrases.size)
+        assertTrue(phrases.all { it.length <= 64 })
+        assertEquals(long.text, phrases.joinToString(" "))
+        val lengths = phrases.map { it.length }
+        assertTrue(lengths.max() - lengths.min() < 25)
+    }
+
+    @Test
+    fun phrasesFollowTheSpeech() {
+        val phrases = TranscriptCue.phrases(long.text, 64)
+        assertEquals(phrases[0], long.caption(10.2))
+        assertEquals(phrases[1], long.caption(15.0))
+        assertEquals(phrases[2], long.caption(19.9))
+        assertEquals(phrases[2], long.caption(25.0))
+    }
+
+    @Test
+    fun aSingleLongWordStillShows() {
+        val word = "w".repeat(90)
+        assertEquals(listOf(word), TranscriptCue.phrases(word, 64))
+    }
+
+    @Test
+    fun phrasesBreakWhereIOSBreaksThem() {
+        val word = "w".repeat(90)
+        val expected =
+            mapOf(
+                (long.text to 64) to
+                    listOf(
+                        "So the first thing you will notice is that the",
+                        "timeline now snaps clips to each other and to",
+                        "the playhead, which makes trimming much faster",
+                    ),
+                (long.text to 20) to
+                    listOf(
+                        "So the first thing",
+                        "you will notice is",
+                        "that the timeline",
+                        "now snaps clips to",
+                        "each other and to",
+                        "the playhead, which",
+                        "makes trimming much",
+                        "faster",
+                    ),
+                ("" to 64) to emptyList(),
+                ("   " to 64) to emptyList(),
+                ("  padded   words\there\nand there  " to 64) to
+                    listOf("padded words here and there"),
+                ("  padded   words\there\nand there  " to 20) to
+                    listOf("padded words", "here and there"),
+                ("$word tail" to 64) to listOf(word, "tail"),
+                ("head $word" to 20) to listOf("head", word),
+                ("ab ".repeat(60) to 64) to List(3) { List(20) { "ab" }.joinToString(" ") },
+                ("ab ".repeat(60) to 20) to
+                    List(8) { List(6) { "ab" }.joinToString(" ") } +
+                        List(7) { "ab" }.joinToString(" ") +
+                        List(5) { "ab" }.joinToString(" "),
+                ("word ".repeat(13) + "x" to 64) to
+                    listOf(
+                        "word word word word word word",
+                        "word word word word word word word x",
+                    ),
+                ("word ".repeat(13) + "x" to 20) to
+                    listOf(
+                        "word word word",
+                        "word word word",
+                        "word word word",
+                        "word word word word",
+                        "x",
+                    ),
+                ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen" to
+                    20) to
+                    listOf(
+                        "one two three",
+                        "four five six",
+                        "seven eight nine",
+                        "ten eleven twelve",
+                        "thirteen fourteen",
+                        "fifteen sixteen",
+                        "seventeen",
+                    ),
+                ("a".repeat(62) + " b" to 64) to listOf("a".repeat(62) + " b"),
+                ("a".repeat(63) + " b" to 64) to listOf("a".repeat(63), "b"),
+                ("a".repeat(64) + " b" to 64) to listOf("a".repeat(64), "b"),
+                ("non\u00A0breaking\u00A0spaces\u00A0split\u00A0too\u00A0when\u00A0the\u00A0text\u00A0is\u00A0long\u00A0enough\u00A0to\u00A0need\u00A0more\u00A0than\u00A0one\u00A0phrase" to
+                    64) to
+                    listOf(
+                        "non breaking spaces split too when the text",
+                        "is long enough to need more than one phrase",
+                    ),
+                ("zero\u200Bwidth\u200Bspace does not split words even when the caption is long enough to be split into several" to
+                    64) to
+                    listOf(
+                        "zero\u200Bwidth\u200Bspace does not split words even when",
+                        "the caption is long enough to be split into several",
+                    ),
+            )
+        for ((input, phrases) in expected) {
+            assertEquals("$input", phrases, TranscriptCue.phrases(input.first, input.second))
+        }
+    }
+
+    @Test
+    fun phraseLengthsCountCharactersNotCodeUnits() {
+        for (character in listOf("\uD83D\uDE00", "e\u0301")) {
+            val group = character.repeat(10)
+            val text = List(7) { group }.joinToString(" ")
+            assertEquals(
+                character,
+                listOf(List(3) { group }.joinToString(" "), List(4) { group }.joinToString(" ")),
+                TranscriptCue.phrases(text, 64),
+            )
+            assertEquals(character, List(7) { group }, TranscriptCue.phrases(text, 20))
+        }
+    }
+
+    @Test
+    fun captionsChangeWhenIOSChangesThem() {
+        val phrases = TranscriptCue.phrases(long.text, 64)
+        val expected =
+            mapOf(
+                -5.0 to 0,
+                9.99 to 0,
+                10.0 to 0,
+                13.3 to 0,
+                13.4 to 1,
+                16.6 to 1,
+                16.7 to 2,
+                20.0 to 2,
+                Double.NaN to 2,
+                Double.POSITIVE_INFINITY to 2,
+                Double.NEGATIVE_INFINITY to 0,
+            )
+        for ((time, index) in expected) {
+            assertEquals(time.toString(), phrases[index], long.caption(time))
+        }
+        assertEquals(phrases[0], long.copy(end = 10.0).caption(10.0))
+        assertEquals(phrases[0], long.copy(start = 20.0, end = 10.0).caption(15.0))
+        assertEquals("   ", TranscriptCue(0, 0.0, 1.0, "   ").caption(0.5))
+        val narrow = TranscriptCue(0, 0.0, 10.0, "one two three four five six")
+        assertEquals("one two", narrow.caption(0.0, 10))
+        assertEquals("three four", narrow.caption(3.0, 10))
+        assertEquals("three four", narrow.caption(5.0, 10))
+        assertEquals("five six", narrow.caption(9.0, 10))
+    }
+}
+
 private object Unencodable : SerializationStrategy<Int> {
     override val descriptor: SerialDescriptor =
         PrimitiveSerialDescriptor("so.cap.kit.Unencodable", PrimitiveKind.INT)
