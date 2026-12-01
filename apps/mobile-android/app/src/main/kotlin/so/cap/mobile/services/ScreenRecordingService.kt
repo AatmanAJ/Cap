@@ -25,6 +25,7 @@ import so.cap.kit.RecordingJob
 import so.cap.kit.RecordingTrack
 import so.cap.kit.RecordingUploads
 import so.cap.media.CaptureClock
+import so.cap.media.MicrophoneCapture
 import so.cap.media.ScreenCapture
 import so.cap.media.ScreenSize
 import so.cap.media.Segment
@@ -53,6 +54,7 @@ class ScreenRecordingService : Service() {
         val job: RecordingJob,
         val writer: SegmentWriter,
         val capture: ScreenCapture,
+        val audio: MicrophoneCapture?,
     )
 
     private val services
@@ -152,13 +154,17 @@ class ScreenRecordingService : Service() {
             ) {
                 main.post(::finish)
             }
-        recording = Recording(job, writer, capture)
+        val audio =
+            if (microphone) MicrophoneCapture(writer::appendAudio)
+            else ScreenCapture.appAudio(started, writer::appendAudio)
+        recording = Recording(job, writer, capture, audio.takeIf { it.start() })
         state.value = ScreenRecordingState.Recording(startedAt)
     }
 
     private fun finish() {
         val current = recording ?: return end()
         recording = null
+        current.audio?.stop()
         val stopUs = CaptureClock.nowUs()
         current.capture.stop {
             current.writer.finish(stopUs) { result -> main.post { conclude(current.job, result) } }
