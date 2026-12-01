@@ -167,6 +167,7 @@ class CapDetailModel(
     internal var poll: Job? = null
         private set
 
+    private var awaitingNewVersion = false
     private var trackedView = false
     private var hasPlayback = false
     private var transcriptUrl: String? = null
@@ -332,6 +333,10 @@ class CapDetailModel(
 
     private suspend fun attachPlaybackIfNeeded(detail: CapDetail) {
         if (mediaUrl != null || detail.viewer.isScreenshot || detail.viewer.overShareLimit) return
+        if (awaitingNewVersion) {
+            if (detail.cap.isProcessing) return
+            awaitingNewVersion = false
+        }
         try {
             val playback = api.playback(id)
             hasPlayback = true
@@ -609,6 +614,13 @@ class CapDetailModel(
     fun retry(): Job {
         content = Content.Loading
         return load()
+    }
+
+    fun prepareForNewVersion(): Job {
+        mediaUrl = null
+        playbackFailed = false
+        awaitingNewVersion = true
+        return refresh()
     }
 
     fun refresh(): Job = scope.launch {
