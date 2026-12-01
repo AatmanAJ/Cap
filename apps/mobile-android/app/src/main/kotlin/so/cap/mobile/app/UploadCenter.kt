@@ -9,12 +9,10 @@ import androidx.compose.runtime.setValue
 import androidx.work.Data
 import androidx.work.WorkInfo
 import java.util.UUID
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
@@ -24,7 +22,6 @@ import so.cap.kit.CapApiError
 import so.cap.kit.CapApiException
 import so.cap.kit.CapId
 import so.cap.kit.PendingUpload
-import so.cap.kit.UploadPhase as ServerPhase
 import so.cap.kit.UploadRequest
 import so.cap.mobile.R
 import so.cap.mobile.services.UploadWorker
@@ -254,38 +251,17 @@ class UploadCenter(private val services: AppServices, context: Context) {
 
     private fun trackImport(capId: String) {
         scope.launch {
-            val show: (LiveState, Boolean) -> Unit = { state, stale ->
-                notifications.post(
-                    capId,
-                    notifications.upload(LOOM_TITLE, LiveKind.Loom, state, stale),
-                )
-            }
-            val live = LiveUpdate(this) { state, stale -> show(state, stale) }
-            live.update(LiveState(LivePhase.Importing, capId = capId), force = true)
-            var wait = 5.seconds
-            repeat(IMPORT_CHECKS) {
-                delay(wait)
-                wait = minOf(wait + 3.seconds, 20.seconds)
-                val status =
-                    try {
-                        services.api.capStatuses(listOf(capId)).firstOrNull { it.id == capId }
-                    } catch (_: CapApiException) {
-                        null
-                    } ?: return@repeat
-                val upload = status.upload
-                if (upload == null || upload.phase == ServerPhase.COMPLETE) {
-                    live.stop()
-                    show(LiveState(LivePhase.Done, 1.0, capId = capId), false)
-                    return@launch
-                }
-                if (upload.phase == ServerPhase.ERROR) {
-                    live.stop()
-                    show(LiveState(LivePhase.Failed, message = IMPORT_FAILED, capId = capId), false)
-                    return@launch
-                }
-                live.update(LiveState(LivePhase.Importing, upload.fractionCompleted, capId = capId))
-            }
-            live.stop()
+            followLoomImport(
+                api = services.api,
+                capId = capId,
+                show = { state, stale ->
+                    notifications.post(
+                        capId,
+                        notifications.upload(LOOM_TITLE, LiveKind.Loom, state, stale),
+                    )
+                },
+                clear = { notifications.cancel(capId) },
+            )
         }
     }
 
@@ -331,8 +307,6 @@ class UploadCenter(private val services: AppServices, context: Context) {
 
     private companion object {
         const val FAILED = "The upload failed. Try again."
-        const val IMPORT_CHECKS = 120
         const val LOOM_TITLE = "Loom import"
-        const val IMPORT_FAILED = "The Loom import failed."
     }
 }
