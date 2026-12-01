@@ -2,4 +2,6 @@
 <resources>
     <string name="notification_channel_screen_recording">Screen recording</string>
     <string name="screen_recording_active">Recording your screen</string>
+    <string name="screen_recording_saving">Saving your recording</string>
+    <string name="screen_recording_stop">Stop</string>
 </resources>

@@ -61,6 +61,8 @@ class ScreenRecordingService : Service() {
         get() = (application as CapApplication).services
 
     private val main = Handler(Looper.getMainLooper())
+    private val notifications by lazy { ScreenRecordingNotifications(this) }
+    private var startedAt = 0L
     private var projection: MediaProjection? = null
     private var recording: Recording? = null
 
@@ -86,10 +88,10 @@ class ScreenRecordingService : Service() {
             intent.getBooleanExtra(EXTRA_MICROPHONE, false) &&
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
-        val startedAt = System.currentTimeMillis()
+        startedAt = System.currentTimeMillis()
         startForeground(
             NOTIFICATION_ID,
-            ScreenRecordingNotifications(this).recording(startedAt),
+            notifications.recording(startedAt, stopping = false),
             if (microphone) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -164,6 +166,7 @@ class ScreenRecordingService : Service() {
     private fun finish() {
         val current = recording ?: return end()
         recording = null
+        notifications.show(NOTIFICATION_ID, notifications.recording(startedAt, stopping = true))
         current.audio?.stop()
         val stopUs = CaptureClock.nowUs()
         current.capture.stop {
@@ -218,10 +221,11 @@ class ScreenRecordingService : Service() {
 
         fun stop(context: Context) {
             if (state.value == ScreenRecordingState.Idle) return
-            context.startService(
-                Intent(context, ScreenRecordingService::class.java).setAction(ACTION_STOP)
-            )
+            context.startService(stopIntent(context))
         }
+
+        internal fun stopIntent(context: Context): Intent =
+            Intent(context, ScreenRecordingService::class.java).setAction(ACTION_STOP)
     }
 }
 
