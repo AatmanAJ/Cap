@@ -1,8 +1,5 @@
 package so.cap.mobile.features.cap
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +48,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import so.cap.kit.CapApiError
 import so.cap.kit.CapDetail
@@ -67,6 +63,7 @@ import so.cap.mobile.designsystem.InkButton
 import so.cap.mobile.designsystem.LocalCapEnvironment
 import so.cap.mobile.designsystem.SkeletonBlock
 import so.cap.mobile.designsystem.SkeletonText
+import so.cap.mobile.designsystem.openInBrowser
 import so.cap.mobile.designsystem.shimmering
 import so.cap.mobile.features.cap.CapDetailModel.Content
 
@@ -169,12 +166,6 @@ private fun AccessContent(
             }
         },
     )
-}
-
-internal fun openInBrowser(context: Context, url: String) {
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-    } catch (_: ActivityNotFoundException) {}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
