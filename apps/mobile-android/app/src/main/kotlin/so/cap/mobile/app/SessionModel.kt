@@ -21,6 +21,7 @@ import so.cap.kit.CapApiError
 import so.cap.kit.CapApiException
 import so.cap.kit.CapId
 import so.cap.kit.CapSummary
+import so.cap.kit.CapUser
 import so.cap.kit.CredentialSnapshot
 import so.cap.kit.LinkAccess
 import so.cap.kit.Organization
@@ -30,7 +31,7 @@ import so.cap.kit.Space
 import so.cap.mobile.R
 
 class SessionModel(
-    private val api: CapApi,
+    val api: CapApi,
     private val cache: SnapshotCache,
     val credentials: CredentialSnapshot,
     private val scope: CoroutineScope,
@@ -190,6 +191,10 @@ class SessionModel(
                 isSwitchingOrganization = false
             }
         }
+    }
+
+    fun updateUser(user: CapUser) {
+        bootstrap = bootstrap?.copy(user = user)
     }
 
     var folderDraft: FolderDraft? by mutableStateOf(null)
