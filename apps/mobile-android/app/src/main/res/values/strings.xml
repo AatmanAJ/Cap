@@ -109,6 +109,8 @@
     <string name="home_title_personal">My Caps</string>
     <string name="home_title_space">Space</string>
     <string name="home_try_again">Try again</string>
+    <string name="library_pick_message">Choose a Cap from your library to watch it here.</string>
+    <string name="library_pick_title">Pick a Cap</string>
     <string name="link_error">That doesn\'t look like a Cap link.</string>
     <string name="link_footer">Paste a Cap share link to watch it here.</string>
     <string name="link_open">Open</string>
