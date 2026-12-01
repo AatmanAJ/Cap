@@ -11,6 +11,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 android {
@@ -67,6 +68,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material3.adaptive)
     implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.coil.compose.core)
     implementation(libs.coil.network.okhttp)
@@ -79,6 +81,8 @@ dependencies {
     implementation(libs.media3.ui.compose)
     implementation(libs.okhttp)
     implementation(libs.work.runtime)
+
+    baselineProfile(project(":baselineprofile"))
 
     testImplementation(libs.junit)
     releaseShrinkTestLibrary(libs.junit)
