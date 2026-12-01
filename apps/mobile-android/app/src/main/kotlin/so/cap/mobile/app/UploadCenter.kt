@@ -26,7 +26,6 @@ import so.cap.kit.PendingUpload
 import so.cap.kit.UploadPhase as ServerPhase
 import so.cap.kit.UploadRequest
 import so.cap.mobile.R
-import so.cap.mobile.services.UploadNotifications
 import so.cap.mobile.services.UploadWorker
 
 sealed interface UploadPhase {
@@ -74,7 +73,7 @@ class UploadJob(val fileName: String) {
 
 class UploadCenter(private val services: AppServices, context: Context) {
     private val resolver = context.contentResolver
-    private val notifications = UploadNotifications(context)
+    private val notifications = services.notifications
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val tasks = mutableMapOf<UploadJob, Job>()
     private var session: SessionModel? = null
