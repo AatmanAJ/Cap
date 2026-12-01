@@ -66,6 +66,8 @@ dependencies {
     implementation(libs.media3.ui.compose)
     implementation(libs.okhttp)
 
+    debugImplementation(project(":media"))
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 
