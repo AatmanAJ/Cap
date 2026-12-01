@@ -69,6 +69,7 @@ import kotlinx.coroutines.launch
 import so.cap.kit.CapApiError
 import so.cap.kit.CapDetail
 import so.cap.kit.CapFormat
+import so.cap.kit.CapSummary
 import so.cap.mobile.R
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.designsystem.Avatar
@@ -91,6 +92,8 @@ fun CapDetailScreen(
     player: CapPlayer?,
     session: SessionModel,
     onBack: () -> Unit,
+    onEdit: (CapSummary) -> Unit,
+    onAnalytics: (CapSummary) -> Unit,
 ) {
     LaunchedEffect(model) { model.load() }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -107,7 +110,15 @@ fun CapDetailScreen(
                 },
                 actions = {
                     (model.content as? Content.Loaded)?.let {
-                        CapMoreActions(model, player, it.detail, session, onClose = onBack)
+                        CapMoreActions(
+                            model,
+                            player,
+                            it.detail,
+                            session,
+                            onClose = onBack,
+                            onEdit = onEdit,
+                            onAnalytics = onAnalytics,
+                        )
                     }
                 },
             )
