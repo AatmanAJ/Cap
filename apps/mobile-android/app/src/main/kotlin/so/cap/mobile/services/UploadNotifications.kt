@@ -42,6 +42,12 @@ class UploadNotifications(private val context: Context) {
             .build()
     }
 
+    fun uploadingRecording(): Notification =
+        builder(context.getString(R.string.recording_upload_title))
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .build()
+
     fun finishing(title: String): Notification =
         builder(title)
             .setContentText(context.getString(R.string.notification_finishing))
