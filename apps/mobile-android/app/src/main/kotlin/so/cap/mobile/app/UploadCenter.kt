@@ -286,6 +286,7 @@ class UploadCenter(private val services: AppServices, context: Context) {
                 live.update(LiveState(LivePhase.Importing, upload.fractionCompleted, capId = capId))
             }
             live.stop()
+            notifications.cancel(capId)
         }
     }
 
