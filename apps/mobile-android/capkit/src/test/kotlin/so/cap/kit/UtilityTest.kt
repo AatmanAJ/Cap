@@ -244,6 +244,118 @@ class FormattingTest {
     }
 }
 
+class WebVttTest {
+    private fun cue(id: Int, start: Double, end: Double, text: String) =
+        TranscriptCue(id, start, end, text)
+
+    @Test
+    fun parsesCuesAndStripsMarkup() {
+        val source =
+            "WEBVTT\r\n\r\n1\r\n00:00:01.000 --> 00:00:04.500 align:start\r\n<v Richie>Hello there</v>\r\n\r\n00:01:02,250 --> 00:01:05.000\nSecond line\ncontinues\n\nbroken --> cue\nIgnored\n"
+        val cues = WebVtt.parse(source)
+        assertEquals(2, cues.size)
+        assertEquals(1.0, cues[0].start, 0.0)
+        assertEquals(4.5, cues[0].end, 0.0)
+        assertEquals("Hello there", cues[0].text)
+        assertEquals(62.25, cues[1].start, 0.0)
+        assertEquals("Second line continues", cues[1].text)
+    }
+
+    @Test
+    fun readsTimingsTheWayIOSDoes() {
+        val expected =
+            mapOf(
+                "WEBVTT\n\n00:01.000 --> 00:02.000\nshort form" to
+                    listOf(cue(0, 1.0, 2.0, "short form")),
+                "WEBVTT\n\n1:02:03.5 --> 1:02:04\nhours" to listOf(cue(0, 3723.5, 3724.0, "hours")),
+                "WEBVTT\n\n00:00:01.000-->00:00:02.000\nno spaces" to
+                    listOf(cue(0, 1.0, 2.0, "no spaces")),
+                "WEBVTT\n\n00:00:01.000 -->\t00:00:02.000\ntab after arrow" to
+                    listOf(cue(0, 1.0, 2.0, "tab after arrow")),
+                "WEBVTT\n\n00:00:01.000 --> 00:00:02.000 --> 00:00:03.000\ntwo arrows" to
+                    emptyList(),
+                "WEBVTT\n\n-1:30 --> +2:00.5\nsigned" to listOf(cue(0, -30.0, 120.5, "signed")),
+                "WEBVTT\n\n00::05 --> 00:::07\nempty pieces\n\n:05 --> 00:07\nleading colon\n\n1:2:3:4 --> 00:07\nfour pieces\n\n05 --> 00:07\none piece" to
+                    listOf(cue(0, 5.0, 7.0, "empty pieces")),
+                "WEBVTT\n\n\uFEFF00:00:01.000 --> 00:00:02.000\nbom in timing\n\n00:00:03.000 --> 00:00:04.000\u00A0\nnbsp after end\n\n00:00:05.000 --> \u00A000:00:06.000\nnbsp before end\n\n\u00A000:00:07.000 --> 00:00:08.000\nnbsp before start\n\n00:00:09.000\u000C --> 00:00:10.000\nform feed after start" to
+                    listOf(
+                        cue(0, 3.0, 4.0, "nbsp after end"),
+                        cue(1, 5.0, 6.0, "nbsp before end"),
+                        cue(2, 7.0, 8.0, "nbsp before start"),
+                    ),
+                "WEBVTT\n\n\u0660\u0660:\u0660\u0661 --> 00:02\narabic digits\n\n00:01 --> 00:\u0660\u0662\narabic end" to
+                    emptyList(),
+                "WEBVTT\n\n00:00:02.000 --> 00:00:01.000\nend before start\n\n00:00:00.000 --> 00:00:00.000\nzero length" to
+                    listOf(cue(0, 2.0, 1.0, "end before start"), cue(1, 0.0, 0.0, "zero length")),
+                "" to emptyList(),
+                "WEBVTT" to emptyList(),
+            )
+        for ((source, cues) in expected) {
+            assertEquals(source, cues, WebVtt.parse(source))
+        }
+    }
+
+    @Test
+    fun readsCueTextTheWayIOSDoes() {
+        val expected =
+            mapOf(
+                "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n\n\n00:00:03.000 --> 00:00:04.000\nafter empty cue" to
+                    listOf(cue(0, 3.0, 4.0, "after empty cue")),
+                "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<i></i>   \n\n00:00:03.000 --> 00:00:04.000\n <b>bold</b> and <u>under</u> \n" to
+                    listOf(cue(0, 3.0, 4.0, "bold and under")),
+                "00:00:01.000 --> 00:00:02.000\nline one\r\rline two after two CRs\n\n00:00:03.000 --> 00:00:04.000\n\u00A0\u0085padded\u2028\u001F\n" to
+                    listOf(cue(0, 1.0, 2.0, "line one"), cue(1, 3.0, 4.0, "padded\u2028\u001F")),
+                "\uFEFFWEBVTT\n\n00:00:01.000 --> 00:00:02.000\ntext --> with arrow\nsecond" to
+                    listOf(cue(0, 1.0, 2.0, "text --> with arrow second")),
+            )
+        for ((source, cues) in expected) {
+            assertEquals(source, cues, WebVtt.parse(source))
+        }
+    }
+
+    @Test
+    fun settingsMayFollowTheEndTimeAfterATab() {
+        val sources =
+            listOf(
+                "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\tline:0\nkept",
+                "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\t\talign:start position:10%\nkept",
+                "WEBVTT\n\n00:00:01.000 -->\t00:00:02.000\tline:0 align:start\nkept",
+                "WEBVTT\n\n00:00:01.000 --> \t 00:00:02.000 \tline:0\nkept",
+            )
+        for (source in sources) {
+            assertEquals(source, listOf(cue(0, 1.0, 2.0, "kept")), WebVtt.parse(source))
+        }
+    }
+
+    @Test
+    fun timingsMustBePlainFiniteNumbers() {
+        for (seconds in
+            listOf("inf", "-inf", "infinity", "nan", "NaN", "0x10", "0x1p4", "1e999", "1f", "1d")) {
+            assertNull(seconds, WebVtt.parseTime("00:00:$seconds"))
+            assertEquals(
+                seconds,
+                emptyList<TranscriptCue>(),
+                WebVtt.parse("WEBVTT\n\n00:00:$seconds --> 00:00:02\ntext"),
+            )
+        }
+        val accepted =
+            mapOf(
+                "00:00:1e1" to 10.0,
+                "00:00:+.5e1" to 5.0,
+                "00:00:5." to 5.0,
+                "0:04.500" to 4.5,
+                "01:1e-999" to 60.0,
+                "9223372036854775807:00" to 9223372036854775807.0 * 60,
+            )
+        for ((time, seconds) in accepted) {
+            assertEquals(time, seconds, WebVtt.parseTime(time)!!, 0.0)
+        }
+        for (time in listOf("9223372036854775808:00", "1.0:00", " 1:00:00 :00", "1_0:00", "")) {
+            assertNull(time, WebVtt.parseTime(time))
+        }
+    }
+}
+
 class DiskCacheTest {
     @get:Rule val folder = TemporaryFolder()
 
