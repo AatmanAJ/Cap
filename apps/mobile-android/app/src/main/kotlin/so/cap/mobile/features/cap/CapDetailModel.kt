@@ -27,6 +27,7 @@ import so.cap.kit.CapApiError
 import so.cap.kit.CapApiException
 import so.cap.kit.CapComment
 import so.cap.kit.CapDetail
+import so.cap.kit.CapEditState
 import so.cap.kit.CapId
 import so.cap.kit.CapSummary
 import so.cap.kit.CapViewer
@@ -42,6 +43,7 @@ import so.cap.kit.TranscriptionStatus
 import so.cap.kit.WebVtt
 import so.cap.mobile.R
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.Toast
 import so.cap.mobile.app.text
 
 class CapDetailModel(
@@ -156,6 +158,11 @@ class CapDetailModel(
 
     private var burstCount = 0L
     private var lastBurst: TimeMark? = null
+
+    var isOpeningEditor by mutableStateOf(false)
+        private set
+
+    var showsEditingProRequired by mutableStateOf(false)
 
     internal var poll: Job? = null
         private set
@@ -565,6 +572,36 @@ class CapDetailModel(
         }
     }
 
+    fun openEditor(onAvailable: (CapEditState) -> Unit): Job? {
+        if (isOpeningEditor) return null
+        isOpeningEditor = true
+        return scope.launch {
+            try {
+                val state = api.editState(id)
+                when (state.status) {
+                    CapEditState.Status.AVAILABLE -> onAvailable(state)
+                    CapEditState.Status.PRO_REQUIRED -> showsEditingProRequired = true
+                    CapEditState.Status.BUSY ->
+                        session.toasts.show(
+                            EDITING_BUSY,
+                            icon = R.drawable.ic_hourglass,
+                            style = Toast.Style.Info,
+                        )
+                    CapEditState.Status.NOT_EDITABLE ->
+                        session.toasts.show(
+                            "This Cap can't be edited until it has finished processing.",
+                            icon = R.drawable.ic_hourglass,
+                            style = Toast.Style.Info,
+                        )
+                }
+            } catch (failure: CapApiException) {
+                session.toasts.show(failure.error)
+            } finally {
+                isOpeningEditor = false
+            }
+        }
+    }
+
     fun reportPlaybackFailure() {
         playbackFailed = true
     }
@@ -608,3 +645,6 @@ class CapDetailModel(
 }
 
 internal const val MAX_COMMENT = 2000
+
+internal const val EDITING_BUSY =
+    "An edit is already processing for this Cap. Try again when it's finished."

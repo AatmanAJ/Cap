@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,6 +36,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -156,6 +158,18 @@ fun CapDetailScreen(
                     }
             }
         }
+    }
+    if (model.showsEditingProRequired) {
+        AlertDialog(
+            onDismissRequest = { model.showsEditingProRequired = false },
+            title = { Text(stringResource(R.string.editor_pro_title)) },
+            text = { Text(stringResource(R.string.editor_pro_message)) },
+            confirmButton = {
+                TextButton(onClick = { model.showsEditingProRequired = false }) {
+                    Text(stringResource(R.string.action_ok))
+                }
+            },
+        )
     }
 }
 
