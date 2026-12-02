@@ -1,6 +1,10 @@
 package so.cap.mobile.app
 
+import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.testTimeSource
 import org.junit.After
@@ -46,6 +50,36 @@ class LoomImportWatchTest {
         )
         assertTrue(shown.all { it.phase == LivePhase.Importing })
         assertTrue(cleared)
+    }
+
+    @Test
+    fun endingTheSessionStopsAnImportWatchAndClearsItsNotification() = runTest {
+        val api = api(Samples.processing(40))
+        val shown = mutableListOf<LiveState>()
+        val cleared = mutableListOf<String>()
+        val firstCheck = CompletableDeferred<Unit>()
+        val watches = LoomImportWatches(backgroundScope) { cleared += it }
+
+        watches.watch("cap_loom") {
+            followLoomImport(
+                api,
+                "cap_loom",
+                { state, _ ->
+                    shown += state
+                    if (state.fraction > 0) firstCheck.complete(Unit)
+                },
+                { cleared += "cap_loom" },
+                testTimeSource,
+            )
+        }
+        firstCheck.await()
+        watches.cancelAll()
+        advanceTimeBy(1.hours)
+        runCurrent()
+
+        assertEquals(1, checkNotNull(server).count("POST", "/api/mobile/caps/statuses"))
+        assertEquals(listOf("cap_loom"), cleared)
+        assertTrue(shown.none { it.phase == LivePhase.Done })
     }
 
     @Test

@@ -2,8 +2,13 @@ package so.cap.mobile.app
 
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import so.cap.kit.CapApi
 import so.cap.kit.CapApiException
 import so.cap.kit.UploadPhase as ServerPhase
@@ -45,4 +50,31 @@ suspend fun followLoomImport(
     }
     live.stop()
     clear()
+}
+
+class LoomImportWatches(private val scope: CoroutineScope, private val clear: (String) -> Unit) {
+    private val watches = mutableMapOf<String, Job>()
+
+    fun watch(capId: String, follow: suspend () -> Unit) {
+        watches.remove(capId)?.cancel()
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    follow()
+                } finally {
+                    if (watches[capId] == coroutineContext.job) watches.remove(capId)
+                }
+            }
+        watches[capId] = job
+        job.start()
+    }
+
+    fun cancelAll() {
+        val stopped = watches.toMap()
+        watches.clear()
+        for ((capId, job) in stopped) {
+            job.cancel()
+            clear(capId)
+        }
+    }
 }

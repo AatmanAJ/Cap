@@ -71,6 +71,7 @@ class AppServices(
         )
 
     suspend fun removeLocalData() {
+        uploadCenter.endSession()
         cache.removeAll()
         workManager.cancelAllWorkByTag(UploadWorker.TAG)
         withContext(Dispatchers.IO) {
