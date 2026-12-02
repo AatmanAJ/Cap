@@ -1,0 +1,32 @@
+== screen recording: last upload (relay log lines 128-146: segments 001-006 + init, complete.json durationSeconds 11.11)
+== video
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'video-last.mp4':
+  Metadata:
+    major_brand     : iso5
+    minor_version   : 1
+    compatible_brands: isomiso5cmfc
+  Duration: 00:00:11.11, start: 0.000000, bitrate: 1048 kb/s
+  Stream #0:0[0x1](und): Video: h264 (Main) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 854x1920, 1046 kb/s, 9.09 fps, 90k tbr, 90k tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+codec_name=h264
+width=854
+height=1920
+pix_fmt=yuv420p
+r_frame_rate=90000/1
+avg_frame_rate=9090000/1000183
+duration=11.113144
+== audio
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'audio-last.m4a':
+  Metadata:
+    major_brand     : iso5
+    minor_version   : 1
+    compatible_brands: isomiso5cmfc
+  Duration: 00:00:11.11, start: 0.000000, bitrate: 98 kb/s
+  Stream #0:0[0x1](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, mono, fltp, 96 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+codec_name=aac
+sample_rate=48000
+channels=1
+duration=11.114667
