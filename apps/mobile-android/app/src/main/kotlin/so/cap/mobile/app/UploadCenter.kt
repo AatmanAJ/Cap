@@ -76,7 +76,7 @@ class UploadCenter(private val services: AppServices, context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val tasks = mutableMapOf<UploadJob, Job>()
     private var session: SessionModel? = null
-    private val imports = LoomImportWatches(scope) { notifications.cancel(it) }
+    private val imports = LoomImportWatches(scope, services.vault) { notifications.cancel(it) }
 
     val jobs = mutableStateListOf<UploadJob>()
 
@@ -88,7 +88,6 @@ class UploadCenter(private val services: AppServices, context: Context) {
         if (this.session?.credentials?.userId != userId) {
             tasks.values.forEach { it.cancel() }
             tasks.clear()
-            imports.cancelAll()
             jobs.clear()
             for (record in services.pendingUploads.records.filter { it.userId == userId }) {
                 val job = UploadJob(record.title)
@@ -105,15 +104,6 @@ class UploadCenter(private val services: AppServices, context: Context) {
             }
         }
         this.session = session
-    }
-
-    fun endSession() {
-        scope.launch {
-            tasks.values.forEach { it.cancel() }
-            tasks.clear()
-            imports.cancelAll()
-            session = null
-        }
     }
 
     fun dismiss(job: UploadJob) {

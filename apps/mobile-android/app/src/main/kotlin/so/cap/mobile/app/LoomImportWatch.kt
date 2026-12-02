@@ -11,6 +11,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import so.cap.kit.CapApi
 import so.cap.kit.CapApiException
+import so.cap.kit.CredentialSnapshot
 import so.cap.kit.UploadPhase as ServerPhase
 
 const val LOOM_IMPORT_CHECKS = 120
@@ -52,26 +53,39 @@ suspend fun followLoomImport(
     clear()
 }
 
-class LoomImportWatches(private val scope: CoroutineScope, private val clear: (String) -> Unit) {
+class LoomImportWatches(
+    private val scope: CoroutineScope,
+    vault: CredentialVault,
+    private val clear: (String) -> Unit,
+) {
     private val watches = mutableMapOf<String, Job>()
+    private var userId: String? = vault.credentials?.userId
+
+    init {
+        vault.observe(::credentialsChanged)
+    }
 
     fun watch(capId: String, follow: suspend () -> Unit) {
-        watches.remove(capId)?.cancel()
         val job =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     follow()
                 } finally {
-                    if (watches[capId] == coroutineContext.job) watches.remove(capId)
+                    val self = coroutineContext.job
+                    synchronized(watches) { if (watches[capId] == self) watches.remove(capId) }
                 }
             }
-        watches[capId] = job
+        synchronized(watches) { watches.put(capId, job) }?.cancel()
         job.start()
     }
 
-    fun cancelAll() {
-        val stopped = watches.toMap()
-        watches.clear()
+    private fun credentialsChanged(credentials: CredentialSnapshot?) {
+        val stopped =
+            synchronized(watches) {
+                if (credentials?.userId == userId) return
+                userId = credentials?.userId
+                watches.toMap().also { watches.clear() }
+            }
         for ((capId, job) in stopped) {
             job.cancel()
             clear(capId)
