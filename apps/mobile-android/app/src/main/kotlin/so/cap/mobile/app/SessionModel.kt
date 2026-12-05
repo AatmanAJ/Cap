@@ -33,6 +33,8 @@ import so.cap.kit.PlanStatus
 import so.cap.kit.SnapshotCache
 import so.cap.kit.Space
 import so.cap.mobile.R
+import so.cap.mobile.features.analytics.AnalyticsModel
+import so.cap.mobile.features.analytics.AnalyticsScope
 import so.cap.mobile.features.settings.NotificationSettingsModel
 
 class SessionModel(
@@ -91,6 +93,22 @@ class SessionModel(
 
     val currentLibraryKey: LibraryKey?
         get() = organizationId?.let { LibraryKey(it, libraryScope, folderId = null) }
+
+    private var organizationAnalytics: AnalyticsModel? = null
+
+    val analytics: AnalyticsModel
+        get() =
+            organizationAnalytics
+                ?: analytics(AnalyticsScope.Organization).also {
+                    it.organizationChanged(analyticsOrganizationId)
+                    organizationAnalytics = it
+                }
+
+    val analyticsOrganizationId: String?
+        get() = if (isSwitchingOrganization) null else organizationId
+
+    fun analytics(of: AnalyticsScope): AnalyticsModel =
+        AnalyticsModel(of, api, cache, credentials.userId, toasts, scope)
 
     fun library(key: LibraryKey): LibraryModel =
         libraries.getOrPut(key) {
@@ -173,6 +191,7 @@ class SessionModel(
             libraries.clear()
         }
         bootstrap = fresh
+        organizationAnalytics?.organizationChanged(analyticsOrganizationId)
         val known = fresh.spaces.mapTo(mutableSetOf()) { it.id }
         if (remembered != null && remembered in known) {
             libraryScope = LibraryScope.Space(remembered)
@@ -204,6 +223,7 @@ class SessionModel(
     fun switchOrganization(organization: Organization): Job? {
         if (organization.id == organizationId || isSwitchingOrganization) return null
         isSwitchingOrganization = true
+        organizationAnalytics?.organizationChanged(null)
         val switch = scope.launch {
             organizationWrites.withLock {
                 try {
@@ -217,6 +237,7 @@ class SessionModel(
                     toasts.show(failure.error)
                 } finally {
                     isSwitchingOrganization = false
+                    organizationAnalytics?.organizationChanged(organizationId)
                 }
             }
         }
