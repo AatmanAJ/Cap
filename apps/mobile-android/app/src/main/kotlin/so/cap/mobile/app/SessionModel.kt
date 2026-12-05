@@ -25,6 +25,7 @@ import so.cap.kit.CapApiError
 import so.cap.kit.CapApiException
 import so.cap.kit.CapId
 import so.cap.kit.CapSummary
+import so.cap.kit.CapUser
 import so.cap.kit.CredentialSnapshot
 import so.cap.kit.LinkAccess
 import so.cap.kit.Organization
@@ -32,9 +33,10 @@ import so.cap.kit.PlanStatus
 import so.cap.kit.SnapshotCache
 import so.cap.kit.Space
 import so.cap.mobile.R
+import so.cap.mobile.features.settings.NotificationSettingsModel
 
 class SessionModel(
-    private val api: CapApi,
+    val api: CapApi,
     private val cache: SnapshotCache,
     val credentials: CredentialSnapshot,
     val scope: CoroutineScope,
@@ -49,6 +51,9 @@ class SessionModel(
         private set
 
     var plan: PlanStatus? by mutableStateOf(null)
+        private set
+
+    var planError: CapApiError? by mutableStateOf(null)
         private set
 
     var libraryScope: LibraryScope by mutableStateOf(LibraryScope.Personal)
@@ -66,6 +71,8 @@ class SessionModel(
     private val edits = CapEdits()
     private val deleting = mutableSetOf<String>()
     private val visibilityWrites = mutableMapOf<String, Mutex>()
+    internal val profileWrites = Mutex()
+    internal val organizationWrites = Mutex()
 
     val organizationId: String?
         get() = bootstrap?.let { it.activeOrganizationId ?: it.user.activeOrganizationId }
@@ -135,10 +142,19 @@ class SessionModel(
         return refresh
     }
 
+    fun reloadBootstrap(): Job {
+        bootstrapGeneration += 1
+        bootstrapRefresh = null
+        return refreshBootstrap()
+    }
+
     fun refreshPlan(): Job = scope.launch {
         try {
             plan = api.plan()
-        } catch (_: CapApiException) {}
+            planError = null
+        } catch (failure: CapApiException) {
+            planError = failure.error
+        }
     }
 
     // The remembered scope is read before anything changes, so that the bootstrap, the dropped
@@ -189,21 +205,31 @@ class SessionModel(
         if (organization.id == organizationId || isSwitchingOrganization) return null
         isSwitchingOrganization = true
         val switch = scope.launch {
-            try {
-                val fresh = api.setActiveOrganization(organization.id)
-                bootstrapGeneration += 1
-                apply(fresh, bootstrapGeneration)
-                bootstrapError = null
-                toasts.show("Switched to ${organization.name}", icon = R.drawable.ic_domain)
-                cache.write(Bootstrap.serializer(), fresh, credentials.userId, BOOTSTRAP_KEY)
-            } catch (failure: CapApiException) {
-                toasts.show(failure.error)
-            } finally {
-                isSwitchingOrganization = false
+            organizationWrites.withLock {
+                try {
+                    val fresh = api.setActiveOrganization(organization.id)
+                    bootstrapGeneration += 1
+                    apply(fresh, bootstrapGeneration)
+                    bootstrapError = null
+                    toasts.show("Switched to ${organization.name}", icon = R.drawable.ic_domain)
+                    cache.write(Bootstrap.serializer(), fresh, credentials.userId, BOOTSTRAP_KEY)
+                } catch (failure: CapApiException) {
+                    toasts.show(failure.error)
+                } finally {
+                    isSwitchingOrganization = false
+                }
             }
         }
         switching = switch
         return switch
+    }
+
+    val notificationSettings by lazy { NotificationSettingsModel(api, scope) }
+
+    fun updateUser(user: CapUser) {
+        bootstrapGeneration += 1
+        bootstrapRefresh = null
+        bootstrap = bootstrap?.copy(user = user)
     }
 
     var folderDraft: FolderDraft? by mutableStateOf(null)

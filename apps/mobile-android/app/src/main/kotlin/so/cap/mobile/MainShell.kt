@@ -49,8 +49,10 @@ import kotlinx.serialization.Serializable
 import so.cap.kit.CapEditState
 import so.cap.kit.CapId
 import so.cap.kit.ShareTarget
+import so.cap.mobile.app.AppVersion
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.SettingsPreferences
 import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.app.UploadSource
 import so.cap.mobile.designsystem.CapTheme
@@ -64,6 +66,14 @@ import so.cap.mobile.features.home.FolderScreen
 import so.cap.mobile.features.home.HomeScreen
 import so.cap.mobile.features.home.LoomImportSheet
 import so.cap.mobile.features.home.OpenLinkSheet
+import so.cap.mobile.features.settings.DeleteAccountScreen
+import so.cap.mobile.features.settings.NotificationSettingsScreen
+import so.cap.mobile.features.settings.OrganizationScreen
+import so.cap.mobile.features.settings.OrganizationSettingsScreen
+import so.cap.mobile.features.settings.ProfileScreen
+import so.cap.mobile.features.settings.RecordingDefaultsScreen
+import so.cap.mobile.features.settings.SettingsDestination
+import so.cap.mobile.features.settings.SettingsScreen
 
 enum class AppTab(@StringRes val title: Int, @DrawableRes val icon: Int) {
     Caps(R.string.tab_caps, R.drawable.ic_video_library),
@@ -94,6 +104,8 @@ sealed interface Route : NavKey {
     @Serializable data object Analytics : Route
 
     @Serializable data object Settings : Route
+
+    @Serializable data class SettingsPage(val destination: SettingsDestination) : Route
 }
 
 @Composable
@@ -103,7 +115,10 @@ fun MainShell(
     uploads: UploadCenter,
     shareLink: ShareTarget?,
     onShareLinkOpened: () -> Unit,
-    settings: @Composable () -> Unit,
+    version: AppVersion,
+    settings: SettingsPreferences,
+    signingOut: Boolean,
+    onSignOut: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(AppTab.Caps) }
     var recorderOpen by rememberSaveable { mutableStateOf(false) }
@@ -347,7 +362,60 @@ fun MainShell(
                             )
                         }
                         entry<Route.Analytics> { PlaceholderPage(R.string.tab_analytics) }
-                        entry<Route.Settings> { settings() }
+                        entry<Route.Settings> {
+                            SettingsScreen(
+                                session = session,
+                                settings = settings,
+                                version = version,
+                                signingOut = signingOut,
+                                onSignOut = onSignOut,
+                                onClose = { tab = AppTab.Caps },
+                                onOpenFolders = {
+                                    session.beginFolder()
+                                    tab = AppTab.Caps
+                                },
+                                onImportLoom = {
+                                    loomSheetOpen = true
+                                    tab = AppTab.Caps
+                                },
+                                onOpen = { destination ->
+                                    if (settingsStack.lastOrNull() == Route.Settings) {
+                                        settingsStack.add(Route.SettingsPage(destination))
+                                    }
+                                },
+                            )
+                        }
+                        entry<Route.SettingsPage> { route ->
+                            val back = {
+                                settingsStack.removeLastOrNull()
+                                Unit
+                            }
+                            when (route.destination) {
+                                SettingsDestination.Profile -> ProfileScreen(session) { back() }
+                                SettingsDestination.Organization ->
+                                    OrganizationScreen(
+                                        session = session,
+                                        onBack = back,
+                                        onOpenSettings = {
+                                            settingsStack.add(
+                                                Route.SettingsPage(
+                                                    SettingsDestination.OrganizationSettings
+                                                )
+                                            )
+                                        },
+                                    )
+                                SettingsDestination.OrganizationSettings ->
+                                    OrganizationSettingsScreen(session) { back() }
+                                SettingsDestination.RecordingDefaults ->
+                                    RecordingDefaultsScreen(settings) { back() }
+                                SettingsDestination.Notifications ->
+                                    NotificationSettingsScreen(session.notificationSettings) {
+                                        back()
+                                    }
+                                SettingsDestination.DeleteAccount ->
+                                    DeleteAccountScreen(session, onSignOut) { back() }
+                            }
+                        }
                     },
             )
         }
