@@ -146,6 +146,34 @@ class Notifications(private val context: Context) {
             .setAutoCancel(true)
             .build()
 
+    fun screenshotCountdown(captureAtMillis: Long): Notification =
+        builder(RECORDING, context.getString(R.string.screenshot_counting), null)
+            .setSmallIcon(R.drawable.ic_timer)
+            .setContentText(context.getString(R.string.screenshot_counting_detail))
+            .setOngoing(true)
+            .setShowWhen(true)
+            .setWhen(captureAtMillis)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .build()
+
+    fun screenshotReady(id: String): Notification =
+        builder(RECORDING, context.getString(R.string.screenshot_ready), null)
+            .setSmallIcon(R.drawable.ic_check_circle)
+            .setContentText(context.getString(R.string.screenshot_ready_detail))
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    Intent(context, MainActivity::class.java)
+                        .setAction(MainActivity.OPEN_SCREENSHOT)
+                        .putExtra(MainActivity.OPEN_SCREENSHOT, id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            )
+            .setAutoCancel(true)
+            .build()
+
     fun recordingFailed(message: String): Notification =
         builder(RECORDING, message, null)
             .setSmallIcon(R.drawable.ic_error)

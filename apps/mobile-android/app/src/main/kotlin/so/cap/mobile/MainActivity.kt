@@ -57,6 +57,7 @@ import so.cap.mobile.app.CapturePreferences
 import so.cap.mobile.app.Phase
 import so.cap.mobile.app.RecorderSurfaceCenter
 import so.cap.mobile.app.RecordingCoordinator
+import so.cap.mobile.app.ScreenshotProjects
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.StudioProjects
@@ -74,6 +75,7 @@ import so.cap.mobile.features.cap.PictureInPictureContent
 import so.cap.mobile.features.cap.PictureInPictureParamsEffect
 import so.cap.mobile.services.RecordingUploadWorker
 import so.cap.mobile.services.ScreenRecordingService
+import so.cap.mobile.services.ScreenshotService
 import so.cap.mobile.services.StudioRecordingService
 
 class MainActivity : ComponentActivity() {
@@ -188,6 +190,7 @@ class MainActivity : ComponentActivity() {
                             services.recorderSurfaces,
                             services.version,
                             services.studioProjects,
+                            services.screenshotProjects,
                             services.media,
                             services.settings,
                             services.firstRun,
@@ -215,6 +218,7 @@ class MainActivity : ComponentActivity() {
             ScreenRecordingService.stop(this)
             StudioRecordingService.stop(this)
         }
+        intent.getStringExtra(OPEN_SCREENSHOT)?.let(ScreenshotService::reopen)
         intent.dataString?.let { url ->
             val link = DeepLink.parse(url)
             // Any app can fire this public link, so only the explicit non-exported component
@@ -271,6 +275,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val STOP_SCREEN_RECORDING = "so.cap.mobile.StopScreenRecording"
+        const val OPEN_SCREENSHOT = "so.cap.mobile.OpenScreenshot"
     }
 }
 
@@ -306,6 +311,7 @@ private fun Root(
     surfaces: RecorderSurfaceCenter,
     version: AppVersion,
     studioProjects: StudioProjects,
+    screenshotProjects: ScreenshotProjects,
     mediaClient: OkHttpClient,
     settings: so.cap.mobile.app.SettingsPreferences,
     firstRun: so.cap.mobile.app.FirstRunPreferences,
@@ -348,6 +354,7 @@ private fun Root(
                                 signingOut = model.isSigningOut,
                                 onSignOut = { model.signOut() },
                                 studioProjects = studioProjects,
+                                screenshotProjects = screenshotProjects,
                                 mediaClient = mediaClient,
                             )
                         }

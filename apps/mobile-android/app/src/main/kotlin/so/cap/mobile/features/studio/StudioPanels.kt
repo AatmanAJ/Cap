@@ -85,6 +85,7 @@ private enum class SourceKind(@StringRes val label: Int) {
 
 private fun BackgroundSource.kind(): SourceKind =
     when (this) {
+        BackgroundSource.None -> SourceKind.Color
         is BackgroundSource.Wallpaper -> SourceKind.Wallpaper
         is BackgroundSource.Gradient -> SourceKind.Gradient
         is BackgroundSource.Color -> SourceKind.Color

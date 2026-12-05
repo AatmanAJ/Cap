@@ -5,6 +5,8 @@ import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -48,6 +50,7 @@ import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -67,6 +70,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import so.cap.kit.DeepLink
 import so.cap.kit.RecorderLaunchMode
@@ -78,19 +82,24 @@ import so.cap.mobile.app.FirstRunPreferences
 import so.cap.mobile.app.RecorderSurfaceCenter
 import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.RecordingDefaults
+import so.cap.mobile.app.ScreenshotProjects
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.SettingsPreferences
 import so.cap.mobile.app.StudioProjects
+import so.cap.mobile.app.Toast
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.features.permissions.PermissionOutcome
 import so.cap.mobile.features.permissions.RuntimeAppPermission
 import so.cap.mobile.features.permissions.RuntimePermissionPrimeSheet
 import so.cap.mobile.features.permissions.granted
 import so.cap.mobile.features.permissions.rememberRuntimePermissionRequester
+import so.cap.mobile.features.screenshot.importScreenshot
 import so.cap.mobile.services.RecorderSurfaceAvailability
 import so.cap.mobile.services.ScreenCaptureConsent
 import so.cap.mobile.services.ScreenRecordingService
 import so.cap.mobile.services.ScreenRecordingState
+import so.cap.mobile.services.ScreenshotService
+import so.cap.mobile.services.ScreenshotState
 import so.cap.mobile.services.StudioRecordingService
 import so.cap.mobile.services.StudioRecordingState
 
@@ -104,6 +113,7 @@ fun RecordScreen(
     folderId: String?,
     capture: CapturePreferences,
     studioProjects: StudioProjects,
+    screenshotProjects: ScreenshotProjects,
     settings: SettingsPreferences,
     firstRun: FirstRunPreferences,
     launch: DeepLink.OpenRecorder?,
@@ -111,9 +121,11 @@ fun RecordScreen(
     onOpenSettings: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenStudio: (String) -> Unit,
+    onOpenScreenshot: (String) -> Unit,
     onOpenCap: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val loadedDefaults by
         produceState<RecordingDefaults?>(null) {
@@ -144,6 +156,38 @@ fun RecordScreen(
     var studioCamera by rememberSaveable { mutableStateOf(defaults.cameraOn) }
     var studioMicrophone by rememberSaveable { mutableStateOf(defaults.microphoneOn) }
     val studio by StudioRecordingService.current.collectAsState()
+    val screenshot by ScreenshotService.current.collectAsState()
+    var screenshotDelay by rememberSaveable { mutableStateOf(ScreenshotDelay.THREE) }
+    val screenshotConsent =
+        rememberLauncherForActivityResult(ScreenCaptureConsent()) { granted ->
+            if (granted != null && captureMode == CaptureMode.SCREENSHOT) {
+                ScreenshotService.start(context, granted, screenshotDelay.seconds)
+                activity?.moveTaskToBack(true)
+            }
+        }
+    val resources = LocalResources.current
+    var importing by remember { mutableStateOf(false) }
+    val screenshotPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            importing = true
+            scope.launch {
+                val id =
+                    withContext(Dispatchers.IO) {
+                        importScreenshot(context.contentResolver, screenshotProjects, uri)
+                    }
+                importing = false
+                if (id != null) {
+                    onOpenScreenshot(id)
+                } else {
+                    session.toasts.show(
+                        resources.getString(R.string.screenshot_import_failed),
+                        R.drawable.ic_warning,
+                        Toast.Style.Error,
+                    )
+                }
+            }
+        }
     val model =
         remember(defaults) {
             RecordModel(
@@ -272,7 +316,6 @@ fun RecordScreen(
     LaunchedEffect(configuration) {
         model.setDisplayRotation(ContextCompat.getDisplayOrDefault(context).rotation * 90)
     }
-    val activity = LocalActivity.current
     val studioRecording = studio as? StudioRecordingState.Recording
     val recording = model.isRecording || studioRecording != null
     val countingDown =
@@ -403,6 +446,7 @@ fun RecordScreen(
         model.screen,
         captureMode,
         studio,
+        screenshot,
         countdown.remaining,
     ) {
         val request = launch ?: return@LaunchedEffect
@@ -420,9 +464,9 @@ fun RecordScreen(
                 when (target) {
                     RecorderLaunchMode.INSTANT -> CaptureMode.INSTANT
                     RecorderLaunchMode.STUDIO -> CaptureMode.STUDIO
-                    RecorderLaunchMode.SCREENSHOT -> null
+                    RecorderLaunchMode.SCREENSHOT -> CaptureMode.SCREENSHOT
                 }
-            if (targetCaptureMode != null && captureMode != targetCaptureMode) {
+            if (captureMode != targetCaptureMode) {
                 chooseMode(targetCaptureMode)
                 return@LaunchedEffect
             }
@@ -460,7 +504,10 @@ fun RecordScreen(
                 if (studio == StudioRecordingState.Idle) startStudioCapture()
                 handledLaunch = request
             }
-            RecorderLaunchMode.SCREENSHOT -> handledLaunch = request
+            RecorderLaunchMode.SCREENSHOT -> {
+                if (screenshot == ScreenshotState.Idle) screenshotConsent.launch(Unit)
+                handledLaunch = request
+            }
         }
     }
 
@@ -502,6 +549,16 @@ fun RecordScreen(
                 captureMode,
                 chooseMode,
                 studio,
+                screenshot,
+                screenshotDelay,
+                importing,
+                { screenshotDelay = it },
+                { screenshotConsent.launch(Unit) },
+                {
+                    screenshotPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
                 studioCamera,
                 studioMicrophone,
                 lastProject,
@@ -540,6 +597,12 @@ private fun Controls(
     captureMode: CaptureMode,
     onChooseMode: (CaptureMode) -> Unit,
     studio: StudioRecordingState,
+    screenshot: ScreenshotState,
+    screenshotDelay: ScreenshotDelay,
+    importing: Boolean,
+    onScreenshotDelay: (ScreenshotDelay) -> Unit,
+    onScreenshotCapture: () -> Unit,
+    onScreenshotImport: () -> Unit,
     studioCamera: Boolean,
     studioMicrophone: Boolean,
     lastProject: String?,
@@ -578,6 +641,7 @@ private fun Controls(
             ?: (studio as? StudioRecordingState.Counting)?.recordingAt
     val serviceCountdownRemaining = serviceCountdownSeconds(serviceCountdown)
     val instant = captureMode == CaptureMode.INSTANT
+    val screenshotMode = captureMode == CaptureMode.SCREENSHOT
     val cameraMode = instant && model.mode == RecordMode.CAMERA
     val screenMode = instant && model.mode == RecordMode.SCREEN
     var savedCapture by remember { mutableStateOf<SavedCapture?>(null) }
@@ -627,6 +691,9 @@ private fun Controls(
         }
     }
     val clock = recordingClock(liveSeconds)
+    val metrics = LocalResources.current.displayMetrics
+    val frame =
+        stringResource(R.string.screenshot_dimensions, metrics.widthPixels, metrics.heightPixels)
     val limitSeconds =
         if (cameraRecording != null || screenRecording != null || studioRecording != null) {
             model.limit?.inWholeSeconds
@@ -640,7 +707,7 @@ private fun Controls(
             RecorderVisualPhase.Live,
             RecorderVisualPhase.Paused ->
                 if (limitSeconds != null) "$clock/${recordingClock(limitSeconds)}" else clock
-            else -> recordingClock(0)
+            else -> if (screenshotMode) frame else recordingClock(0)
         }
     val readoutWarning =
         remainingSeconds != null &&
@@ -653,10 +720,18 @@ private fun Controls(
             stringResource(
                 when (visualPhase) {
                     RecorderVisualPhase.Countdown -> R.string.recorder_countdown_caption
-                    RecorderVisualPhase.Saved -> R.string.recorder_stopped_instant_caption
+                    RecorderVisualPhase.Saved ->
+                        when (captureMode) {
+                            CaptureMode.STUDIO -> R.string.recorder_stopped_studio_caption
+                            CaptureMode.SCREENSHOT -> R.string.recorder_stopped_screenshot_caption
+                            else -> R.string.recorder_stopped_instant_caption
+                        }
                     else ->
-                        if (captureMode == CaptureMode.STUDIO) R.string.recorder_studio_caption
-                        else R.string.recorder_instant_caption
+                        when (captureMode) {
+                            CaptureMode.STUDIO -> R.string.recorder_studio_caption
+                            CaptureMode.SCREENSHOT -> R.string.recorder_screenshot_caption
+                            else -> R.string.recorder_instant_caption
+                        }
                 }
             )
         }
@@ -676,7 +751,6 @@ private fun Controls(
                 id = "SCREENSHOT",
                 title = stringResource(R.string.recorder_mode_screenshot),
                 label = stringResource(R.string.recorder_mode_screenshot_short),
-                enabled = false,
             ),
         )
     val cameraOn =
@@ -685,7 +759,12 @@ private fun Controls(
                 phase is RecordPhase.Recording ||
                 phase == RecordPhase.Finishing)
     val shutter: () -> Unit = {
-        if (captureMode == CaptureMode.STUDIO) {
+        if (screenshotMode) {
+            if (screenshot == ScreenshotState.Idle && !importing) {
+                haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                onScreenshotCapture()
+            }
+        } else if (captureMode == CaptureMode.STUDIO) {
             when {
                 studio is StudioRecordingState.Counting -> {
                     haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
@@ -797,11 +876,12 @@ private fun Controls(
                 model.screen is ScreenRecordingState.Counting ||
                 studio is StudioRecordingState.Counting ||
                 captureMode == CaptureMode.STUDIO ||
+                (screenshotMode && screenshot == ScreenshotState.Idle && !importing) ||
                 (screenMode && model.screen == ScreenRecordingState.Idle) ||
                 (cameraMode && phase == RecordPhase.Ready) ||
                 model.isRecording ||
                 screenRecording != null,
-        screenshot = false,
+        screenshot = screenshotMode,
         saved = savedCapture != null,
         onShutter = shutter,
         onPause = {
@@ -839,8 +919,15 @@ private fun Controls(
         preparing = cameraMode && phase == RecordPhase.Preparing,
         cameraPreview = if (cameraMode) cameraPreview else null,
     ) {
+        if (screenshotMode && open) {
+            ScreenshotModePanel(
+                delay = screenshotDelay,
+                onDelay = onScreenshotDelay,
+                onImport = onScreenshotImport,
+            )
+        }
         val cameraFlipVisible = cameraMode && (open || model.isRecording)
-        if (open || cameraFlipVisible) {
+        if (instant && (open || cameraFlipVisible)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
