@@ -17,7 +17,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import so.cap.mobile.CapApplication
-import so.cap.mobile.services.UploadNotifications
 
 @RunWith(AndroidJUnit4::class)
 class LocalDataTest {
@@ -63,15 +62,17 @@ class LocalDataTest {
 
     @Test
     fun removingLocalDataTakesDownEveryNotificationTheAppPosted() {
-        val notifications = UploadNotifications(app)
-        notifications.uploaded("cap_ready", "Video from Photos")
-        notifications.importing("cap_loom", fraction = null)
+        val notifications = app.services.notifications
+        fun upload(title: String) =
+            notifications.upload(title, LiveKind.Video, LiveState(LivePhase.Done), stale = false)
+        notifications.post("cap_ready", upload("Video from Photos"))
+        notifications.post("cap_loom", upload("Loom import"))
         await { postedTags().containsAll(listOf("cap_loom", "cap_ready")) }
 
         runBlocking { app.services.removeLocalData() }
         // The notification service applies posts and cancels in order, so once this one shows,
         // any cancel asked for before it has been applied.
-        notifications.uploaded("cap_after", "Posted after")
+        notifications.post("cap_after", upload("Posted after"))
         await { "cap_after" in postedTags() }
 
         assertEquals(listOf("cap_after"), postedTags())

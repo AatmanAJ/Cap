@@ -29,6 +29,8 @@ sealed interface UploadError {
 
     data class Rejected(val status: Int) : UploadError
 
+    data object TargetUnavailable : UploadError
+
     data class Transport(val error: CapApiError) : UploadError
 
     val description: String
@@ -37,6 +39,7 @@ sealed interface UploadError {
                 InsecureTarget -> "Cap returned an upload destination this app can't trust."
                 FileUnavailable -> "The video file is no longer available."
                 is Rejected -> "Storage rejected the upload. Try again."
+                TargetUnavailable -> "The upload link expired and couldn't be renewed yet."
                 is Transport -> error.description
             }
 
@@ -45,6 +48,7 @@ sealed interface UploadError {
             when (this) {
                 is Rejected -> status == 408 || status == 429 || status in 500..599
                 is Transport -> error.isRetryable
+                TargetUnavailable -> true
                 InsecureTarget,
                 FileUnavailable -> false
             }
@@ -62,12 +66,15 @@ suspend fun <T> withLiveTarget(
     send: suspend (UploadTarget) -> T,
 ): T {
     val expired = Duration.between(issuedAt, now) >= targetRefreshAfter
-    val first = if (expired) refresh() ?: target else target
+    val fresh = if (expired) refresh() else null
     try {
-        return send(first)
+        return send(fresh ?: target)
     } catch (error: UploadException) {
-        if (expired || error.error != UploadError.Rejected(403)) throw error
-        return send(refresh() ?: throw error)
+        if (error.error != UploadError.Rejected(403) || fresh != null) throw error
+        val renewed =
+            (if (expired) null else refresh())
+                ?: throw UploadException(UploadError.TargetUnavailable)
+        return send(renewed)
     }
 }
 
