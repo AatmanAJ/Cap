@@ -10,13 +10,20 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import so.cap.kit.AspectRatio
+import so.cap.kit.CameraPosition
+import so.cap.kit.CameraXPosition
+import so.cap.kit.CameraYPosition
 import so.cap.kit.EditRange
 import so.cap.kit.LumaFrame
+import so.cap.kit.ReframeOverride
+import so.cap.kit.SocialAspect
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioRecording
 import so.cap.kit.StudioTrack
 import so.cap.kit.TrimEdge
 import so.cap.kit.ZoomSegment
+import so.cap.kit.reframed
 import so.cap.mobile.app.ModelClock
 
 class StudioEditorModelTest {
@@ -199,6 +206,79 @@ class StudioEditorModelTest {
         assertEquals(StudioEditorModel.ZoomAnalysis.Failed, model.analysis)
         assertEquals(listOf(ZoomSegment(1.0, 3.0, suggested = true)), model.project.zoomSegments)
         assertFalse(model.canUndo)
+    }
+
+    private val withCamera =
+        StudioProject(
+            id = "p",
+            title = "Studio Recording",
+            createdAt = 0,
+            recording =
+                StudioRecording(12.0, StudioTrack(1080, 2340), StudioTrack(720, 1280), true),
+        )
+    private val reframing = StudioEditorModel(withCamera, ModelClock().scope) { saved += it }
+    private val topLeft = CameraPosition(CameraXPosition.LEFT, CameraYPosition.TOP)
+
+    @Test
+    fun aCameraMoveIn16By9OnlyChangesTheWideFile() {
+        reframing.showReframe(SocialAspect.WIDE)
+        assertEquals(AspectRatio.WIDE, reframing.shown.aspectRatio)
+
+        reframing.changeShown(
+            reframing.shown.copy(camera = reframing.shown.camera.copy(position = topLeft))
+        )
+
+        assertEquals(topLeft, reframing.shown.camera.position)
+        assertEquals(
+            mapOf(SocialAspect.WIDE to ReframeOverride(cameraPosition = topLeft)),
+            reframing.project.reframes,
+        )
+        assertEquals(withCamera.camera, reframing.project.camera)
+        assertEquals(withCamera.aspectRatio, reframing.project.aspectRatio)
+        assertEquals(
+            withCamera.reframed(SocialAspect.VERTICAL),
+            reframing.project.reframed(SocialAspect.VERTICAL).copy(reframes = emptyMap()),
+        )
+        assertEquals(listOf(reframing.project), saved)
+        reframing.undo()
+        assertTrue(reframing.project.reframes.isEmpty())
+    }
+
+    @Test
+    fun aSliderDragInSquareBecomesOneUndoableChange() {
+        reframing.showReframe(SocialAspect.SQUARE)
+
+        reframing.adjustShown(
+            reframing.shown.copy(background = reframing.shown.background.copy(padding = 30.0))
+        )
+        reframing.adjustShown(
+            reframing.shown.copy(background = reframing.shown.background.copy(padding = 40.0))
+        )
+
+        assertEquals(40.0, reframing.shown.background.padding, 0.0)
+        assertTrue(saved.isEmpty())
+        reframing.finishAdjusting()
+        assertEquals(
+            mapOf(SocialAspect.SQUARE to ReframeOverride(padding = 40.0)),
+            reframing.project.reframes,
+        )
+        assertEquals(withCamera.background.padding, reframing.project.background.padding, 0.0)
+        assertEquals(1, saved.size)
+        reframing.undo()
+        assertEquals(withCamera, reframing.project)
+    }
+
+    @Test
+    fun theOriginalChipEditsTheProjectItself() {
+        reframing.showReframe(SocialAspect.VERTICAL)
+        reframing.showReframe(null)
+
+        reframing.changeShown(
+            reframing.shown.copy(camera = reframing.shown.camera.copy(position = topLeft))
+        )
+
+        assertEquals(topLeft, reframing.project.camera.position)
+        assertTrue(reframing.project.reframes.isEmpty())
     }
 
     @Test

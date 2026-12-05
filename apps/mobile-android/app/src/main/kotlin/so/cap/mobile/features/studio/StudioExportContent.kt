@@ -37,6 +37,12 @@ import so.cap.mobile.designsystem.CapTextAction
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 
+data class ExportProgress(
+    val files: List<so.cap.kit.SocialAspect?>,
+    val index: Int,
+    val fraction: Float,
+)
+
 enum class ExportQuality(val label: Int, val choice: Int, val longEdge: Int, val shortEdge: Int) {
     HD(R.string.export_quality_720, R.string.export_quality_choice_720, 1280, 720),
     FULL_HD(R.string.export_quality_1080, R.string.export_quality_choice_1080, 1920, 1080),
@@ -83,7 +89,7 @@ fun StudioExportContent(
                 ExportChoices(exports = exports, duration = duration, onExport = onExport)
             StudioExportModel.Stage.EXPORTING ->
                 ExportingProgress(
-                    progress = exports.progress ?: 0f,
+                    progress = exports.progress ?: ExportProgress(listOf(null), 0, 0f),
                     duration = duration,
                     quality = exports.quality,
                     onCancel = exports::cancel,
@@ -91,6 +97,7 @@ fun StudioExportContent(
             StudioExportModel.Stage.DONE ->
                 ExportDone(
                     duration = duration,
+                    canUpload = exports.canUpload,
                     onUpload = onUpload,
                     onShare = onShare,
                     onSave = onSave,
@@ -106,6 +113,13 @@ private fun ExportChoices(
     onExport: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
+        AspectChips(
+            options = ExportFormat.entries,
+            selected = exports.format,
+            tag = "export-aspect",
+            onSelect = exports::choose,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+        )
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(30.dp),
@@ -167,12 +181,12 @@ private fun ExportChoices(
 
 @Composable
 private fun ExportingProgress(
-    progress: Float,
+    progress: ExportProgress,
     duration: String,
     quality: ExportQuality,
     onCancel: () -> Unit,
 ) {
-    val shown = progress.coerceIn(0f, 1f)
+    val shown = ((progress.index + progress.fraction) / progress.files.size).coerceIn(0f, 1f)
     val percent = (shown * 100).toInt()
     Column(Modifier.fillMaxWidth()) {
         CapLargeNumericReadout(
@@ -251,6 +265,7 @@ private fun ExportTickProgress(fraction: Float, modifier: Modifier = Modifier) {
 @Composable
 private fun ExportDone(
     duration: String,
+    canUpload: Boolean,
     onUpload: () -> Unit,
     onShare: () -> Unit,
     onSave: () -> Unit,
@@ -268,11 +283,13 @@ private fun ExportDone(
             color = CapTheme.colors.textSecondary,
             style = CapType.body,
         )
-        CapPrimaryButton(
-            text = stringResource(R.string.export_upload),
-            onClick = onUpload,
-            modifier = Modifier.fillMaxWidth().testTag("export-upload"),
-        )
+        if (canUpload) {
+            CapPrimaryButton(
+                text = stringResource(R.string.export_upload),
+                onClick = onUpload,
+                modifier = Modifier.fillMaxWidth().testTag("export-upload"),
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().height(56.dp),
             horizontalArrangement = Arrangement.spacedBy(26.dp),

@@ -45,6 +45,7 @@ import so.cap.kit.InsetRect
 import so.cap.kit.InsetSpan
 import so.cap.kit.Rgb
 import so.cap.kit.ScreenInsets
+import so.cap.kit.SocialAspect
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioRecording
 import so.cap.kit.StudioTrack
@@ -87,7 +88,6 @@ fun StudioEditorSample(
     device: DeviceStyle = DeviceStyle(),
     prepareExport: (StudioExportModel) -> Unit = {},
     prepare: (StudioEditorModel) -> Unit = {},
-
 ) {
     val scope = rememberCoroutineScope()
     val style = sampleDevice(device)
@@ -125,6 +125,13 @@ fun StudioEditorSample(
         camera = { SampleCamera(it) },
         screen = { SampleScreen(it) },
     )
+}
+
+@Composable
+fun ReframeSample(aspect: SocialAspect) {
+    StudioEditorSample(StudioEditorModel.Tool.CAMERA, DeviceStyle(frame = true)) {
+        it.showReframe(aspect)
+    }
 }
 
 @Composable
