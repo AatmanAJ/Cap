@@ -15,11 +15,14 @@
     <string name="recorder_camera_preview_on">Camera is off. Tap to turn it on</string>
     <string name="recorder_open_last_cap">Open the library. Last Cap</string>
     <string name="recorder_instant_caption">Uploads while you record. The link is ready when you stop.</string>
+    <string name="recorder_studio_caption">Screen, camera and voice on separate tracks. Edit before anything uploads.</string>
     <string name="recorder_countdown_caption">Tap the shutter to cancel.</string>
     <string name="recorder_free_limit_caption">Recording stops automatically at 5:00.</string>
     <string name="recorder_stopped_instant_caption">Stopped. Saving your recording.</string>
     <string name="recorder_mode_camera">Camera</string>
     <string name="recorder_mode_screen">Screen</string>
+    <string name="recorder_microphone_on">Microphone on</string>
+    <string name="recorder_microphone_off">Microphone off</string>
     <string name="recorder_start">Start recording</string>
     <string name="recorder_stop">Stop recording</string>
     <string name="recorder_flip_to_back">Switch to back camera</string>
@@ -49,6 +52,10 @@
     <string name="recent_link_copied">Link copied</string>
     <string name="recent_dismiss">Dismiss</string>
     <string name="recent_open">open the recording</string>
+    <string name="studio_panel_title">Studio Mode</string>
+    <string name="studio_panel_message">Records your screen, camera and voice as separate tracks on this phone. Style and trim it before anything uploads.</string>
+    <string name="studio_panel_camera_on">Camera on</string>
+    <string name="studio_panel_camera_off">Camera off</string>
     <string name="tile_cap">Cap</string>
     <string name="tile_subtitle_choose_mode">Hold to pick a mode</string>
     <string name="tile_paused">Paused</string>

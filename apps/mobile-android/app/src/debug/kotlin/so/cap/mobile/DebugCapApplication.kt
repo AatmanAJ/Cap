@@ -3,13 +3,23 @@ package so.cap.mobile
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import java.io.File
 import java.io.IOException
 import so.cap.kit.CapEnvironment
+import so.cap.media.SegmentWriter
+import so.cap.media.SegmentWriterException
+import so.cap.media.VideoEndOfInput
+import so.cap.media.VideoFormat
 import so.cap.mobile.features.permissions.RuntimeAppPermission
 import so.cap.mobile.features.permissions.RuntimePermissionControl
+import so.cap.mobile.services.StudioWriterFactory
+import so.cap.mobile.services.StudioWriterTrack
 
 class DebugCapApplication :
-    CapApplication(), Application.ActivityLifecycleCallbacks, RuntimePermissionControl {
+    CapApplication(),
+    Application.ActivityLifecycleCallbacks,
+    StudioWriterFactory,
+    RuntimePermissionControl {
     @Volatile var deniedRuntimePermissions = emptySet<RuntimeAppPermission>()
 
     override fun permissionDenied(permission: RuntimeAppPermission): Boolean =
@@ -19,6 +29,31 @@ class DebugCapApplication :
         super.onCreate()
         registerActivityLifecycleCallbacks(this)
     }
+
+    override fun writer(
+        track: StudioWriterTrack,
+        directory: File,
+        video: VideoFormat,
+        onFailure: (SegmentWriterException) -> Unit,
+        videoEndOfInput: VideoEndOfInput,
+    ): SegmentWriter =
+        StudioWriterFactory.Default.writer(
+            track,
+            directory,
+            video,
+            onFailure,
+            videoEndOfInput =
+                if (
+                    (track == StudioWriterTrack.SCREEN &&
+                        DebugRecordingControl.holdEndOfInputStream) ||
+                        (track == StudioWriterTrack.CAMERA &&
+                            DebugRecordingControl.holdCameraEndOfInputStream)
+                ) {
+                    VideoEndOfInput.WITHHOLD
+                } else {
+                    videoEndOfInput
+                },
+        )
 
     override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
         if (activity !is MainActivity && activity !is PatternRecorderActivity) return

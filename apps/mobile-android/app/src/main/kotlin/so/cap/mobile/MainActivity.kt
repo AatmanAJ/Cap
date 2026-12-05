@@ -47,6 +47,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import so.cap.kit.AuthCallback
 import so.cap.kit.DeepLink
 import so.cap.mobile.app.AppModel
@@ -58,6 +59,7 @@ import so.cap.mobile.app.RecorderSurfaceCenter
 import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.StudioProjects
 import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.LocalCapEnvironment
@@ -72,6 +74,7 @@ import so.cap.mobile.features.cap.PictureInPictureContent
 import so.cap.mobile.features.cap.PictureInPictureParamsEffect
 import so.cap.mobile.services.RecordingUploadWorker
 import so.cap.mobile.services.ScreenRecordingService
+import so.cap.mobile.services.StudioRecordingService
 
 class MainActivity : ComponentActivity() {
     private val services
@@ -184,6 +187,8 @@ class MainActivity : ComponentActivity() {
                             services.capture,
                             services.recorderSurfaces,
                             services.version,
+                            services.studioProjects,
+                            services.media,
                             services.settings,
                             services.firstRun,
                             ::signInWith,
@@ -208,6 +213,7 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent) {
         if (intent.component?.className == STOP_SCREEN_RECORDING) {
             ScreenRecordingService.stop(this)
+            StudioRecordingService.stop(this)
         }
         intent.dataString?.let { url ->
             val link = DeepLink.parse(url)
@@ -299,6 +305,8 @@ private fun Root(
     capture: CapturePreferences,
     surfaces: RecorderSurfaceCenter,
     version: AppVersion,
+    studioProjects: StudioProjects,
+    mediaClient: OkHttpClient,
     settings: so.cap.mobile.app.SettingsPreferences,
     firstRun: so.cap.mobile.app.FirstRunPreferences,
     onProvider: (String) -> Unit,
@@ -339,6 +347,8 @@ private fun Root(
                                 firstRun = firstRun,
                                 signingOut = model.isSigningOut,
                                 onSignOut = { model.signOut() },
+                                studioProjects = studioProjects,
+                                mediaClient = mediaClient,
                             )
                         }
                 } else {
