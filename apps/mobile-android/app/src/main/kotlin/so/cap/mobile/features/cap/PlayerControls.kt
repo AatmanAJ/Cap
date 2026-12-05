@@ -149,6 +149,7 @@ fun CapPlayerSurface(
     captions: List<TranscriptCue>? = null,
     surfaceColor: Color = Color.Black,
     compactInlineControls: Boolean = false,
+    overlay: @Composable () -> Unit = {},
 ) {
     val pictureInPicture = LocalPictureInPicture.current
     DisposableEffect(player, isFullscreen, pictureInPicture) {
@@ -194,6 +195,7 @@ fun CapPlayerSurface(
             val raised = isFullscreen && (player.controls.visible || !player.isPlaying)
             CaptionOverlay(player, captions, raised)
         }
+        overlay()
         GestureLayer(player)
         PlayerControls(
             player,
@@ -212,6 +214,7 @@ fun FullscreenPlayer(
     title: String?,
     chapters: List<Chapter>,
     captions: List<TranscriptCue>?,
+    overlay: @Composable () -> Unit,
 ) {
     val activity = LocalActivity.current
     val density = LocalDensity.current
@@ -258,6 +261,7 @@ fun FullscreenPlayer(
             title = title,
             chapters = chapters,
             captions = captions,
+            overlay = overlay,
         )
     }
 }

@@ -525,6 +525,22 @@ class CapDetailModelTest {
     }
 
     @Test
+    fun aCapOverItsShareLimitSaysSoInsteadOfLoadingItsTranscript() = runBlocking {
+        val over = """{"overShareLimit":true}"""
+        val someoneElses =
+            model(handler = serving(Samples.cap("cap_a", owned = false), viewer = over))
+        someoneElses.load().join()
+        someoneElses.loadTranscript().join()
+        assertEquals(Transcript.Unavailable(R.string.cap_over_share_limit), someoneElses.transcript)
+        server?.close()
+
+        val yours = model(handler = serving(viewer = over))
+        yours.load().join()
+        yours.loadTranscript().join()
+        assertEquals(Transcript.Unavailable(R.string.cap_over_share_limit_owner), yours.transcript)
+    }
+
+    @Test
     fun refreshingRetriesATranscriptThatFailedToLoad() = runBlocking {
         val attempts = AtomicInteger()
         val model =
@@ -670,10 +686,11 @@ class CapDetailModelTest {
             viewer: String = "{}",
             transcriptionStatus: String? = null,
             chapters: String = "[]",
+            comments: String = "[]",
         ): String =
             """{"cap":$cap,"summary":null,"chapters":$chapters,""" +
                 """"transcriptionStatus":${transcriptionStatus?.let { "\"$it\"" }},""" +
-                """"comments":[],"shareUrl":"https://cap.so/s/cap_a","viewer":$viewer}"""
+                """"comments":$comments,"shareUrl":"https://cap.so/s/cap_a","viewer":$viewer}"""
     }
 }
 
