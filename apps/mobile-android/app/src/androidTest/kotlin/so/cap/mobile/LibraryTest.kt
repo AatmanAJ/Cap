@@ -1,6 +1,7 @@
 package so.cap.mobile
 
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.SemanticsMatcher
@@ -34,6 +35,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -50,6 +52,8 @@ import so.cap.mobile.app.LibraryKey
 import so.cap.mobile.app.LibraryModel
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionHolder
+import so.cap.mobile.app.UploadPhase
+import so.cap.mobile.app.UploadSource
 import so.cap.mobile.features.cap.CapDetailModel
 import so.cap.mobile.features.cap.CapDetailModels
 
@@ -284,6 +288,21 @@ class LibraryTest {
     }
 
     @Test
+    fun aFailedFirstUploadStillShowsItsBanner() {
+        launch(nobody)
+        val empty = File(app.cacheDir, "empty-upload.mp4").apply { writeBytes(ByteArray(0)) }
+        val uploads = app.services.uploadCenter
+
+        scenario.onActivity { uploads.enqueue(Uri.fromFile(empty), UploadSource.Files, null) }
+
+        await { uploads.visibleJob?.phase is UploadPhase.Failed }
+        compose.onNode(hasText("Upload failed")).assertIsDisplayed()
+        compose.onNode(hasText("No Caps yet.")).assertIsDisplayed()
+        app.services.pendingUploads.removeAll()
+        empty.delete()
+    }
+
+    @Test
     fun aFolderOpensWithItsCapsAndBackReturnsToTheList() {
         launch()
 
@@ -364,7 +383,7 @@ class LibraryTest {
     }
 
     @Test
-    fun theAddMenuListsWhatCanBeAddedAndOpensAPlaceholder() {
+    fun theAddMenuListsWhatCanBeAddedAndOpensTheLoomSheet() {
         launch()
 
         compose.onNode(hasContentDescription("Add")).performClick()
@@ -383,9 +402,10 @@ class LibraryTest {
         }
 
         compose.onNode(hasText("Import from Loom")).performClick()
-        compose.onNode(hasText("Import from Loom")).assertIsDisplayed()
-        compose.onNode(hasContentDescription("Back")).performClick()
+        heading("Import from Loom").assertIsDisplayed()
+        button("Cancel").performClick()
         chip("My Caps").assertIsDisplayed()
+        heading("Import from Loom").assertDoesNotExist()
     }
 
     @Test

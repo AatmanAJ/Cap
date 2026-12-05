@@ -1,8 +1,12 @@
 package so.cap.mobile.app
 
+import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import androidx.work.WorkManager
 import coil3.ImageLoader
 import coil3.disk.DiskCache
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -13,12 +17,16 @@ import okhttp3.OkHttpClient
 import so.cap.kit.CapApi
 import so.cap.kit.CapEnvironment
 import so.cap.kit.CredentialSnapshot
+import so.cap.kit.PendingUploads
 import so.cap.kit.SnapshotCache
+import so.cap.kit.UploadEngine
+import so.cap.mobile.features.cap.PlaybackService
+import so.cap.mobile.services.UploadWorker
 
 class AppVersion(val name: String, val build: Long)
 
 class AppServices(
-    context: Context,
+    private val context: Context,
     val environment: CapEnvironment,
     val imageCache: DiskCache,
     val playback: PlaybackPreferences,
@@ -51,6 +59,14 @@ class AppServices(
 
     val cache = SnapshotCache(context.cacheDir.resolve("snapshots"))
 
+    val uploads = UploadEngine(environment)
+
+    val pendingUploads = PendingUploads(context.noBackupFilesDir.resolve("uploads"))
+
+    val workManager = WorkManager.getInstance(context)
+
+    val uploadCenter = UploadCenter(this, context)
+
     val images: ImageLoader =
         imageLoader(
             context,
@@ -60,9 +76,15 @@ class AppServices(
 
     suspend fun removeLocalData() {
         cache.removeAll()
+        workManager.cancelAllWorkByTag(UploadWorker.TAG)
         withContext(Dispatchers.IO) {
+            try {
+                pendingUploads.removeAll()
+            } catch (_: IOException) {}
             images.memoryCache?.clear()
             imageCache.clear()
         }
+        context.getSystemService(NotificationManager::class.java).cancelAll()
+        context.stopService(Intent(context, PlaybackService::class.java))
     }
 }
