@@ -1,5 +1,6 @@
 package so.cap.mobile
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.view.View
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Job
@@ -64,6 +67,7 @@ class CapDetailTest {
     fun closeTheApp() {
         scenario?.close()
         relay.close()
+        runBlocking { app.services.discardUnfinishedRecordings() }
         app.services.vault.clear()
         runBlocking { app.services.cache.removeAll() }
     }
@@ -214,6 +218,30 @@ class CapDetailTest {
     }
 
     @Test
+    fun aVideoThatStopsUnderTheRecorderLeavesTheScreenOnForTheRecording() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        automation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
+        relay.createsRecordings = true
+        open("cap://s/cap_stress")
+        val player = player(Route.Cap("cap_stress"))
+        compose.onNode(hasContentDescription("Play")).performClick()
+        await { player.isPlaying }
+
+        Espresso.pressBack()
+        val start = hasContentDescription("Start recording") and isEnabled()
+        compose.waitUntil(RECORDER_TIMEOUT) {
+            compose.onAllNodes(start).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(start).performClick()
+        await { app.services.recordingUploads.jobs.any { (it.recordedDuration ?: 0.0) > 0.0 } }
+        checkNotNull(scenario).onActivity { player.togglePlay() }
+        await { !player.isPlaying }
+
+        assertTrue(screenKeptOn())
+    }
+
+    @Test
     fun aRefreshAfterTheVideoFailsPlaysItAgain() {
         val route = Route.Cap("cap_stress")
         open("cap://s/cap_stress")
@@ -241,5 +269,9 @@ class CapDetailTest {
         await { player.currentTime >= 30.0 }
 
         assertTrue(player.currentTime < 40.0)
+    }
+
+    private companion object {
+        const val RECORDER_TIMEOUT = 15_000L
     }
 }

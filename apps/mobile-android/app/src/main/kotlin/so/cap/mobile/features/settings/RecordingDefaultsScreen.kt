@@ -11,12 +11,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import so.cap.media.VideoEncoderCapabilities
 import so.cap.mobile.R
 import so.cap.mobile.app.RecordingDefaults
 import so.cap.mobile.app.SettingsPreferences
@@ -27,6 +32,28 @@ import so.cap.mobile.designsystem.CapType
 @Composable
 fun RecordingDefaultsScreen(settings: SettingsPreferences, onBack: () -> Unit) {
     val defaults by settings.recordingDefaults.collectAsState(initial = RecordingDefaults())
+    val sustainedFrameRate by
+        produceState<Int?>(null, defaults.quality, defaults.framesPerSecond) {
+            value =
+                withContext(Dispatchers.Default) {
+                    VideoEncoderCapabilities.bestFrameRate(
+                        width = defaults.quality,
+                        height = defaults.quality * 16 / 9,
+                        framesPerSecond = defaults.framesPerSecond,
+                    )
+                }
+        }
+    val frameRateLimit = sustainedFrameRate?.takeIf { it < defaults.framesPerSecond }
+    val frameRateDetail =
+        if (frameRateLimit != null) {
+            pluralStringResource(
+                R.plurals.recording_defaults_frame_rate_limit,
+                frameRateLimit,
+                frameRateLimit,
+            )
+        } else {
+            null
+        }
     DesignedSettingsPage(
         title = stringResource(R.string.recording_defaults_title),
         description = stringResource(R.string.recording_defaults_subtitle),
@@ -43,6 +70,7 @@ fun RecordingDefaultsScreen(settings: SettingsPreferences, onBack: () -> Unit) {
             values = RecordingDefaults.FRAME_RATES,
             selected = defaults.framesPerSecond,
             onSelected = settings::setRecordingFramesPerSecond,
+            detail = frameRateDetail,
         )
         NumberPickerSection(
             label = stringResource(R.string.recording_defaults_countdown_label),
@@ -70,6 +98,7 @@ private fun NumberPickerSection(
     values: List<Int>,
     selected: Int,
     onSelected: (Int) -> Unit,
+    detail: String? = null,
     spacing: androidx.compose.ui.unit.Dp = 22.dp,
 ) {
     Column(Modifier.padding(bottom = 18.dp)) {
@@ -105,6 +134,14 @@ private fun NumberPickerSection(
                         ),
                 )
             }
+        }
+        if (detail != null) {
+            Text(
+                text = detail,
+                modifier = Modifier.padding(top = 8.dp),
+                color = CapTheme.colors.textSecondary,
+                style = CapType.small,
+            )
         }
     }
 }

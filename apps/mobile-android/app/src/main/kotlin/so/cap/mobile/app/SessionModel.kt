@@ -167,9 +167,12 @@ class SessionModel(
     }
 
     fun refreshPlan(): Job = scope.launch {
+        if (plan == null) plan = cache.read(PlanStatus.serializer(), credentials.userId, PLAN_KEY)
         try {
-            plan = api.plan()
+            val fresh = api.plan()
+            plan = fresh
             planError = null
+            cache.write(PlanStatus.serializer(), fresh, credentials.userId, PLAN_KEY)
         } catch (failure: CapApiException) {
             planError = failure.error
         }
@@ -432,6 +435,7 @@ class SessionModel(
 
     private companion object {
         const val BOOTSTRAP_KEY = "bootstrap"
+        const val PLAN_KEY = "plan"
     }
 }
 

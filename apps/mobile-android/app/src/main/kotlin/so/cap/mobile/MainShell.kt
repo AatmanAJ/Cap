@@ -1,31 +1,19 @@
 package so.cap.mobile
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -41,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -51,7 +38,9 @@ import so.cap.kit.CapEditState
 import so.cap.kit.CapId
 import so.cap.kit.ShareTarget
 import so.cap.mobile.app.AppVersion
+import so.cap.mobile.app.FirstRunPreferences
 import so.cap.mobile.app.LibraryScope
+import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.SettingsPreferences
 import so.cap.mobile.app.UploadCenter
@@ -69,6 +58,12 @@ import so.cap.mobile.features.home.FolderScreen
 import so.cap.mobile.features.home.HomeScreen
 import so.cap.mobile.features.home.LoomImportSheet
 import so.cap.mobile.features.home.OpenLinkSheet
+import so.cap.mobile.features.permissions.RuntimeAppPermission
+import so.cap.mobile.features.permissions.RuntimePermissionPrimeSheet
+import so.cap.mobile.features.permissions.granted
+import so.cap.mobile.features.permissions.rememberRuntimePermissionRequester
+import so.cap.mobile.features.record.AfterScreen
+import so.cap.mobile.features.record.RecordScreen
 import so.cap.mobile.features.settings.DeleteAccountScreen
 import so.cap.mobile.features.settings.NotificationSettingsScreen
 import so.cap.mobile.features.settings.OrganizationScreen
@@ -78,13 +73,10 @@ import so.cap.mobile.features.settings.RecordingDefaultsScreen
 import so.cap.mobile.features.settings.SettingsDestination
 import so.cap.mobile.features.settings.SettingsScreen
 
-enum class AppTab(@StringRes val title: Int, @DrawableRes val icon: Int) {
-    Caps(R.string.tab_caps, R.drawable.ic_video_library),
-    Settings(R.string.tab_settings, R.drawable.ic_settings),
-}
-
 @Serializable
 sealed interface Route : NavKey {
+    @Serializable data object Main : Route
+
     @Serializable data object Caps : Route
 
     @Serializable
@@ -113,49 +105,48 @@ fun MainShell(
     session: SessionModel,
     capModels: CapDetailModels,
     uploads: UploadCenter,
+    recordings: RecordingCoordinator,
     shareLink: ShareTarget?,
     onShareLinkOpened: () -> Unit,
     version: AppVersion,
     settings: SettingsPreferences,
+    firstRun: FirstRunPreferences,
     signingOut: Boolean,
     onSignOut: () -> Unit,
 ) {
-    var tab by rememberSaveable { mutableStateOf(AppTab.Caps) }
-    var recorderOpen by rememberSaveable { mutableStateOf(false) }
-    val capsStack = rememberNavBackStack(Route.Caps)
-    val settingsStack = rememberNavBackStack(Route.Settings)
-    val backStack =
-        when (tab) {
-            AppTab.Caps -> capsStack
-            AppTab.Settings -> settingsStack
-        }
+    var recorderFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    val backStack = rememberNavBackStack(Route.Main)
 
     LaunchedEffect(uploads, session) { uploads.attach(session) }
 
-    LaunchedEffect(capModels, capsStack) {
-        snapshotFlow { capsStack.filterIsInstance<Route.Cap>() }.collect(capModels::keep)
+    LaunchedEffect(recordings, session) { recordings.session = session }
+
+    LaunchedEffect(capModels, backStack) {
+        snapshotFlow { backStack.filterIsInstance<Route.Cap>() }.collect(capModels::keep)
     }
-    LaunchedEffect(capModels, capsStack) {
-        snapshotFlow { capsStack.filterIsInstance<Route.Edit>().map { it.id } }
+    LaunchedEffect(capModels, backStack) {
+        snapshotFlow { backStack.filterIsInstance<Route.Edit>().map { it.id } }
             .collect(capModels::keepEditors)
     }
 
     LaunchedEffect(shareLink) {
         val link = shareLink ?: return@LaunchedEffect
         onShareLinkOpened()
-        tab = AppTab.Caps
-        capsStack.removeAll { it != Route.Caps }
-        capsStack.add(Route.Cap(link.id.rawValue, link.startTime, link.commentId))
+        backStack.removeAll { it != Route.Main }
+        backStack.add(Route.Cap(link.id.rawValue, link.startTime, link.commentId))
     }
 
     var linkSheetOpen by rememberSaveable { mutableStateOf(false) }
     var loomSheetOpen by rememberSaveable { mutableStateOf(false) }
-    val notificationPermission =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val notificationPermissions = rememberRuntimePermissionRequester(firstRun)
     val askForNotifications = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (!RuntimeAppPermission.Notifications.granted(context)) {
+            notificationPermissions.ask(RuntimeAppPermission.Notifications) {}
         }
+    }
+    val leaveHome = {
+        if (recordings.recent.isNotEmpty()) askForNotifications()
     }
     if (loomSheetOpen) {
         LoomImportSheet(
@@ -163,8 +154,7 @@ fun MainShell(
             onImported = { id ->
                 loomSheetOpen = false
                 askForNotifications()
-                tab = AppTab.Caps
-                capsStack.add(Route.Cap(id.rawValue))
+                backStack.add(Route.Cap(id.rawValue))
             },
             onCancel = { loomSheetOpen = false },
         )
@@ -187,7 +177,10 @@ fun MainShell(
     val addIn: (String?) -> (AddAction) -> Unit = { folderId ->
         { action ->
             when (action) {
-                AddAction.Record -> recorderOpen = true
+                AddAction.Record -> {
+                    recorderFolderId = folderId
+                    backStack.removeAll { it != Route.Main }
+                }
                 AddAction.OpenLink -> linkSheetOpen = true
                 AddAction.UploadPhotos -> {
                     uploadFolderId = folderId
@@ -211,260 +204,247 @@ fun MainShell(
         OpenLinkSheet(
             onOpen = { id ->
                 linkSheetOpen = false
-                capsStack.add(Route.Cap(id.rawValue))
+                backStack.add(Route.Cap(id.rawValue))
             },
             onCancel = { linkSheetOpen = false },
         )
     }
 
-    BackHandler(enabled = tab != AppTab.Caps && backStack.size == 1) { tab = AppTab.Caps }
-
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = if (recorderOpen) Modifier.clearAndSetSemantics {} else Modifier,
-            contentWindowInsets = WindowInsets(0),
-            bottomBar = {
-                if (backStack.lastOrNull() is Route.Edit) return@Scaffold
-                NavigationBar {
-                    TabItem(AppTab.Caps, selected = tab == AppTab.Caps) { tab = AppTab.Caps }
-                    NavigationBarItem(
-                        selected = false,
-                        onClick = { recorderOpen = true },
-                        colors = tabColors(),
-                        icon = {
-                            Icon(
-                                painterResource(R.drawable.ic_radio_button_checked),
-                                contentDescription = null,
-                            )
-                        },
-                        label = { Text(stringResource(R.string.tab_record)) },
-                    )
-                    TabItem(AppTab.Settings, selected = tab == AppTab.Settings) {
-                        tab = AppTab.Settings
+        NavDisplay(
+            backStack = backStack,
+            modifier = Modifier.fillMaxSize(),
+            onBack = { backStack.removeLastOrNull() },
+            entryProvider =
+                entryProvider {
+                    entry<Route.Main> {
+                        RecordScreen(
+                            session = session,
+                            coordinator = recordings,
+                            folderId = recorderFolderId,
+                            settings = settings,
+                            firstRun = firstRun,
+                            onOpenSettings = {
+                                if (backStack.lastOrNull() == Route.Main) {
+                                    backStack.add(Route.Settings)
+                                }
+                            },
+                            onOpenLibrary = {
+                                leaveHome()
+                                if (backStack.lastOrNull() == Route.Main) {
+                                    backStack.add(Route.Caps)
+                                }
+                            },
+                            onOpenCap = { id -> backStack.add(Route.Cap(id)) },
+                        )
                     }
-                }
-            },
-        ) { padding ->
-            NavDisplay(
-                backStack = backStack,
-                modifier = Modifier.padding(padding).consumeWindowInsets(padding),
-                onBack = { backStack.removeLastOrNull() },
-                entryProvider =
-                    entryProvider {
-                        entry<Route.Caps> {
-                            HomeScreen(
-                                session = session,
-                                uploads = uploads,
-                                onOpenFolder = { folder, scope ->
-                                    if (capsStack.lastOrNull() == Route.Caps) {
-                                        capsStack.add(
-                                            Route.Folder(folder.id, folder.name, scope.spaceId)
+                    entry<Route.Caps> {
+                        HomeScreen(
+                            session = session,
+                            uploads = uploads,
+                            onOpenFolder = { folder, scope ->
+                                if (backStack.lastOrNull() == Route.Caps) {
+                                    backStack.add(
+                                        Route.Folder(folder.id, folder.name, scope.spaceId)
+                                    )
+                                }
+                            },
+                            onOpenCap = { id ->
+                                if (backStack.lastOrNull() == Route.Caps) {
+                                    backStack.add(Route.Cap(id.rawValue))
+                                }
+                            },
+                            onAdd = add,
+                            onClose = { backStack.removeLastOrNull() },
+                        )
+                    }
+                    entry<Route.Folder> { route ->
+                        FolderScreen(
+                            session = session,
+                            uploads = uploads,
+                            folderId = route.id,
+                            name = route.name,
+                            scope =
+                                route.spaceId?.let(LibraryScope::Space) ?: LibraryScope.Personal,
+                            onBack = { backStack.removeLastOrNull() },
+                            onOpenCap = { id ->
+                                if (backStack.lastOrNull() == route) {
+                                    backStack.add(Route.Cap(id.rawValue))
+                                }
+                            },
+                            onAdd = addIn(route.id),
+                        )
+                    }
+                    entry<Route.Cap> { route ->
+                        val model = capModels.model(route, session)
+                        CapDetailScreen(
+                            model = model,
+                            player = capModels.player(route),
+                            session = session,
+                            onBack = { backStack.removeLastOrNull() },
+                            onEdit = { state ->
+                                if (backStack.lastOrNull() == route) {
+                                    backStack.add(
+                                        Route.Edit(
+                                            route.id,
+                                            model.detail?.cap?.title.orEmpty(),
+                                            state.duration,
+                                            state.hasEdits,
                                         )
-                                    }
-                                },
-                                onOpenCap = { id ->
-                                    if (capsStack.lastOrNull() == Route.Caps) {
-                                        capsStack.add(Route.Cap(id.rawValue))
-                                    }
-                                },
-                                onAdd = add,
+                                    )
+                                }
+                            },
+                            onAnalytics = { cap ->
+                                backStack.add(Route.CapAnalytics(cap.id, cap.title))
+                            },
+                        )
+                    }
+                    entry<Route.Edit> { route ->
+                        val id = checkNotNull(CapId.parse(route.id))
+                        val state =
+                            CapEditState(
+                                CapEditState.Status.AVAILABLE,
+                                route.duration,
+                                route.hasEdits,
                             )
-                        }
-                        entry<Route.Folder> { route ->
-                            FolderScreen(
-                                session = session,
-                                uploads = uploads,
-                                folderId = route.id,
-                                name = route.name,
-                                scope =
-                                    route.spaceId?.let(LibraryScope::Space)
-                                        ?: LibraryScope.Personal,
-                                onBack = { capsStack.removeLastOrNull() },
-                                onOpenCap = { id ->
-                                    if (capsStack.lastOrNull() == route) {
-                                        capsStack.add(Route.Cap(id.rawValue))
+                        EditorScreen(
+                            model = capModels.editor(id, route.title, state),
+                            preview = capModels.editorPreview(id),
+                            onFinished = { outcome ->
+                                backStack.remove(route)
+                                val cap =
+                                    backStack.filterIsInstance<Route.Cap>().lastOrNull {
+                                        it.id == route.id
                                     }
-                                },
-                                onAdd = addIn(route.id),
-                            )
-                        }
-                        entry<Route.Cap> { route ->
-                            val model = capModels.model(route, session)
-                            CapDetailScreen(
-                                model = model,
-                                player = capModels.player(route),
-                                session = session,
-                                onBack = { backStack.removeLastOrNull() },
-                                onEdit = { state ->
-                                    if (backStack.lastOrNull() == route) {
-                                        backStack.add(
-                                            Route.Edit(
-                                                route.id,
-                                                model.detail?.cap?.title.orEmpty(),
-                                                state.duration,
-                                                state.hasEdits,
-                                            )
+                                when (outcome) {
+                                    EditorOutcome.Cancelled -> {}
+                                    EditorOutcome.Saved -> {
+                                        session.toasts.show(
+                                            "Saving your edit. Your Cap updates in a moment.",
+                                            R.drawable.ic_content_cut,
                                         )
+                                        cap?.let(capModels::newVersion)
                                     }
-                                },
-                                onAnalytics = { cap ->
-                                    backStack.add(Route.CapAnalytics(cap.id, cap.title))
-                                },
-                            )
-                        }
-                        entry<Route.Edit> { route ->
-                            val id = checkNotNull(CapId.parse(route.id))
-                            val state =
-                                CapEditState(
-                                    CapEditState.Status.AVAILABLE,
-                                    route.duration,
-                                    route.hasEdits,
-                                )
-                            EditorScreen(
-                                model = capModels.editor(id, route.title, state),
-                                preview = capModels.editorPreview(id),
-                                onFinished = { outcome ->
-                                    backStack.remove(route)
-                                    val cap =
-                                        backStack.filterIsInstance<Route.Cap>().lastOrNull {
-                                            it.id == route.id
-                                        }
-                                    when (outcome) {
-                                        EditorOutcome.Cancelled -> {}
-                                        EditorOutcome.Saved -> {
-                                            session.toasts.show(
-                                                "Saving your edit. Your Cap updates in a moment.",
-                                                R.drawable.ic_content_cut,
-                                            )
-                                            cap?.let(capModels::newVersion)
-                                        }
-                                        EditorOutcome.Restored -> {
-                                            session.toasts.show(
-                                                "Restoring the original. Your Cap updates in a moment.",
-                                                R.drawable.ic_history,
-                                            )
-                                            cap?.let(capModels::newVersion)
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                        entry<Route.CapAnalytics> { route ->
-                            val stack = backStack
-                            val model =
-                                remember(route) {
-                                    CapId.parse(route.id)?.let {
-                                        session.analytics(AnalyticsScope.Cap(it, route.title))
+                                    EditorOutcome.Restored -> {
+                                        session.toasts.show(
+                                            "Restoring the original. Your Cap updates in a moment.",
+                                            R.drawable.ic_history,
+                                        )
+                                        cap?.let(capModels::newVersion)
                                     }
                                 }
-                            if (model == null) {
-                                BackPlaceholder(
-                                    title = stringResource(R.string.cap_action_analytics),
-                                    body = route.title,
-                                    onBack = { stack.removeLastOrNull() },
-                                )
-                            } else {
-                                AnalyticsScreen(
-                                    model = model,
-                                    session = session,
-                                    onBack = { stack.removeLastOrNull() },
-                                    onOpenCap = {},
-                                )
+                            },
+                        )
+                    }
+                    entry<Route.CapAnalytics> { route ->
+                        val stack = backStack
+                        val model =
+                            remember(route) {
+                                CapId.parse(route.id)?.let {
+                                    session.analytics(AnalyticsScope.Cap(it, route.title))
+                                }
                             }
-                        }
-                        entry<Route.Settings> {
-                            SettingsScreen(
+                        if (model == null) {
+                            BackPlaceholder(
+                                title = stringResource(R.string.cap_action_analytics),
+                                body = route.title,
+                                onBack = { stack.removeLastOrNull() },
+                            )
+                        } else {
+                            AnalyticsScreen(
+                                model = model,
                                 session = session,
-                                settings = settings,
-                                version = version,
-                                signingOut = signingOut,
-                                onSignOut = onSignOut,
-                                onClose = { tab = AppTab.Caps },
-                                onOpenFolders = {
-                                    session.beginFolder()
-                                    tab = AppTab.Caps
-                                },
-                                onImportLoom = {
-                                    loomSheetOpen = true
-                                    tab = AppTab.Caps
-                                },
-                                onOpen = { destination ->
-                                    if (settingsStack.lastOrNull() == Route.Settings) {
-                                        settingsStack.add(Route.SettingsPage(destination))
-                                    }
-                                },
+                                onBack = { stack.removeLastOrNull() },
+                                onOpenCap = {},
                             )
                         }
-                        entry<Route.SettingsPage> { route ->
-                            val back = {
-                                settingsStack.removeLastOrNull()
-                                Unit
-                            }
-                            when (route.destination) {
-                                SettingsDestination.Profile -> ProfileScreen(session) { back() }
-                                SettingsDestination.Organization ->
-                                    OrganizationScreen(
-                                        session = session,
-                                        onBack = back,
-                                        onOpenSettings = {
-                                            settingsStack.add(
-                                                Route.SettingsPage(
-                                                    SettingsDestination.OrganizationSettings
-                                                )
-                                            )
-                                        },
-                                    )
-                                SettingsDestination.OrganizationSettings ->
-                                    OrganizationSettingsScreen(session) { back() }
-                                SettingsDestination.RecordingDefaults ->
-                                    RecordingDefaultsScreen(settings) { back() }
-                                SettingsDestination.Notifications ->
-                                    NotificationSettingsScreen(session.notificationSettings) {
-                                        back()
-                                    }
-                                SettingsDestination.DeleteAccount ->
-                                    DeleteAccountScreen(session, onSignOut) { back() }
-                            }
+                    }
+                    entry<Route.Settings> {
+                        SettingsScreen(
+                            session = session,
+                            settings = settings,
+                            version = version,
+                            signingOut = signingOut,
+                            onSignOut = onSignOut,
+                            onClose = { backStack.removeLastOrNull() },
+                            onOpenFolders = {
+                                session.beginFolder()
+                                backStack.removeAll { it != Route.Main }
+                                backStack.add(Route.Caps)
+                            },
+                            onImportLoom = {
+                                loomSheetOpen = true
+                                backStack.removeLastOrNull()
+                            },
+                            onOpen = { destination ->
+                                if (backStack.lastOrNull() == Route.Settings) {
+                                    backStack.add(Route.SettingsPage(destination))
+                                }
+                            },
+                        )
+                    }
+                    entry<Route.SettingsPage> { route ->
+                        val back = {
+                            backStack.removeLastOrNull()
+                            Unit
                         }
-                    },
+                        when (route.destination) {
+                            SettingsDestination.Profile -> ProfileScreen(session) { back() }
+                            SettingsDestination.Organization ->
+                                OrganizationScreen(
+                                    session = session,
+                                    onBack = back,
+                                    onOpenSettings = {
+                                        backStack.add(
+                                            Route.SettingsPage(
+                                                SettingsDestination.OrganizationSettings
+                                            )
+                                        )
+                                    },
+                                )
+                            SettingsDestination.OrganizationSettings ->
+                                OrganizationSettingsScreen(session) { back() }
+                            SettingsDestination.RecordingDefaults ->
+                                RecordingDefaultsScreen(settings) { back() }
+                            SettingsDestination.Notifications ->
+                                NotificationSettingsScreen(session.notificationSettings) {
+                                    back()
+                                }
+                            SettingsDestination.DeleteAccount ->
+                                DeleteAccountScreen(session, onSignOut) { back() }
+                        }
+                    }
+                },
+        )
+        val afterItem = recordings.afterItem()
+        AnimatedVisibility(
+            visible = afterItem != null,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it },
+        ) {
+            AfterScreen(
+                coordinator = recordings,
+                onClose = {
+                    recordings.dismissAfter()
+                    askForNotifications()
+                },
+                onOpenCap = { id ->
+                    recordings.dismissAfter()
+                    askForNotifications()
+                    backStack.add(Route.Cap(id))
+                },
+                onRecordAnother = {
+                    recordings.dismissAfter()
+                    askForNotifications()
+                },
             )
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             ToastHost(session.toasts)
         }
-        AnimatedVisibility(
-            visible = recorderOpen,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
-        ) {
-            BackHandler { recorderOpen = false }
-            RecorderPlaceholder(onClose = { recorderOpen = false })
-        }
+        RuntimePermissionPrimeSheet(notificationPermissions)
     }
 }
-
-@Composable
-private fun RowScope.TabItem(
-    tab: AppTab,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    NavigationBarItem(
-        selected = selected,
-        onClick = onClick,
-        colors = tabColors(),
-        icon = { Icon(painterResource(tab.icon), contentDescription = null) },
-        label = { Text(stringResource(tab.title)) },
-    )
-}
-
-@Composable
-private fun tabColors() =
-    NavigationBarItemDefaults.colors(
-        selectedIconColor = MaterialTheme.colorScheme.primary,
-        selectedTextColor = MaterialTheme.colorScheme.primary,
-        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -483,26 +463,6 @@ private fun BackPlaceholder(title: String, body: String?, onBack: () -> Unit) {
                 },
             )
             if (body != null) Text(text = body, modifier = Modifier.padding(CapTheme.spacing))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RecorderPlaceholder(onClose: () -> Unit) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box {
-            TopAppBar(
-                title = { Text(stringResource(R.string.tab_record)) },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(
-                            painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.recorder_close),
-                        )
-                    }
-                },
-            )
         }
     }
 }
