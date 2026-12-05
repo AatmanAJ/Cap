@@ -611,15 +611,26 @@ private fun PanelTickStrip(fraction: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
+fun ZoomPanel(model: StudioEditorModel, onSuggest: () -> Unit, modifier: Modifier = Modifier) {
     val project = model.project
     val selectedIndex = model.selectedZoom
     val selected = selectedIndex?.let { project.zoomSegments.getOrNull(it) }
+    val analysis = model.analysis
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ZoomSummary(project.zoomSegments.size)
+        if (analysis is StudioEditorModel.ZoomAnalysis.Running)
+            ZoomAnalysisRow(analysis.progress, model::stopSuggesting)
         if (project.zoomSegments.isEmpty()) {
             Text(
-                text = stringResource(R.string.zoom_empty_hint),
+                text =
+                    when (analysis) {
+                        is StudioEditorModel.ZoomAnalysis.Failed ->
+                            stringResource(R.string.zoom_analysis_failed)
+                        is StudioEditorModel.ZoomAnalysis.Finished ->
+                            if (analysis.found == 0) stringResource(R.string.zoom_none_found)
+                            else stringResource(R.string.zoom_empty_hint)
+                        else -> stringResource(R.string.zoom_empty_hint)
+                    },
                 color = CapTheme.colors.textSecondary,
                 style = CapType.metadata,
                 modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
@@ -631,9 +642,10 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                     selected = index == selectedIndex,
                     onSelect = { model.selectZoom(if (index == selectedIndex) null else index) },
                     onKeep = { keep ->
-                        if (keep) model.selectZoom(index)
-                        else {
-                            model.selectZoom(index)
+                        model.selectZoom(index)
+                        if (keep) {
+                            if (zoom.suggested) model.keepZoom()
+                        } else {
                             model.deleteZoom()
                         }
                     },
@@ -656,10 +668,16 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
             )
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).heightIn(min = 52.dp),
             horizontalArrangement = Arrangement.spacedBy(26.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            PanelTextButton(
+                text = stringResource(R.string.zoom_keep_all),
+                onClick = model::keepAllZooms,
+                enabled = project.zoomSegments.any { it.suggested },
+                tag = "studio-zoom-keep-all",
+            )
             PanelTextButton(
                 text = stringResource(R.string.studio_undo),
                 onClick = model::undo,
@@ -675,12 +693,46 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                 onClick = model::addZoom,
                 tag = "studio-zoom-add",
             )
+            PanelTextButton(
+                text = stringResource(R.string.zoom_suggest),
+                onClick = onSuggest,
+                enabled = analysis !is StudioEditorModel.ZoomAnalysis.Running,
+                tag = "studio-zoom-suggest",
+            )
         }
         Text(
             text = stringResource(R.string.zoom_focus_hint),
             color = CapTheme.colors.textSecondary,
             style = CapType.metadata,
         )
+    }
+}
+
+@Composable
+private fun ZoomAnalysisRow(progress: Float, onStop: () -> Unit) {
+    val hairline = CapTheme.colors.editorHairline
+    Column(
+        Modifier.fillMaxWidth()
+            .drawBehind { drawLine(hairline, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+            .padding(vertical = 8.dp)
+            .testTag("studio-zoom-analysis")
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.zoom_analysing, (progress * 100).toInt()),
+                Modifier.weight(1f),
+                color = CapTheme.colors.editorText,
+                style = CapType.body,
+            )
+            PanelTextButton(stringResource(R.string.zoom_stop), onStop, tag = "studio-zoom-stop")
+        }
+        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).background(hairline)) {
+            Box(
+                Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
+                    .height(2.dp)
+                    .background(CapTheme.colors.blue)
+            )
+        }
     }
 }
 
@@ -693,7 +745,7 @@ internal fun ZoomSummary(count: Int) {
             style = CapType.largeMetric.monospacedDigit(),
         )
         Text(
-            stringResource(R.string.zoom_count_manual),
+            stringResource(R.string.zoom_count_suggestions),
             color = CapTheme.colors.textSecondary,
             style = CapType.body,
             modifier = Modifier.padding(start = 10.dp, bottom = 4.dp),
@@ -709,6 +761,13 @@ internal fun ZoomRow(
     onKeep: (Boolean) -> Unit,
 ) {
     val hairline = CapTheme.colors.editorHairline
+    val active = !zoom.suggested
+    val foreground =
+        when {
+            selected -> CapTheme.colors.editorText
+            active -> CapTheme.colors.editorText
+            else -> CapTheme.colors.textSecondary
+        }
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = 52.dp)
@@ -720,23 +779,25 @@ internal fun ZoomRow(
     ) {
         Text(
             so.cap.kit.CapFormat.timestamp(zoom.start),
-            color = if (selected) CapTheme.colors.editorText else CapTheme.colors.textSecondary,
+            color = foreground,
             style = CapType.bodyStrong.monospacedDigit(),
         )
         Text(
-            stringResource(R.string.zoom_manual_label),
+            stringResource(
+                if (zoom.suggested) R.string.zoom_suggested_label else R.string.zoom_manual_label
+            ),
             Modifier.weight(1f),
-            color = if (selected) CapTheme.colors.editorText else CapTheme.colors.textSecondary,
+            color = foreground,
             style = CapType.body,
             maxLines = 1,
         )
         Text(
             String.format(Locale.ROOT, "%.1f×", zoom.amount),
-            color = if (selected) CapTheme.colors.editorText else CapTheme.colors.textSecondary,
+            color = foreground,
             style = CapType.bodyStrong.monospacedDigit(),
         )
         CapSwitch(
-            checked = true,
+            checked = active,
             onCheckedChange = onKeep,
             contentDescription =
                 stringResource(

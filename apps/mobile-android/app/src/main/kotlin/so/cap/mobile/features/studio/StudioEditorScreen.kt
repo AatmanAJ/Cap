@@ -66,6 +66,7 @@ fun StudioEditorScreen(
     model: StudioEditorModel,
     filmstrip: Filmstrip?,
     onClose: () -> Unit,
+    onSuggestZooms: () -> Unit,
     onExport: () -> Unit,
     export: StudioExportModel,
     exportContent: @Composable (Modifier) -> Unit,
@@ -188,7 +189,7 @@ fun StudioEditorScreen(
                         .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
                         .testTag("studio-panel")
                 ) {
-                    model.tool?.let { tool -> StudioPanel(model, tool) }
+                    model.tool?.let { tool -> StudioPanel(model, tool, onSuggestZooms) }
                 }
             } else if (clipSelected) {
                 ClipActions(
@@ -416,7 +417,11 @@ private fun ClipActions(model: StudioEditorModel, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun StudioPanel(model: StudioEditorModel, tool: StudioEditorModel.Tool) {
+private fun StudioPanel(
+    model: StudioEditorModel,
+    tool: StudioEditorModel.Tool,
+    onSuggestZooms: () -> Unit,
+) {
     CapPanelScaffold(title = toolLabel(tool), onDone = model::closePanel) {
         val project = model.project
         when (tool) {
@@ -439,7 +444,7 @@ private fun StudioPanel(model: StudioEditorModel, tool: StudioEditorModel.Tool) 
                     onAdjusted = model::finishAdjusting,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            StudioEditorModel.Tool.ZOOM -> ZoomPanel(model, Modifier.fillMaxWidth())
+            StudioEditorModel.Tool.ZOOM -> ZoomPanel(model, onSuggestZooms, Modifier.fillMaxWidth())
         }
     }
 }

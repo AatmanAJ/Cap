@@ -81,6 +81,7 @@ fun StudioEditorSample(
         model = model,
         filmstrip = null,
         onClose = {},
+        onSuggestZooms = {},
         onExport = exports::open,
         export = exports,
         exportContent = { modifier ->

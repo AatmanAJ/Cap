@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import so.cap.kit.StudioProject
+import so.cap.kit.ZoomSegment
 import so.cap.mobile.R
 import so.cap.mobile.app.StudioProjects
 import so.cap.mobile.app.Toast
@@ -52,6 +54,7 @@ enum class ExportAction {
 @Composable
 fun StudioRoute(
     projectId: String,
+    suggestZooms: Boolean,
     projects: StudioProjects,
     client: OkHttpClient,
     uploads: UploadCenter,
@@ -75,13 +78,14 @@ fun StudioRoute(
         }
         return
     }
-    StudioSession(loaded, projects, client, uploads, toasts, onClose)
+    StudioSession(loaded, suggestZooms, projects, client, uploads, toasts, onClose)
 }
 
 @OptIn(UnstableApi::class)
 @Composable
 private fun StudioSession(
     initial: StudioProject,
+    suggestZooms: Boolean,
     projects: StudioProjects,
     client: OkHttpClient,
     uploads: UploadCenter,
@@ -122,6 +126,11 @@ private fun StudioSession(
             preview.release()
         }
     }
+    val find: suspend (report: (Float) -> Unit) -> List<ZoomSegment> = { report ->
+        findZooms(projects.screen(initial.id), initial.recording.duration, report)
+    }
+    val suggest = { model.suggestZooms(find) }
+    LaunchedEffect(Unit) { if (suggestZooms) model.suggestZoomsOnOpen(find) }
     val exports = remember { StudioExportModel(model) }
     DisposableEffect(exports) {
         onDispose { exports.cancel() }
@@ -135,6 +144,7 @@ private fun StudioSession(
                 projects.screen(initial.id),
                 camera,
                 exports.quality,
+                exports.motionBlur,
                 out,
                 scope,
                 onProgress = exports::progressed,
@@ -161,6 +171,7 @@ private fun StudioSession(
         model = model,
         filmstrip = preview.filmstrip,
         onClose = onClose,
+        onSuggestZooms = suggest,
         onExport = exports::open,
         export = exports,
         exportContent = { modifier ->
