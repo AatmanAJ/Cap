@@ -7,7 +7,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,10 +59,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,6 +76,7 @@ import kotlinx.coroutines.launch
 import so.cap.kit.CapApiError
 import so.cap.kit.CapDetail
 import so.cap.kit.CapFormat
+import so.cap.kit.CapSummary
 import so.cap.mobile.R
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.designsystem.CapScopeSegmentedControl
@@ -95,7 +92,6 @@ import so.cap.mobile.designsystem.monospacedDigit
 import so.cap.mobile.designsystem.shimmering
 import so.cap.mobile.features.cap.CapDetailModel.Content
 import so.cap.mobile.features.cap.CapDetailModel.Section
-import so.cap.mobile.features.home.shareCap
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,11 +100,25 @@ fun CapDetailScreen(
     player: CapPlayer?,
     session: SessionModel,
     onBack: () -> Unit,
+    onEdit: (CapSummary) -> Unit,
+    onAnalytics: (CapSummary) -> Unit,
 ) {
     LaunchedEffect(model) { model.load() }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column {
-            DetailTopBar(model, onBack)
+            DetailTopBar(model, onBack) {
+                (model.content as? Content.Loaded)?.let {
+                    CapMoreActions(
+                        model,
+                        player,
+                        it.detail,
+                        session,
+                        onClose = onBack,
+                        onEdit = onEdit,
+                        onAnalytics = onAnalytics,
+                    )
+                }
+            }
             when (val content = model.content) {
                 Content.Loading -> LoadingContent()
                 is Content.Loaded -> LoadedContent(model, player, content.detail, session)
@@ -147,7 +157,11 @@ fun CapDetailScreen(
 }
 
 @Composable
-private fun DetailTopBar(model: CapDetailModel, onBack: () -> Unit) {
+private fun DetailTopBar(
+    model: CapDetailModel,
+    onBack: () -> Unit,
+    actions: @Composable () -> Unit = {},
+) {
     val context = LocalContext.current
     Row(
         modifier =
@@ -165,23 +179,7 @@ private fun DetailTopBar(model: CapDetailModel, onBack: () -> Unit) {
             )
         }
         Spacer(Modifier.weight(1f))
-        val cap = model.detail?.cap
-        if (cap != null) {
-            Box(
-                modifier =
-                    Modifier.defaultMinSize(minWidth = CapTheme.touchTarget)
-                        .height(CapTheme.touchTarget)
-                        .clickable(role = Role.Button) { shareCap(context, cap) }
-                        .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.cap_action_share),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = CapType.bodyStrong,
-                )
-            }
-        }
+        actions()
     }
 }
 
