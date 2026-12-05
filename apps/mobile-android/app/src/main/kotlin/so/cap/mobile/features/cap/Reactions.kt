@@ -23,8 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -55,12 +57,13 @@ internal fun ReactionBar(model: CapDetailModel, player: CapPlayer?, modifier: Mo
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (emoji in Reactions.emojis) {
             val label = stringResource(R.string.reaction_label, emoji)
+            val reactHint = stringResource(R.string.reaction_hint)
             Box(
                 Modifier.weight(1f)
                     .heightIn(min = 44.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable(role = Role.Button) {
+                    .clickable(onClickLabel = reactHint, role = Role.Button) {
                         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                         model.react(emoji, player?.currentTime ?: 0.0)
                     }
@@ -87,6 +90,7 @@ internal fun ReactionCounts(
         modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        val firstHint = stringResource(R.string.reaction_count_hint)
         for (item in model.reactionCounts) {
             val label =
                 pluralStringResource(R.plurals.reaction_count, item.count, item.count, item.emoji)
@@ -95,7 +99,12 @@ internal fun ReactionCounts(
                 modifier =
                     Modifier.clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .clickable(role = Role.Button) { item.firstTime?.let { player?.seek(it) } }
+                        .clickable(
+                            onClickLabel = firstHint.takeIf { item.firstTime != null },
+                            role = Role.Button,
+                        ) {
+                            item.firstTime?.let { player?.seek(it) }
+                        }
                         .clearAndSetSemantics {
                             contentDescription = label
                             role = Role.Button
@@ -132,8 +141,14 @@ private fun BurstView(
 ) {
     val density = LocalDensity.current
     val progress = remember { Animatable(0f) }
+    val reduceMotion =
+        rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
     LaunchedEffect(burst.id) {
-        progress.animateTo(1f, tween(BURST_MILLIS, easing = FastOutSlowInEasing))
+        if (reduceMotion) {
+            delay(BURST_MILLIS.toLong())
+        } else {
+            progress.animateTo(1f, tween(BURST_MILLIS, easing = FastOutSlowInEasing))
+        }
         delay(BURST_TAIL_MILLIS)
         onFinish()
     }

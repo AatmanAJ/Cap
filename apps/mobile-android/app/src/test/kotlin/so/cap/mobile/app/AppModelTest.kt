@@ -8,8 +8,11 @@ import javax.crypto.KeyGenerator
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import org.junit.After
@@ -29,6 +32,8 @@ import so.cap.kit.CapApiException
 import so.cap.kit.CapEnvironment
 import so.cap.kit.CapJson
 import so.cap.kit.CredentialSnapshot
+import so.cap.kit.DeepLink
+import so.cap.kit.RecorderLaunchMode
 import so.cap.kit.RecordingJob
 import so.cap.kit.RecordingUploads
 import so.cap.kit.UploadEngine
@@ -78,6 +83,11 @@ class AppModelTest {
     private fun model(
         vault: CredentialVault,
         api: CapApi = api(vault, CapEnvironment.PRODUCTION),
+        removeLocalData: suspend () -> Unit = {
+            removals += 1
+            removed.complete(Unit)
+        },
+        io: CoroutineDispatcher = Dispatchers.IO,
         discardUnfinishedRecordings: suspend () -> Unit = {},
     ) =
         AppModel(
@@ -85,13 +95,11 @@ class AppModelTest {
             api,
             clock.scope,
             rejectedSessions.receiveAsFlow(),
-            removeLocalData = {
-                removals += 1
-                removed.complete(Unit)
-            },
+            removeLocalData = removeLocalData,
             saved = saved,
             now = { wallClock },
             discardUnfinishedRecordings = discardUnfinishedRecordings,
+            io = io,
         )
 
     private fun signIn(model: AppModel) = (model.phase.value as Phase.SignedOut).signIn
@@ -359,6 +367,18 @@ class AppModelTest {
     }
 
     @Test
+    fun aRecorderLinkWaitsForTheRecorderToOpen() {
+        val model = model(SessionFiles(folder.root).vault())
+
+        model.open("cap://record/instant/start")
+
+        assertEquals(
+            DeepLink.OpenRecorder(RecorderLaunchMode.INSTANT, start = true),
+            model.pendingRecorderLaunch,
+        )
+    }
+
+    @Test
     fun anAuthCallbackIsNotAShareLink() {
         val model = model(SessionFiles(folder.root).vault())
 
@@ -414,6 +434,35 @@ class AppModelTest {
 
         runBlocking { model.completeSignIn(session) }
 
+        assertEquals(Phase.SignedIn(credentials), model.phase.value)
+        assertEquals(credentials, files.store().load())
+    }
+
+    @Test
+    fun aNewSessionWaitsForTheLastSessionsDataToBeRemoved() = runBlocking {
+        val files = SessionFiles(folder.root)
+        files.store().save(credentials)
+        val vault = files.vault()
+        val removing = CompletableDeferred<Unit>()
+        var sessionSavedDuringRemoval = false
+        val model =
+            model(
+                vault,
+                removeLocalData = {
+                    removing.await()
+                    sessionSavedDuringRemoval = vault.credentials != null
+                },
+                io = clock.dispatcher,
+            )
+        rejectedSessions.trySend(credentials)
+
+        val signingIn = clock.scope.launch { model.completeSignIn(session) }
+
+        assertTrue(model.phase.value is Phase.SignedOut)
+        assertNull(files.store().load())
+        removing.complete(Unit)
+        signingIn.join()
+        assertFalse(sessionSavedDuringRemoval)
         assertEquals(Phase.SignedIn(credentials), model.phase.value)
         assertEquals(credentials, files.store().load())
     }

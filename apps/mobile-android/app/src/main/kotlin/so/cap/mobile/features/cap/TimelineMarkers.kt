@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,7 +54,6 @@ internal fun MarkerLayer(
                 )
             MarkerBadge(
                 marker,
-                showsCount = sparse,
                 modifier = Modifier.align(Alignment.CenterStart).offset(x = x.dp),
                 onClick = { onSelect(marker) },
             )
@@ -82,7 +80,6 @@ internal fun markerPeaks(
 @Composable
 private fun MarkerBadge(
     marker: TimelineMarker,
-    showsCount: Boolean,
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
@@ -92,7 +89,11 @@ private fun MarkerBadge(
         modifier
             .size(BADGE_SIZE.dp)
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                onClickLabel = stringResource(R.string.marker_hint),
+                role = Role.Button,
+                onClick = onClick,
+            )
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
@@ -140,4 +141,3 @@ private const val LAYER_HEIGHT = 30
 private const val BADGE_SIZE = 34f
 private const val PEAK_GAP = 6f
 private const val PEAK_BADGES = 3
-private val REACTION_ORANGE = Color(0xFFFF9500)
