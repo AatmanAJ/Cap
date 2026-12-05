@@ -81,6 +81,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import so.cap.kit.BackgroundSource
 import so.cap.kit.CameraShape
+import so.cap.kit.CaptionTrack
 import so.cap.kit.DeviceFrames
 import so.cap.kit.InsetSpan
 import so.cap.kit.Rgb
@@ -127,6 +128,7 @@ fun startStudioExport(
     camera: File?,
     quality: ExportQuality,
     motionBlur: Boolean,
+    captions: CaptionTrack?,
     out: File,
     scope: CoroutineScope,
     onProgress: (Float) -> Unit,
@@ -156,6 +158,25 @@ fun startStudioExport(
             .apply {
                 if (sequences.size > 1) {
                     setVideoCompositorSettings(CameraPlacement(project, output, cameraRect))
+                }
+                if (captions != null) {
+                    setEffects(
+                        Effects(
+                            emptyList(),
+                            listOf(
+                                OverlayEffect(
+                                    listOf<TextureOverlay>(
+                                        CaptionOverlay(
+                                            captions,
+                                            project.captions.style,
+                                            width,
+                                            height,
+                                        )
+                                    )
+                                )
+                            ),
+                        )
+                    )
                 }
             }
             .build()

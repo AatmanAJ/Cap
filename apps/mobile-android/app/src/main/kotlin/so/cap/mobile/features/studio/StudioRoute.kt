@@ -14,6 +14,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import androidx.core.content.FileProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
+import androidx.work.WorkManager
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -34,9 +36,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import so.cap.kit.CaptionTrack
+import so.cap.kit.CutList
+import so.cap.kit.SpeechCatalogue
 import so.cap.kit.StudioProject
 import so.cap.kit.ZoomSegment
 import so.cap.mobile.R
+import so.cap.mobile.app.SpeechModelStatus
+import so.cap.mobile.app.SpeechModels
 import so.cap.mobile.app.StudioProjects
 import so.cap.mobile.app.Toast
 import so.cap.mobile.app.ToastCenter
@@ -59,6 +66,7 @@ fun StudioRoute(
     client: OkHttpClient,
     uploads: UploadCenter,
     toasts: ToastCenter,
+    speechModels: SpeechModels,
     onClose: () -> Unit,
 ) {
     val project by
@@ -78,7 +86,7 @@ fun StudioRoute(
         }
         return
     }
-    StudioSession(loaded, suggestZooms, projects, client, uploads, toasts, onClose)
+    StudioSession(loaded, suggestZooms, projects, client, uploads, toasts, speechModels, onClose)
 }
 
 @OptIn(UnstableApi::class)
@@ -90,6 +98,7 @@ private fun StudioSession(
     client: OkHttpClient,
     uploads: UploadCenter,
     toasts: ToastCenter,
+    speechModels: SpeechModels,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -106,6 +115,17 @@ private fun StudioSession(
             }
         }
     }
+    val speech = remember {
+        StudioSpeech(initial.id, projects, WorkManager.getInstance(context.applicationContext))
+    }
+    LaunchedEffect(speech) { speech.follow() }
+    val modelStatus by speechModels.status.collectAsState(SpeechModelStatus.Absent)
+    val words = speech.analysis?.transcript?.words
+    val captionTimeline = model.project.timeline
+    val captionTrack =
+        remember(words, captionTimeline.sourceDuration, captionTimeline.clips) {
+            words?.takeIf { it.isNotEmpty() }?.let { CaptionTrack(it, captionTimeline) }
+        }
     val camera = projects.camera(initial.id).takeIf { initial.recording.camera != null }
     val preview = remember {
         EditorPreview(
@@ -145,6 +165,7 @@ private fun StudioSession(
                 camera,
                 exports.quality,
                 exports.motionBlur,
+                captionTrack?.takeIf { model.project.captions.enabled },
                 aspects.map { StudioBatchItem(it, projects.export(project, it)) },
                 scope,
                 onProgress = exports::progressed,
@@ -232,6 +253,70 @@ private fun StudioSession(
                         )
                     }
                 },
+        overlay =
+            captionTrack
+                ?.takeIf { model.project.captions.enabled && !model.isTrimming }
+                ?.let { track ->
+                    { modifier ->
+                        CaptionPreview(
+                            track,
+                            model.project.captions.style,
+                            model.outputTime,
+                            modifier,
+                        )
+                    }
+                },
+        captions = { modifier ->
+            CaptionsPanel(
+                model = model,
+                transcript = speech.analysis?.transcript,
+                state = speech.state,
+                modelStatus = modelStatus,
+                modelBytes = speechModels.model.bytes,
+                onTranscribe = speech::analyse,
+                onCancel = speech::cancel,
+                onDownloadModel = { scope.launch { speechModels.download() } },
+                onUseMobileData = { speechModels.allowMobileData(true) },
+                modifier = modifier,
+            )
+        },
+        cleanup = { modifier ->
+            val analysis = speech.analysis
+            val cutTimeline = model.timeline
+            val cuts =
+                remember(analysis, cutTimeline.sourceDuration, cutTimeline.clips) {
+                    analysis?.let {
+                        CutList.build(
+                            cutTimeline,
+                            it.silences,
+                            it.transcript
+                                ?.takeIf { transcript ->
+                                    SpeechCatalogue.findsFillers(transcript.model)
+                                }
+                                ?.words
+                                .orEmpty(),
+                            removeFillers = true,
+                        )
+                    }
+                }
+            CleanupPanel(
+                cuts = cuts,
+                fillersUnavailable =
+                    analysis?.transcript?.let { !SpeechCatalogue.findsFillers(it.model) }
+                        ?: !speechModels.findsFillers,
+                state = speech.state,
+                modelStatus = modelStatus,
+                modelBytes = speechModels.model.bytes,
+                onTranscribe = speech::analyse,
+                onCancel = speech::cancel,
+                onDownloadModel = { scope.launch { speechModels.download() } },
+                onUseMobileData = { speechModels.allowMobileData(true) },
+                onSeek = { model.seekSource(it) },
+                onApply = model::applyCuts,
+                onClose = model::closePanel,
+                modifier = modifier,
+            )
+        },
         screen = { modifier ->
             Box(modifier) {
                 PlayerSurface(player = preview.player, modifier = Modifier.fillMaxSize())

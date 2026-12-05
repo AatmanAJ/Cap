@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import so.cap.kit.CapJson
 import so.cap.kit.SocialAspect
+import so.cap.kit.SpeechAnalysis
 import so.cap.kit.StudioProject
 
 class StudioProjects(
@@ -77,6 +78,35 @@ class StudioProjects(
         File(directory(id), DRAFT).delete()
     }
 
+    fun speech(id: String): SpeechAnalysis? =
+        try {
+            CapJson.json.decodeFromString<SpeechAnalysis>(File(directory(id), SPEECH).readText())
+        } catch (_: IOException) {
+            null
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+    fun saveSpeech(id: String, analysis: SpeechAnalysis) =
+        synchronized(WRITES) {
+            val directory = directory(id)
+            if (!directory.isDirectory) throw IOException("The project was deleted")
+            val next = File(directory, "$SPEECH.next")
+            next.writeText(CapJson.json.encodeToString(analysis))
+            if (!next.renameTo(File(directory, SPEECH)))
+                throw IOException("Couldn't save the transcript")
+        }
+
+    fun transcribing(id: String): File = File(directory(id), TRANSCRIBING)
+
+    fun markTranscribing(id: String) =
+        synchronized(WRITES) {
+            if (!directory(id).isDirectory) throw IOException("The project was deleted")
+            transcribing(id).createNewFile()
+        }
+
     fun saveLater(project: StudioProject, onFailure: () -> Unit) {
         pending[project.id] = project
         edits.trySend(Edit(project, onFailure))
@@ -87,13 +117,13 @@ class StudioProjects(
 
     fun delete(id: String) {
         pending.remove(id)
-        directory(id).deleteRecursively()
+        synchronized(WRITES) { directory(id).deleteRecursively() }
         File(exports, id).deleteRecursively()
     }
 
     fun removeAll() {
         pending.clear()
-        root.deleteRecursively()
+        synchronized(WRITES) { root.deleteRecursively() }
         exports.deleteRecursively()
     }
 
@@ -120,6 +150,8 @@ class StudioProjects(
     private companion object {
         const val PROJECT = "project.json"
         const val DRAFT = "recording.json"
+        const val SPEECH = "speech.json"
+        const val TRANSCRIBING = "transcribing"
         val WRITES = Any()
     }
 }

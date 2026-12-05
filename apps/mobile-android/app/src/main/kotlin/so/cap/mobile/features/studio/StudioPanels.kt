@@ -424,6 +424,21 @@ internal fun PanelSwitchRow(
 }
 
 @Composable
+internal fun SwitchRow(
+    @StringRes label: Int,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
+    PanelSwitchRow(
+        title = stringResource(label),
+        checked = checked,
+        onChange = onChange,
+        enabled = enabled,
+    )
+}
+
+@Composable
 internal fun <T> PanelTextChoices(
     options: List<Pair<T, String>>,
     selected: T,

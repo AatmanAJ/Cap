@@ -82,6 +82,7 @@ fun StudioStage(
     onMoveCamera: ((CameraPosition) -> Unit)? = null,
     highlightCamera: Boolean = false,
     camera: (@Composable (Modifier) -> Unit)? = null,
+    overlay: (@Composable (Modifier) -> Unit)? = null,
     insets: InsetSpan? = null,
     screen: @Composable (Modifier) -> Unit,
 ) {
@@ -186,6 +187,7 @@ fun StudioStage(
             if (camera != null && cameraRect != null) {
                 CameraBubble(project, frame, cameraRect, onMoveCamera, highlightCamera, camera)
             }
+            overlay?.invoke(Modifier.fillMaxSize())
         }
     }
 }
