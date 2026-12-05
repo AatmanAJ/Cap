@@ -62,6 +62,7 @@ import so.cap.mobile.features.cap.PictureInPicture
 import so.cap.mobile.features.cap.PictureInPictureContent
 import so.cap.mobile.features.cap.PictureInPictureParamsEffect
 import so.cap.mobile.services.RecordingUploadWorker
+import so.cap.mobile.services.ScreenRecordingService
 
 class MainActivity : ComponentActivity() {
     private val services
@@ -140,7 +141,7 @@ class MainActivity : ComponentActivity() {
                 closed = lifecycle.currentState == Lifecycle.State.CREATED,
             )
         }
-        if (savedInstanceState == null) intent?.dataString?.let(model::open)
+        if (savedInstanceState == null) intent?.let(::handle)
         lifecycleScope.launch(Dispatchers.IO) {
             RecordingUploadWorker.enqueueIfUnfinished(applicationContext, services.recordingUploads)
         }
@@ -189,6 +190,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent) {
+        if (intent.component?.className == STOP_SCREEN_RECORDING) {
+            ScreenRecordingService.stop(this)
+        }
         intent.dataString?.let(model::open)
     }
 
@@ -230,6 +238,10 @@ class MainActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             signIn.failProvider()
         }
+    }
+
+    companion object {
+        const val STOP_SCREEN_RECORDING = "so.cap.mobile.StopScreenRecording"
     }
 }
 

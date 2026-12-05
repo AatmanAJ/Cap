@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -63,6 +65,10 @@
                     android:scheme="cap" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".StopScreenRecording"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
         <service
             android:name=".features.cap.PlaybackService"
             android:exported="false"
@@ -74,6 +80,10 @@
         <receiver
             android:name=".services.UploadActionReceiver"
             android:exported="false" />
+        <service
+            android:name=".services.ScreenRecordingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

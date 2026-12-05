@@ -31,6 +31,7 @@ data class RecentRecording(
     val capId: String? = null,
     val shareUrl: String? = null,
     val linkCopied: Boolean = false,
+    val screen: Boolean = false,
     val durationSeconds: Double? = null,
 )
 
@@ -40,6 +41,7 @@ class RecordingCoordinator(
     private val scope: CoroutineScope,
     private val clipboard: (String) -> Unit,
     private val startUploads: () -> Unit,
+    private val stopScreenRecording: (jobId: String, message: String) -> Unit,
 ) : RecordingUploadFeed {
     var session: SessionModel? = null
         set(value) {
@@ -82,7 +84,17 @@ class RecordingCoordinator(
         scope.launch { recordings.events.collect(::handle) }
     }
 
-    fun cameraRecordingStopped(jobId: String) {
+    fun cameraRecordingStopped(jobId: String) = recordingStopped(jobId, screen = false)
+
+    fun screenRecordingStopped(jobId: String) = recordingStopped(jobId, screen = true)
+
+    fun screenRecordingTooShort() {
+        session
+            ?.toasts
+            ?.show("Recording was too short", R.drawable.ic_radio_button_checked, Toast.Style.Info)
+    }
+
+    private fun recordingStopped(jobId: String, screen: Boolean) {
         val link = links.remove(jobId)
         val completion = completions.remove(jobId)
         insert(
@@ -93,6 +105,7 @@ class RecordingCoordinator(
                 link?.second,
                 durationSeconds =
                     recordings.job(jobId)?.durationSeconds ?: completion?.durationSeconds,
+                screen = screen,
             )
         )
         afterJobId = jobId
@@ -114,8 +127,8 @@ class RecordingCoordinator(
 
     fun copyLink(item: RecentRecording) {
         val shareUrl = item.shareUrl ?: return
-        clipboard(shareUrl)
         recent = recent.map { it.copy(linkCopied = it.jobId == item.jobId) }
+        clipboard(shareUrl)
     }
 
     fun dismiss(item: RecentRecording) {
@@ -210,9 +223,12 @@ class RecordingCoordinator(
                 update(event.job.id) { it.copy(status = RecentStatus.Failed(event.message)) }
                 publish(event.job, LivePhase.Failed, event.message)
                 activeModel?.uploadFailed(event.job.id)
+                val capturing = RecordingUploads.isActive(event.job.id)
+                if (capturing) stopScreenRecording(event.job.id, event.message)
                 if (!isRecorderVisible) {
                     session?.toasts?.show(event.message, R.drawable.ic_warning, Toast.Style.Error)
                 }
+                if (capturing) return
                 if (event.job.id != afterJobId) discardFailed(event.job.id)
             }
             is RecordingUploadEvent.Discarded -> Unit

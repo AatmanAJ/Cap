@@ -37,6 +37,8 @@ class RecordingCoordinatorTest {
     private val uploadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val deleted = CompletableDeferred<String>()
     private val copied = CompletableDeferred<String>()
+    private var onCopy: (String) -> Unit = {}
+    private val screenStopped = CompletableDeferred<Pair<String, String>>()
     private var server: ApiServer? = null
 
     @After
@@ -53,16 +55,21 @@ class RecordingCoordinatorTest {
         }
 
     private fun coordinator(
+        refusesRecordings: Boolean = false,
         sequentialCaps: Boolean = false,
         completion: () -> Reply = { json("{}", status = 403) },
     ): RecordingCoordinator {
         val created = java.util.concurrent.atomic.AtomicInteger(0)
         val started = ApiServer { request ->
             when {
-                request.method == "POST" && request.path == "/api/mobile/recordings" -> {
-                    val suffix = if (sequentialCaps) "_${created.incrementAndGet()}" else ""
-                    json("""{"id":"cap_rec$suffix","shareUrl":"https://cap.so/s/cap_rec$suffix"}""")
-                }
+                request.method == "POST" && request.path == "/api/mobile/recordings" ->
+                    if (refusesRecordings) Reply(404)
+                    else {
+                        val suffix = if (sequentialCaps) "_${created.incrementAndGet()}" else ""
+                        json(
+                            """{"id":"cap_rec$suffix","shareUrl":"https://cap.so/s/cap_rec$suffix"}"""
+                        )
+                    }
                 request.path.endsWith("/segments/targets") ->
                     json("""{"uploads":{${targets(request.body)}}}""")
                 request.method == "PUT" -> Reply(200)
@@ -90,8 +97,14 @@ class RecordingCoordinatorTest {
                 recordings,
                 api,
                 clock.scope,
-                clipboard = { copied.complete(it) },
+                clipboard = {
+                    onCopy(it)
+                    copied.complete(it)
+                },
                 startUploads = {},
+                stopScreenRecording = { jobId, message ->
+                    screenStopped.complete(jobId to message)
+                },
             )
         coordinator.session =
             SessionModel(api, SnapshotCache(folder.newFolder("cache")), Samples.richie, clock.scope)
@@ -154,6 +167,27 @@ class RecordingCoordinatorTest {
     }
 
     @Test
+    fun aRecordingStillCapturingWhenItsCapCannotBeCreatedIsStoppedBeforeItsFilesGo() {
+        val coordinator = coordinator(refusesRecordings = true)
+        val job = job()
+        RecordingUploads.markActive(job.id, true)
+        try {
+            coordinator.recordings.begin(job)
+            val message = "This couldn't be found. It may have been deleted or moved."
+            runBlocking {
+                checkNotNull(coordinator.session).toasts.current.first { it?.message == message }
+            }
+
+            assertTrue(screenStopped.isCompleted)
+            assertEquals(job.id to message, runBlocking { screenStopped.await() })
+            assertEquals(RecordingJob.Phase.FAILED, coordinator.recordings.job(job.id)?.phase)
+            assertTrue(File(coordinator.recordings.root, job.id).isDirectory)
+        } finally {
+            RecordingUploads.markActive(job.id, false)
+        }
+    }
+
+    @Test
     fun aStoppedRecordingsUploadIsFedToTheUploadNotification() {
         val heldCompletion = HeldReply(json("{}", status = 403))
         val coordinator = coordinator(completion = { heldCompletion.answer() })
@@ -212,6 +246,65 @@ class RecordingCoordinatorTest {
         coordinator.session =
             SessionModel(api, SnapshotCache(folder.newFolder("other")), other, clock.scope)
 
+        assertTrue(coordinator.recent.isEmpty())
+    }
+
+    @Test
+    fun aStoppedScreenRecordingIsListedAsOneAndItsLinkCopied() {
+        val coordinator = coordinator()
+        val job = job()
+        coordinator.recordings.begin(job)
+        coordinator.screenRecordingStopped(job.id)
+
+        assertEquals("https://cap.so/s/cap_rec", runBlocking { copied.await() })
+        val item = coordinator.recent.single()
+        assertTrue(item.screen)
+        assertTrue(item.linkCopied)
+    }
+
+    @Test
+    fun aScreenRecordingWhoseUploadFinishesBeforeItIsListedShowsAsReady() {
+        val coordinator = coordinator(completion = { json("""{"success":true}""") })
+        val job = job()
+        coordinator.recordings.begin(job)
+        for (segment in
+            listOf(
+                RecordedSegment(RecordingTrack.VIDEO, 0, 0.0, 8),
+                RecordedSegment(RecordingTrack.VIDEO, 1, 2.0, 8),
+            )) {
+            File(coordinator.recordings.directory(job.id), segment.fileName)
+                .writeBytes(ByteArray(8))
+            coordinator.recordings.add(segment, job.id)
+        }
+        coordinator.recordings.finish(job.id, 2.0)
+        runBlocking { coordinator.updates().first { it.state.phase == LivePhase.Done } }
+
+        coordinator.screenRecordingStopped(job.id)
+
+        assertEquals(RecentStatus.Ready, coordinator.recent.single().status)
+    }
+
+    @Test
+    fun aLinkIsMarkedAsCopiedBeforeItReachesTheClipboard() {
+        val coordinator = coordinator()
+        val marked = CompletableDeferred<Boolean>()
+        onCopy = { marked.complete(coordinator.recent.single().linkCopied) }
+        val job = job()
+        coordinator.recordings.begin(job)
+        coordinator.screenRecordingStopped(job.id)
+
+        assertTrue(runBlocking { marked.await() })
+    }
+
+    @Test
+    fun aScreenRecordingThatWasTooShortSaysSo() {
+        val coordinator = coordinator()
+        coordinator.screenRecordingTooShort()
+
+        assertEquals(
+            "Recording was too short",
+            coordinator.session?.toasts?.current?.value?.message,
+        )
         assertTrue(coordinator.recent.isEmpty())
     }
 
