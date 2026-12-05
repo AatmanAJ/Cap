@@ -7,6 +7,7 @@
     <string name="studio_tool_background">Background</string>
     <string name="studio_tool_camera">Camera</string>
     <string name="studio_tool_zoom">Zoom</string>
+    <string name="studio_tool_frame">Frame</string>
     <string name="studio_split_at">Split at %1$s</string>
     <string name="studio_delete_clip">Delete clip</string>
     <string name="studio_time_total">of %1$s</string>
@@ -16,6 +17,15 @@
     <string name="background_padding">Padding</string>
     <string name="background_rounding">Rounding</string>
     <string name="background_shadow">Shadow</string>
+    <string name="device_finish_light">Light</string>
+    <string name="device_finish_dark">Dark</string>
+    <string name="device_punch_hole">Camera hole</string>
+    <string name="device_status_bar">Clean status bar</string>
+    <string name="device_status_bar_detail">12:00, full signal, full battery.</string>
+    <string name="frame_none">None</string>
+    <string name="frame_phone">Phone</string>
+    <string name="frame_thin_line">Thin line</string>
+    <string name="device_status_bar_unknown">Available for recordings and screenshots made with Cap, which measure the status bar as they capture.</string>
     <string name="background_aspect">Aspect ratio</string>
     <string name="aspect_auto">Auto</string>
     <string name="aspect_wide">Wide</string>
