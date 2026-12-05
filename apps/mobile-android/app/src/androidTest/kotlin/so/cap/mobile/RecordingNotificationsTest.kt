@@ -8,6 +8,7 @@ import android.os.Process
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
@@ -48,6 +49,7 @@ class RecordingNotificationsTest {
     @Before
     fun openTheRecorderWithoutNotifications() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        recordWithoutTheOverlay(app)
         val automation = instrumentation.uiAutomation
         automation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
         automation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
@@ -128,6 +130,13 @@ class RecordingNotificationsTest {
         assertFalse(device.hasObject(permissionDialog))
 
         compose.onNode(hasContentDescription("Close")).performClick()
+
+        compose.waitUntil(UI_TIMEOUT) {
+            compose.onAllNodes(hasText("Turn on notifications?")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertFalse(device.hasObject(permissionDialog))
+
+        compose.onNode(hasText("Allow notifications")).performClick()
 
         assertTrue(device.wait(Until.hasObject(permissionDialog), DIALOG_TIMEOUT))
         device.pressBack()

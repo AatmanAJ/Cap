@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
@@ -99,6 +100,9 @@ class ScreenRecordingService : Service() {
     private var recording: Recording? = null
     private var uploadFailure: String? = null
     private var clock = RecordingClock(0)
+    private var bubble = false
+    private var types = 0
+    private var overlay: RecordingOverlay? = null
     private var countdown: Job? = null
     private var microphoneControl: ScreenMicrophoneControl? = null
 
@@ -130,6 +134,7 @@ class ScreenRecordingService : Service() {
     }
 
     override fun onDestroy() {
+        dismissOverlay()
         clearCountdownRequest()
         if (state.value is ScreenRecordingState.Counting) state.value = ScreenRecordingState.Idle
         scope.cancel()
@@ -178,18 +183,24 @@ class ScreenRecordingService : Service() {
             intent.getBooleanExtra(EXTRA_MICROPHONE, false) &&
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
+        val withOverlay =
+            intent.getBooleanExtra(EXTRA_OVERLAY, false) && Settings.canDrawOverlays(this)
+        bubble =
+            withOverlay &&
+                intent.getBooleanExtra(EXTRA_CAMERA, false) &&
+                checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         uploadFailure = null
         startedAt = System.currentTimeMillis()
         clock = RecordingClock(startedAt)
+        types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (microphone) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (bubble) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        }
         startForeground(
             NOTIFICATION_ID,
-            notifications.recording(startedAt, withCamera = false, stopping = false),
-            if (microphone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            },
+            notifications.recording(startedAt, withCamera = bubble, stopping = false),
+            types,
         )
         val started =
             try {
@@ -314,6 +325,19 @@ class ScreenRecordingService : Service() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         state.value = ScreenRecordingState.Recording(startedAt)
+        if (withOverlay) {
+            overlay =
+                RecordingOverlay(
+                        this,
+                        services.capture,
+                        scope,
+                        clock,
+                        onPauseToggle = ::togglePause,
+                        onStop = { stop(ScreenRecordingStop.OVERLAY) },
+                        onCameraGone = ::cameraGone,
+                    )
+                    .takeIf { it.show(withCamera = bubble) }
+        }
         scope.launch {
             val unlimited =
                 screenRecordingIsUnlimited(services.api) {
@@ -341,11 +365,12 @@ class ScreenRecordingService : Service() {
             NOTIFICATION_ID,
             notifications.recording(
                 clock.startedAt,
-                withCamera = false,
+                withCamera = bubble,
                 stopping = false,
                 paused = clock.isPaused,
             ),
         )
+        overlay?.update()
     }
 
     private fun toggleMicrophone() {
@@ -353,6 +378,30 @@ class ScreenRecordingService : Service() {
         val control = microphoneControl ?: return
         control.toggle()
         microphoneOn.value = control.on
+        overlay?.update()
+    }
+
+    private fun cameraGone() {
+        if (!bubble || recording == null) return
+        bubble = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            types = types and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA.inv()
+        }
+        startForeground(
+            NOTIFICATION_ID,
+            notifications.recording(
+                clock.startedAt,
+                withCamera = false,
+                stopping = false,
+                paused = clock.isPaused,
+            ),
+            types,
+        )
+    }
+
+    private fun dismissOverlay() {
+        overlay?.dismiss()
+        overlay = null
     }
 
     private fun uploadFailed(intent: Intent) {
@@ -391,6 +440,7 @@ class ScreenRecordingService : Service() {
     private fun discard() {
         val current = recording ?: return stop(ScreenRecordingStop.APP)
         recording = null
+        dismissOverlay()
         current.stops.lift()
         unregisterReceiver(screenOff)
         current.audio?.stop()
@@ -408,11 +458,12 @@ class ScreenRecordingService : Service() {
     private fun finish(reason: ScreenRecordingStop) {
         val current = recording ?: return
         recording = null
+        dismissOverlay()
         state.value = ScreenRecordingState.Saving
         unregisterReceiver(screenOff)
         notifications.post(
             NOTIFICATION_ID,
-            notifications.recording(clock.startedAt, withCamera = false, stopping = true),
+            notifications.recording(clock.startedAt, withCamera = bubble, stopping = true),
         )
         current.audio?.stop()
         val stopUs = CaptureClock.nowUs()
@@ -442,6 +493,11 @@ class ScreenRecordingService : Service() {
                 reason == ScreenRecordingStop.APP || reason == ScreenRecordingStop.NOTIFICATION
             ) {
                 services.recordingCoordinator.screenRecordingTooShort()
+            } else if (reason == ScreenRecordingStop.OVERLAY) {
+                notifications.post(
+                    SAVED_NOTIFICATION_ID,
+                    notifications.recordingFailed(getString(R.string.screen_recording_too_short)),
+                )
             } else if (reason == ScreenRecordingStop.FAILED) {
                 notifications.post(
                     SAVED_NOTIFICATION_ID,
@@ -513,6 +569,8 @@ class ScreenRecordingService : Service() {
             "so.cap.mobile.screen-recording.stop-from-notification"
         private const val EXTRA_CONSENT = "consent"
         private const val EXTRA_MICROPHONE = "microphone"
+        private const val EXTRA_CAMERA = "camera"
+        private const val EXTRA_OVERLAY = "overlay"
         private const val EXTRA_QUALITY = "quality"
         private const val EXTRA_FPS = "fps"
         private const val ACTION_UPLOAD_FAILED = "so.cap.mobile.screen-recording.upload-failed"
@@ -533,6 +591,8 @@ class ScreenRecordingService : Service() {
             context: Context,
             consent: Intent,
             microphone: Boolean,
+            camera: Boolean,
+            overlay: Boolean,
             quality: Int,
             framesPerSecond: Int,
             countdownSeconds: Int,
@@ -543,6 +603,8 @@ class ScreenRecordingService : Service() {
                     .setAction(ACTION_START)
                     .putExtra(EXTRA_CONSENT, consent)
                     .putExtra(EXTRA_MICROPHONE, microphone)
+                    .putExtra(EXTRA_CAMERA, camera)
+                    .putExtra(EXTRA_OVERLAY, overlay)
                     .putExtra(EXTRA_QUALITY, quality)
                     .putExtra(EXTRA_FPS, framesPerSecond)
                     .putExtra(EXTRA_COUNTDOWN, countdownSeconds)

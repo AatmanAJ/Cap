@@ -10,9 +10,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.hardware.camera2.CameraAccessException
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -111,6 +108,7 @@ class StudioRecordingService : Service() {
     private var projection: MediaProjection? = null
     private var recording: Recording? = null
     private var clock = RecordingClock(0)
+    private var overlay: RecordingOverlay? = null
     private var countdown: Job? = null
     @Volatile private var microphoneCaptureOn = true
 
@@ -141,6 +139,7 @@ class StudioRecordingService : Service() {
     }
 
     override fun onDestroy() {
+        dismissOverlay()
         clearCountdownRequest()
         if (state.value is StudioRecordingState.Counting) state.value = StudioRecordingState.Idle
         scope.cancel()
@@ -310,7 +309,19 @@ class StudioRecordingService : Service() {
             IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        state.value = StudioRecordingState.Recording(clock.startedAt)
+        state.value = StudioRecordingState.Recording(startedAt)
+        if (intent.getBooleanExtra(EXTRA_OVERLAY, false)) {
+            overlay =
+                RecordingOverlay(
+                        this,
+                        services.capture,
+                        scope,
+                        clock,
+                        onPauseToggle = ::togglePause,
+                        onStop = { stop(ScreenRecordingStop.OVERLAY) },
+                    )
+                    .takeIf { it.show(withCamera = false) }
+        }
         scope.launch {
             val unlimited =
                 screenRecordingIsUnlimited(services.api) {
@@ -318,40 +329,6 @@ class StudioRecordingService : Service() {
                 }
             if (unlimited) stops.lift()
         }
-    }
-
-    private fun togglePause() {
-        val current = recording ?: return
-        val now = System.currentTimeMillis()
-        val nowUs = CaptureClock.nowUs()
-        if (clock.isPaused) {
-            clock.resume(now)
-            current.writer.resume(nowUs)
-            current.camera?.writer?.resume(nowUs)
-            current.stops.resume()
-        } else {
-            clock.pause(now)
-            current.writer.pause(nowUs)
-            current.camera?.writer?.pause(nowUs)
-            current.stops.pause()
-        }
-        state.value = StudioRecordingState.Recording(clock.startedAt, clock.pausedAt)
-        services.notifications.post(
-            NOTIFICATION_ID,
-            services.notifications.recording(
-                clock.startedAt,
-                current.camera != null,
-                stopping = false,
-                studio = true,
-                paused = clock.isPaused,
-            ),
-        )
-    }
-
-    private fun toggleMicrophone() {
-        if (recording == null) return
-        microphoneCaptureOn = !microphoneCaptureOn
-        microphoneOn.value = microphoneCaptureOn
     }
 
     private fun startCamera(
@@ -393,22 +370,51 @@ class StudioRecordingService : Service() {
                 targetFrameRate = format.fps,
             )
         capture.open(
-            if (hasFrontCamera()) CameraCapture.Facing.FRONT else CameraCapture.Facing.BACK
+            if (hasFrontCamera(this)) CameraCapture.Facing.FRONT else CameraCapture.Facing.BACK
         )
         renderer.startEncoding(writer.inputSurface, format.width, format.height) {}
         return CameraTrack(renderer, capture, writer, format.width, format.height)
     }
 
-    private fun hasFrontCamera(): Boolean {
-        val manager = getSystemService(CameraManager::class.java)
-        return try {
-            manager.cameraIdList.any {
-                manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) ==
-                    CameraCharacteristics.LENS_FACING_FRONT
-            }
-        } catch (_: CameraAccessException) {
-            false
+    private fun togglePause() {
+        val current = recording ?: return
+        val now = System.currentTimeMillis()
+        val nowUs = CaptureClock.nowUs()
+        if (clock.isPaused) {
+            clock.resume(now)
+            current.writer.resume(nowUs)
+            current.camera?.writer?.resume(nowUs)
+            current.stops.resume()
+        } else {
+            clock.pause(now)
+            current.writer.pause(nowUs)
+            current.camera?.writer?.pause(nowUs)
+            current.stops.pause()
         }
+        state.value = StudioRecordingState.Recording(clock.startedAt, clock.pausedAt)
+        services.notifications.post(
+            NOTIFICATION_ID,
+            services.notifications.recording(
+                clock.startedAt,
+                current.camera != null,
+                stopping = false,
+                studio = true,
+                paused = clock.isPaused,
+            ),
+        )
+        overlay?.update()
+    }
+
+    private fun toggleMicrophone() {
+        if (recording == null) return
+        microphoneCaptureOn = !microphoneCaptureOn
+        microphoneOn.value = microphoneCaptureOn
+        overlay?.update()
+    }
+
+    private fun dismissOverlay() {
+        overlay?.dismiss()
+        overlay = null
     }
 
     private fun stop(reason: ScreenRecordingStop) {
@@ -433,6 +439,7 @@ class StudioRecordingService : Service() {
             return
         }
         state.value = StudioRecordingState.Idle
+        microphoneOn.value = true
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -440,6 +447,7 @@ class StudioRecordingService : Service() {
     private fun discard() {
         val current = recording ?: return stop(ScreenRecordingStop.APP)
         recording = null
+        dismissOverlay()
         current.stops.lift()
         unregisterReceiver(screenOff)
         current.audio?.stop()
@@ -462,12 +470,13 @@ class StudioRecordingService : Service() {
     private fun finish(reason: ScreenRecordingStop) {
         val current = recording ?: return
         recording = null
+        dismissOverlay()
         state.value = StudioRecordingState.Saving
         unregisterReceiver(screenOff)
         services.notifications.post(
             NOTIFICATION_ID,
             services.notifications.recording(
-                startedAt,
+                clock.startedAt,
                 current.camera != null,
                 stopping = true,
                 studio = true,
@@ -625,7 +634,6 @@ class StudioRecordingService : Service() {
 
     private fun end() {
         releaseProjection()
-        microphoneOn.value = true
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -646,6 +654,9 @@ class StudioRecordingService : Service() {
         private const val EXTRA_CONSENT = "consent"
         private const val EXTRA_MICROPHONE = "microphone"
         private const val EXTRA_CAMERA = "camera"
+        private const val EXTRA_STATUS_BAR = "status-bar"
+        private const val EXTRA_STATUS_BAR_TURNED = "status-bar-turned"
+        private const val EXTRA_OVERLAY = "overlay"
         private const val EXTRA_QUALITY = "quality"
         private const val EXTRA_FPS = "fps"
         private const val EXTRA_COUNTDOWN = "countdown"
@@ -663,6 +674,7 @@ class StudioRecordingService : Service() {
             consent: Intent,
             camera: Boolean,
             microphone: Boolean,
+            overlay: Boolean,
             quality: Int,
             framesPerSecond: Int,
             countdownSeconds: Int,
@@ -674,6 +686,7 @@ class StudioRecordingService : Service() {
                     .putExtra(EXTRA_CONSENT, consent)
                     .putExtra(EXTRA_CAMERA, camera)
                     .putExtra(EXTRA_MICROPHONE, microphone)
+                    .putExtra(EXTRA_OVERLAY, overlay)
                     .putExtra(EXTRA_QUALITY, quality)
                     .putExtra(EXTRA_FPS, framesPerSecond)
                     .putExtra(EXTRA_COUNTDOWN, countdownSeconds)
