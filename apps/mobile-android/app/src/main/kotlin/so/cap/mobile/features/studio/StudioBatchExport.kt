@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import so.cap.kit.CaptionTrack
 import so.cap.kit.SocialAspect
 import so.cap.kit.StudioProject
 import so.cap.kit.reframed
@@ -45,6 +46,7 @@ fun startStudioBatch(
     camera: File?,
     quality: ExportQuality,
     motionBlur: Boolean,
+    captions: CaptionTrack?,
     items: List<StudioBatchItem>,
     scope: CoroutineScope,
     onProgress: (index: Int, fraction: Float) -> Unit,
@@ -72,6 +74,7 @@ fun startStudioBatch(
                 camera,
                 quality,
                 motionBlur,
+                captions,
                 item.out,
                 scope,
                 onProgress = { onProgress(index, it) },

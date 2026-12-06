@@ -60,6 +60,7 @@ import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.ScreenshotProjects
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.SpeechModels
 import so.cap.mobile.app.StudioProjects
 import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapTheme
@@ -192,6 +193,7 @@ class MainActivity : ComponentActivity() {
                             services.studioProjects,
                             services.screenshotProjects,
                             services.media,
+                            services.speechModels,
                             services.settings,
                             services.firstRun,
                             ::signInWith,
@@ -313,6 +315,7 @@ private fun Root(
     studioProjects: StudioProjects,
     screenshotProjects: ScreenshotProjects,
     mediaClient: OkHttpClient,
+    speechModels: SpeechModels,
     settings: so.cap.mobile.app.SettingsPreferences,
     firstRun: so.cap.mobile.app.FirstRunPreferences,
     onProvider: (String) -> Unit,
@@ -356,6 +359,7 @@ private fun Root(
                                 studioProjects = studioProjects,
                                 screenshotProjects = screenshotProjects,
                                 mediaClient = mediaClient,
+                                speechModels = speechModels,
                             )
                         }
                 } else {

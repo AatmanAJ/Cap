@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.work.WorkManager
+import androidx.work.await
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import java.io.IOException
@@ -35,6 +36,7 @@ import so.cap.mobile.services.RecordingUploadWorker
 import so.cap.mobile.services.ScreenRecordingService
 import so.cap.mobile.services.ScreenshotService
 import so.cap.mobile.services.StudioRecordingService
+import so.cap.mobile.services.TranscriptionWorker
 import so.cap.mobile.services.UploadWorker
 
 class AppVersion(val name: String, val build: Long)
@@ -45,6 +47,7 @@ class AppServices(
     val imageCache: DiskCache,
     val playback: PlaybackPreferences,
     val capture: CapturePreferences,
+    val speechModels: SpeechModels,
     val settings: SettingsPreferences,
 ) {
     val version: AppVersion =
@@ -160,6 +163,7 @@ class AppServices(
         withTimeoutOrNull(DISCARD_TIMEOUT) { ScreenshotService.discard(context) }
         cache.removeAll()
         workManager.cancelAllWorkByTag(UploadWorker.TAG)
+        workManager.cancelAllWorkByTag(TranscriptionWorker.TAG).await()
         withContext(Dispatchers.IO) {
             try {
                 pendingUploads.removeAll()

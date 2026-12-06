@@ -419,11 +419,10 @@ class StudioRecordingService : Service() {
             CameraCapture(
                 this,
                 renderer,
-                {},
                 targetWidth = format.height,
                 targetHeight = format.width,
                 targetFrameRate = format.fps,
-            )
+            ) {}
         capture.open(
             if (hasFrontCamera(this)) CameraCapture.Facing.FRONT else CameraCapture.Facing.BACK
         )

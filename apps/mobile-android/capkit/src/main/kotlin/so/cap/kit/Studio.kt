@@ -122,6 +122,7 @@ data class StudioProject(
     val background: BackgroundConfiguration = BackgroundConfiguration(),
     val camera: CameraConfiguration = CameraConfiguration(),
     val zoomSegments: List<ZoomSegment> = emptyList(),
+    val captions: CaptionSettings = CaptionSettings(),
     val reframes: Map<SocialAspect, ReframeOverride> = emptyMap(),
     val zoomsSuggested: Boolean = false,
 ) {
@@ -143,6 +144,26 @@ data class StudioProject(
             clips = timeline.clips,
             zoomSegments = zoomSegments.mapNotNull { it.following(before, timeline) },
         )
+    }
+
+    fun cutting(ranges: List<EditRange>): StudioProject {
+        if (ranges.isEmpty()) return this
+        val sorted = ranges.sortedBy { it.start }
+        val after = EditTimeline(recording.duration, clips.flatMap { subtract(it, sorted) })
+        if (after.clips.isEmpty()) return this
+        return editing(after)
+    }
+
+    private fun subtract(clip: EditRange, ranges: List<EditRange>): List<EditRange> {
+        val pieces = mutableListOf<EditRange>()
+        var cursor = clip.start
+        for (range in ranges) {
+            if (range.end <= cursor || range.start >= clip.end) continue
+            if (range.start > cursor) pieces += EditRange(cursor, range.start)
+            cursor = maxOf(cursor, range.end)
+        }
+        if (cursor < clip.end) pieces += EditRange(cursor, clip.end)
+        return pieces
     }
 
     fun addingZoom(at: Double): StudioProject? {
