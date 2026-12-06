@@ -30,6 +30,7 @@ import so.cap.kit.CapApiException
 import so.cap.kit.CapComment
 import so.cap.kit.CapDetail
 import so.cap.kit.CapId
+import so.cap.kit.CapSummary
 import so.cap.kit.CapViewer
 import so.cap.kit.CommentAuthor
 import so.cap.kit.CommentKind
@@ -182,6 +183,17 @@ class CapDetailModel(
     val detail: CapDetail?
         get() = (content as? Content.Loaded)?.detail
 
+    val management: CapManagement by lazy {
+        CapManagement(this, api, media, session, session.scope)
+    }
+
+    internal fun capUpdated(change: (CapSummary) -> CapSummary) {
+        if (!scope.isActive) return
+        val current = detail ?: return
+        edits.recordCapEdit()
+        content = Content.Loaded(current.copy(cap = change(current.cap)))
+    }
+
     val isOwner: Boolean
         get() = detail?.cap?.isOwned(session.credentials.userId) == true
 
@@ -300,8 +312,12 @@ class CapDetailModel(
             (fresh.comments + createdSince + pending).filter {
                 it.id !in deleted && it.parentCommentId !in deleted
             }
-        content = Content.Loaded(fresh.copy(comments = comments))
-        if (fresh.cap.isOwned(session.credentials.userId)) session.capChanged(fresh.cap)
+        val local = detail?.cap
+        val stale = local != null && edits.capEditedAt > asked
+        val cap = if (stale) fresh.cap.keepingEdits(local) else fresh.cap
+        content = Content.Loaded(fresh.copy(cap = cap, comments = comments))
+        if (cap.isOwned(session.credentials.userId))
+            session.capChanged(cap.id) { if (stale) fresh.cap.keepingEdits(it) else fresh.cap }
     }
 
     private fun startPollingIfNeeded(detail: CapDetail) {
@@ -602,7 +618,7 @@ class CapDetailModel(
         unlockError = null
         return scope.launch {
             try {
-                api.unlockCap(id, trimmed.take(MAX_PASSWORD))
+                api.unlockCap(id, trimmed.take(CapManagement.MAX_PASSWORD))
                 content = Content.Loading
                 performLoad()
             } catch (failure: CapApiException) {
@@ -663,7 +679,6 @@ class CapDetailModel(
     }
 
     private companion object {
-        const val MAX_PASSWORD = 512
         const val MIN_FEEDBACK_TIME = 0.5
         const val MAX_BURSTS = 12
         const val MAX_BURSTS_PER_STEP = 3
@@ -687,3 +702,12 @@ internal fun String.clippedToComment(): String {
     if (length <= MAX_COMMENT) return this
     return take(if (this[MAX_COMMENT - 1].isHighSurrogate()) MAX_COMMENT - 1 else MAX_COMMENT)
 }
+
+private fun CapSummary.keepingEdits(edited: CapSummary): CapSummary =
+    copy(
+        title = edited.title,
+        isPublic = edited.isPublic,
+        isProtected = edited.isProtected,
+        linkAccess = edited.linkAccess,
+        linkRestricted = edited.linkRestricted,
+    )

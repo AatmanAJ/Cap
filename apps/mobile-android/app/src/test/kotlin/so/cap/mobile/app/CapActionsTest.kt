@@ -106,7 +106,7 @@ class CapActionsTest {
         assertEquals("PATCH", request.method)
         assertEquals("""{"public":false}""", request.body)
         assertEquals(listOf(true, false, true), library.caps.map { it.isPublic })
-        assertEquals("From the server", library.cap("b").title)
+        assertEquals("Cap b", library.cap("b").title)
         assertEquals("Only you and your team can view", session.toast)
     }
 
@@ -340,6 +340,7 @@ class CapActionsTest {
         failure.release.complete(Unit)
         newer.join()
         assertEquals(false, library.bIsPublic)
+        assertEquals("Cap b", library.cap("b").title)
         assertEquals(refused, session.toast)
     }
 
@@ -581,6 +582,17 @@ class CapActionsTest {
         assertEquals(refused, session.toast)
         checkNotNull(session.delete(library.cap("b"))).join()
         assertEquals(2, count(::isDelete))
+    }
+
+    @Test
+    fun aDeleteAnswersWhetherTheServerDeletedTheCap() = runBlocking {
+        var reply = json("{}", status = 500)
+        val session = session { if (isDelete(it)) reply else null }
+        val library = session.loaded()
+
+        assertEquals(false, checkNotNull(session.delete(library.cap("b"))).await())
+        reply = json("""{"success":true}""")
+        assertEquals(true, checkNotNull(session.delete(library.cap("b"))).await())
     }
 
     @Test
