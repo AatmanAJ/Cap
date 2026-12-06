@@ -56,6 +56,7 @@ import so.cap.mobile.app.FirstRunPreferences
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.RecorderSurfaceCenter
 import so.cap.mobile.app.RecordingCoordinator
+import so.cap.mobile.app.ScreenshotProjects
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.SettingsPreferences
 import so.cap.mobile.app.StudioProjects
@@ -83,6 +84,7 @@ import so.cap.mobile.features.permissions.granted
 import so.cap.mobile.features.permissions.rememberRuntimePermissionRequester
 import so.cap.mobile.features.record.AfterScreen
 import so.cap.mobile.features.record.RecordScreen
+import so.cap.mobile.features.screenshot.ScreenshotRoute
 import so.cap.mobile.features.settings.DeleteAccountScreen
 import so.cap.mobile.features.settings.NotificationSettingsScreen
 import so.cap.mobile.features.settings.OrganizationScreen
@@ -92,6 +94,8 @@ import so.cap.mobile.features.settings.RecordingDefaultsScreen
 import so.cap.mobile.features.settings.SettingsDestination
 import so.cap.mobile.features.settings.SettingsScreen
 import so.cap.mobile.features.studio.StudioRoute
+import so.cap.mobile.services.ScreenshotService
+import so.cap.mobile.services.ScreenshotState
 import so.cap.mobile.services.StudioAssembly
 import so.cap.mobile.services.StudioRecordingService
 import so.cap.mobile.services.StudioRecordingState
@@ -107,6 +111,8 @@ sealed interface Route : NavKey {
         Route
 
     @Serializable data class Studio(val id: String) : Route
+
+    @Serializable data class Screenshot(val id: String) : Route
 
     @Serializable data class Folder(val id: String, val name: String, val spaceId: String?) : Route
 
@@ -143,6 +149,7 @@ fun MainShell(
     signingOut: Boolean,
     onSignOut: () -> Unit,
     studioProjects: StudioProjects,
+    screenshotProjects: ScreenshotProjects,
     mediaClient: OkHttpClient,
 ) {
     var recorderFolderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -156,6 +163,14 @@ fun MainShell(
         StudioRecordingService.opened(saved.projectId)
         if (backStack.lastOrNull() != Route.Studio(saved.projectId)) {
             backStack.add(Route.Studio(saved.projectId))
+        }
+    }
+    val screenshot by ScreenshotService.current.collectAsState()
+    LaunchedEffect(screenshot) {
+        val captured = screenshot as? ScreenshotState.Captured ?: return@LaunchedEffect
+        ScreenshotService.opened(captured.id)
+        if (backStack.lastOrNull() != Route.Screenshot(captured.id)) {
+            backStack.add(Route.Screenshot(captured.id))
         }
     }
     val scope = rememberCoroutineScope()
@@ -293,6 +308,7 @@ fun MainShell(
                             launch = recorderLaunchRequest,
                             capture = capture,
                             studioProjects = studioProjects,
+                            screenshotProjects = screenshotProjects,
                             surfaces = surfaces,
                             current = backStack.lastOrNull() == Route.Main,
                             onOpenSettings = {
@@ -307,6 +323,7 @@ fun MainShell(
                                 }
                             },
                             onOpenStudio = { id -> backStack.add(Route.Studio(id)) },
+                            onOpenScreenshot = { id -> backStack.add(Route.Screenshot(id)) },
                             onOpenCap = { id -> backStack.openCap(Route.Cap(id), largeWindow) },
                         )
                     }
@@ -376,6 +393,15 @@ fun MainShell(
                             projectId = route.id,
                             projects = studioProjects,
                             client = mediaClient,
+                            uploads = uploads,
+                            toasts = session.toasts,
+                            onClose = { backStack.remove(route) },
+                        )
+                    }
+                    entry<Route.Screenshot> { route ->
+                        ScreenshotRoute(
+                            id = route.id,
+                            projects = screenshotProjects,
                             uploads = uploads,
                             toasts = session.toasts,
                             onClose = { backStack.remove(route) },
