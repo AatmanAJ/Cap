@@ -96,10 +96,11 @@ object RecordingCopy {
         }
 
     fun detail(stopping: Boolean): String =
-        if (stopping) "Saving your recording" else "Tap to stop and open your link"
+        if (stopping) "Saving your recording"
+        else "Recording your screen. Stop here or from the pill."
 }
 
-class RecordingUploadUpdate(val capId: String, val title: String, val state: LiveState)
+class RecordingUploadUpdate(val capId: String, val title: String, val state: LiveState?)
 
 fun interface RecordingUploadFeed {
     fun updates(): Flow<RecordingUploadUpdate>
