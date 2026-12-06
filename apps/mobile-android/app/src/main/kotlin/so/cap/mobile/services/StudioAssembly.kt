@@ -1,9 +1,12 @@
 package so.cap.mobile.services
 
+import android.media.MediaMetadataRetriever
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import so.cap.kit.EditRange
+import so.cap.kit.InsetSpan
+import so.cap.kit.StatusBars
 import so.cap.kit.StudioProject
 import so.cap.media.SegmentTrack
 import so.cap.media.TrackFiles
@@ -18,6 +21,8 @@ sealed interface StudioAssembled {
 }
 
 object StudioAssembly {
+    private const val COLOR_SAMPLE_DELAY = 0.1
+
     const val MIN_DURATION = 0.5
 
     private val recording = ConcurrentHashMap.newKeySet<String>()
@@ -61,7 +66,11 @@ object StudioAssembly {
                             cameraVideo,
                         )
                 if (hasCamera) TrackFiles.mux(listOf(cameraVideo), projects.camera(id))
-                val recorded = draft.recording.copy(duration = duration)
+                val recorded =
+                    draft.recording.copy(
+                        duration = duration,
+                        insets = withBarColors(draft, projects.screen(id)),
+                    )
                 val assembled =
                     draft.copy(
                         recording =
@@ -89,6 +98,32 @@ object StudioAssembly {
             }
         projects.finished(id)
         return StudioAssembled.Saved(project)
+    }
+
+    internal fun withBarColors(draft: StudioProject, screen: File): List<InsetSpan> {
+        val spans = draft.recording.insets
+        if (spans.isEmpty()) return spans
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(screen.path)
+            spans.map { span ->
+                val bar = StatusBars.geometry(span.insets, draft.recording.screen)?.bar
+                val frame =
+                    retriever.getFrameAtTime(
+                        ((span.start + COLOR_SAMPLE_DELAY) * 1_000_000).toLong(),
+                        MediaMetadataRetriever.OPTION_CLOSEST,
+                    )
+                val color =
+                    if (bar == null || frame == null) null
+                    else ScreenInsetsProbe.barColor(frame, bar)
+                frame?.recycle()
+                span.copy(barColor = color)
+            }
+        } catch (_: RuntimeException) {
+            spans
+        } finally {
+            retriever.release()
+        }
     }
 
     @Synchronized
