@@ -3,6 +3,7 @@ package so.cap.mobile
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -36,7 +37,19 @@ class FixtureRelay(private val fixture: String) : Closeable {
         }
     }
 
-    private class Reply(val status: Int, val type: String, val body: ByteArray)
+    private class Reply(
+        val status: Int,
+        val type: String,
+        val length: Long,
+        val write: (OutputStream) -> Unit,
+        val close: () -> Unit = {},
+    ) {
+        constructor(
+            status: Int,
+            type: String,
+            body: ByteArray,
+        ) : this(status, type, body.size.toLong(), { it.write(body) })
+    }
 
     private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val client = OkHttpClient()
@@ -51,6 +64,12 @@ class FixtureRelay(private val fixture: String) : Closeable {
     @Volatile var folderHold: Hold? = null
 
     @Volatile var createsFolders = false
+
+    @Volatile var commentHold: Hold? = null
+
+    @Volatile var refusesComments = false
+
+    @Volatile var extraReplies: Map<String, Int> = emptyMap()
 
     @Volatile var listsFolders = true
 
@@ -115,13 +134,18 @@ class FixtureRelay(private val fixture: String) : Closeable {
         requests += "$method $target"
         if (body.isNotEmpty()) bodies["$method $target"] = String(body)
         val reply = reply(method, target, headers, body)
+        val length = if (reply.length >= 0) "Content-Length: ${reply.length}\r\n" else ""
         val head =
             "HTTP/1.1 ${reply.status} \r\nContent-Type: ${reply.type}\r\n" +
-                "Content-Length: ${reply.body.size}\r\nConnection: close\r\n\r\n"
-        val output = connection.getOutputStream()
-        output.write(head.toByteArray(Charsets.ISO_8859_1))
-        output.write(reply.body)
-        output.flush()
+                "${length}Connection: close\r\n\r\n"
+        try {
+            val output = connection.getOutputStream()
+            output.write(head.toByteArray(Charsets.ISO_8859_1))
+            reply.write(output)
+            output.flush()
+        } finally {
+            reply.close()
+        }
     }
 
     private fun reply(
@@ -136,6 +160,10 @@ class FixtureRelay(private val fixture: String) : Closeable {
             return Reply(500, "application/json", "{}".toByteArray())
         }
         if (method == "POST" && target == "/api/mobile/folders") folderHold?.await()
+        if (method == "POST" && target.endsWith("/comments")) {
+            commentHold?.await()
+            if (refusesComments) return Reply(500, "application/json", "{}".toByteArray())
+        }
         if (createsFolders && method == "POST" && target == "/api/mobile/folders") {
             val asked = JSONObject(String(body))
             val folder =
@@ -157,17 +185,53 @@ class FixtureRelay(private val fixture: String) : Closeable {
         for (name in listOf("authorization", "content-type", "user-agent", "x-cap-video-access")) {
             headers[name]?.let { forwarded.header(name, it) }
         }
-        return client.newCall(forwarded.build()).execute().use { response ->
-            val type = response.header("Content-Type") ?: "application/octet-stream"
-            val bytes = response.body.bytes()
-            if (!type.startsWith("application/json")) return Reply(response.code, type, bytes)
-            val text = String(bytes).replace(fixture, origin)
-            Reply(
+        val response = client.newCall(forwarded.build()).execute()
+        val type = response.header("Content-Type") ?: "application/octet-stream"
+        if (!type.startsWith("application/json")) {
+            return Reply(
                 response.code,
                 type,
-                (if (isRootList(method, target)) paged(text, target) else text).toByteArray(),
+                response.body.contentLength(),
+                { response.body.byteStream().copyTo(it) },
+                response::close,
             )
         }
+        return response.use {
+            val text = response.body.string().replace(fixture, origin)
+            val isDetail =
+                method == "GET" &&
+                    target.startsWith("/api/mobile/caps/") &&
+                    target.substringBefore('?').count { it == '/' } == 4
+            val body =
+                when {
+                    isRootList(method, target) -> paged(text, target)
+                    isDetail && extraReplies.isNotEmpty() -> withReplies(text)
+                    else -> text
+                }
+            Reply(response.code, type, body.toByteArray())
+        }
+    }
+
+    private fun withReplies(detail: String): String {
+        val json = JSONObject(detail)
+        val comments = json.optJSONArray("comments") ?: return detail
+        val all = (0 until comments.length()).map(comments::getJSONObject)
+        for ((parentId, count) in extraReplies) {
+            val parent = all.firstOrNull { it.getString("id") == parentId } ?: continue
+            for (number in 1..count) {
+                val created = "2030-01-01T00:00:%02d.000Z".format(number)
+                comments.put(
+                    JSONObject(parent.toString())
+                        .put("id", "relay_reply_$number")
+                        .put("content", "Relay reply $number")
+                        .put("timestamp", JSONObject.NULL)
+                        .put("parentCommentId", parentId)
+                        .put("createdAt", created)
+                        .put("updatedAt", created)
+                )
+            }
+        }
+        return json.toString()
     }
 
     private fun isRootList(method: String, target: String) =
@@ -216,6 +280,7 @@ class FixtureRelay(private val fixture: String) : Closeable {
     override fun close() {
         refusal?.release()
         folderHold?.release()
+        commentHold?.release()
         socket.close()
     }
 }

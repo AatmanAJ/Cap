@@ -4,21 +4,34 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -37,7 +50,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,12 +73,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import so.cap.kit.CapApiError
 import so.cap.kit.CapDetail
 import so.cap.kit.CapFormat
 import so.cap.mobile.R
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.designsystem.CapScopeSegmentedControl
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapThumbnail
 import so.cap.mobile.designsystem.CapType
@@ -75,8 +94,10 @@ import so.cap.mobile.designsystem.SkeletonText
 import so.cap.mobile.designsystem.monospacedDigit
 import so.cap.mobile.designsystem.shimmering
 import so.cap.mobile.features.cap.CapDetailModel.Content
+import so.cap.mobile.features.cap.CapDetailModel.Section
 import so.cap.mobile.features.home.shareCap
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CapDetailScreen(
     model: CapDetailModel,
@@ -86,7 +107,7 @@ fun CapDetailScreen(
 ) {
     LaunchedEffect(model) { model.load() }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize()) {
+        Column {
             DetailTopBar(model, onBack)
             when (val content = model.content) {
                 Content.Loading -> LoadingContent()
@@ -170,14 +191,17 @@ private fun LoadingContent() {
     Column(
         modifier =
             Modifier.fillMaxWidth()
-                .padding(horizontal = CapTheme.pageMargin)
+                .padding(CapTheme.spacing)
                 .clearAndSetSemantics { contentDescription = label }
                 .shimmering(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        SkeletonBlock(Modifier.fillMaxWidth().height(280.dp))
-        SkeletonText("Loading this Cap title", CapType.detailTitle)
-        SkeletonText("Instant, 2 hours ago, 12 views", CapType.metadata)
+        SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+        SkeletonText(
+            "Loading this Cap title",
+            CapType.title2.copy(fontWeight = FontWeight.Bold),
+        )
+        SkeletonText("Owner name · 2 days ago", CapType.body)
     }
 }
 
@@ -209,7 +233,11 @@ internal fun openInBrowser(context: Context, url: String) {
     } catch (_: ActivityNotFoundException) {}
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalFoundationApi::class,
+    ExperimentalLayoutApi::class,
+)
 @Composable
 private fun LoadedContent(
     model: CapDetailModel,
@@ -220,48 +248,212 @@ private fun LoadedContent(
     val owned = detail.cap.isOwned(session.credentials.userId)
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
-    val chapters = if (detail.viewer.settings.disableChapters) emptyList() else detail.chapters
-    if (
-        player != null && player.isFullscreen && !player.isPictureInPicture && !model.playbackFailed
-    ) {
-        FullscreenPlayer(player, detail.cap.title, chapters, model.captions)
+    val current = model.currentSection
+    val list = rememberLazyListState()
+    val sectionsIndex = if (model.reactionsEnabled) 2 else 1
+    val sectionStart = sectionsIndex + if (model.sections.size > 1) 1 else 0
+    LaunchedEffect(player) {
+        if (player == null) return@LaunchedEffect
+        var previous = player.currentTime
+        snapshotFlow { player.currentTime }
+            .collect { now ->
+                model.reactionsPassed(previous, now, player.isPlaying)
+                previous = now
+            }
+    }
+    var transcriptQuery by rememberSaveable(current) { mutableStateOf("") }
+    LaunchedEffect(current) { if (current == Section.Transcript) model.loadTranscript() }
+    LaunchedEffect(model.sectionRevealRequests) {
+        if (model.sectionRevealRequests == 0) return@LaunchedEffect
+        delay(REVEAL_DELAY)
+        list.animateScrollToItem(sectionsIndex)
+    }
+    val highlighted = model.highlightedCommentId
+    var revealedCommentId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(highlighted) {
+        revealedCommentId = null
+        val id = highlighted ?: return@LaunchedEffect
+        if (model.commentsEnabled) model.section = Section.Comments
+        commentItemOffset(model, id)?.let { offset ->
+            list.animateScrollToItem(
+                sectionStart + offset,
+                -list.layoutInfo.viewportSize.height / 3,
+            )
+        }
+        revealedCommentId = id
+        delay(HIGHLIGHT_DURATION)
+        model.highlightedCommentId = null
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val showsTimeline =
-            player != null &&
-                !model.playbackFailed &&
-                !detail.viewer.isScreenshot &&
-                !detail.viewer.overShareLimit &&
-                (player.duration ?: 0.0) > 0
-        val stageHeight = capPlayerStageHeight(maxWidth, maxHeight, showsTimeline)
-        Column(Modifier.fillMaxSize()) {
-            PlayerStage(model, player, detail, Modifier.fillMaxWidth(), stageHeight)
-            if (player != null && showsTimeline) {
-                PlaybackChrome(player, chapters)
+        val fullHeight = maxHeight
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+            val layout =
+                if (player?.isPictureInPicture == true) CapPageLayout.Stacked
+                else capPageLayout(maxWidth, fullHeight, maxHeight, WindowInsets.isImeVisible)
+            val width = maxWidth
+            val height = maxHeight
+            val showsVideo = layout != CapPageLayout.VideoAside
+            var composerFocused by remember { mutableStateOf(false) }
+            LaunchedEffect(showsVideo, composerFocused) {
+                if (showsVideo || !composerFocused) return@LaunchedEffect
+                val reply = model.replyingTo?.id
+                if (reply == null && list.firstVisibleItemIndex > 0) return@LaunchedEffect
+                val target =
+                    reply?.let { commentItemOffset(model, it) }?.plus(sectionStart) ?: sectionsIndex
+                list.animateScrollToItem(target)
             }
-            PullToRefreshBox(
-                isRefreshing = isRefreshing,
-                onRefresh = {
-                    scope.launch {
-                        isRefreshing = true
-                        try {
-                            model.refresh().join()
-                        } finally {
-                            isRefreshing = false
+            val chapters =
+                if (detail.viewer.settings.disableChapters) emptyList() else detail.chapters
+            if (
+                player != null &&
+                    player.isFullscreen &&
+                    !player.isPictureInPicture &&
+                    !model.playbackFailed
+            ) {
+                FullscreenPlayer(player, detail.cap.title, chapters, model.captions) {
+                    BurstLayer(model, player.videoAspect)
+                }
+            }
+            val stage: @Composable ColumnScope.() -> Unit = {
+                val showsTimeline =
+                    showsVideo &&
+                        player != null &&
+                        !model.playbackFailed &&
+                        !detail.viewer.isScreenshot &&
+                        !detail.viewer.overShareLimit &&
+                        (player.duration ?: 0.0) > 0
+                val stageHeight =
+                    capPlayerStageHeight(
+                        width,
+                        height,
+                        showsTimeline,
+                        reservesDetailHeight = layout != CapPageLayout.SideBySide,
+                        pinsTranscriptSearch =
+                            layout != CapPageLayout.SideBySide &&
+                                current == Section.Transcript &&
+                                model.transcript is CapDetailModel.Transcript.Loaded,
+                        minimumHeight =
+                            if (layout == CapPageLayout.SideBySide) {
+                                MINIMUM_SCROLLING_STAGE_HEIGHT
+                            } else {
+                                0.dp
+                            },
+                    )
+                AnimatedVisibility(showsVideo) {
+                    PlayerStage(
+                        model,
+                        player,
+                        detail,
+                        Modifier.fillMaxWidth(),
+                        stageHeight,
+                    )
+                }
+                if (player != null && showsTimeline) {
+                    MarkerLayer(
+                        comments = detail.comments,
+                        duration = player.duration ?: 0.0,
+                        onSelect = { marker ->
+                            player.seek(marker.time)
+                            model.markerSelected(marker)
+                        },
+                        modifier =
+                            Modifier.padding(horizontal = CapTheme.spacing).padding(top = 6.dp),
+                    )
+                    PlaybackChrome(player, chapters)
+                }
+            }
+            val feed: @Composable (Modifier) -> Unit = { modifier ->
+                Column(modifier) {
+                    val loadedTranscript = model.transcript as? CapDetailModel.Transcript.Loaded
+                    if (current == Section.Transcript && loadedTranscript != null) {
+                        TranscriptSearch(
+                            model,
+                            loadedTranscript.cues,
+                            session.toasts,
+                            transcriptQuery,
+                            { transcriptQuery = it },
+                            Modifier.padding(horizontal = CapTheme.spacing),
+                        )
+                    }
+                    PullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = {
+                            scope.launch {
+                                isRefreshing = true
+                                try {
+                                    model.refresh().join()
+                                } finally {
+                                    isRefreshing = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            state = list,
+                            contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            item(key = HEADER_KEY) {
+                                Box(Modifier.padding(horizontal = CapTheme.spacing)) {
+                                    CapHeader(detail, owned)
+                                }
+                            }
+                            if (model.reactionsEnabled) {
+                                item(key = REACTIONS_KEY) {
+                                    ReactionBar(
+                                        model,
+                                        player,
+                                        Modifier.padding(horizontal = CapTheme.spacing),
+                                    )
+                                }
+                            }
+                            val sections = model.sections
+                            if (sections.size > 1 && current != null) {
+                                stickyHeader(key = SECTIONS_KEY) {
+                                    SectionPicker(model, sections, current)
+                                }
+                            }
+                            when (current) {
+                                Section.Comments ->
+                                    commentsSection(model, player, revealedCommentId)
+                                Section.Summary -> summarySection(model, player)
+                                Section.Transcript ->
+                                    transcriptSection(
+                                        model,
+                                        player,
+                                        session.toasts,
+                                        transcriptQuery,
+                                    ) {
+                                        transcriptQuery = it
+                                    }
+                                null -> {}
+                            }
                         }
                     }
-                },
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            ) {
-                Column(
-                    modifier =
-                        Modifier.fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = CapTheme.pageMargin)
-                            .padding(top = 10.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    CapHeader(detail, owned)
+                    if (current == Section.Comments && model.commentsEnabled) {
+                        CommentComposer(
+                            model,
+                            player,
+                            ownerName = if (owned) null else detail.cap.ownerName,
+                            onFocusChange = { composerFocused = it },
+                        )
+                    }
+                }
+            }
+            if (layout == CapPageLayout.SideBySide) {
+                Row(Modifier.fillMaxSize()) {
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        content = stage,
+                    )
+                    feed(Modifier.weight(1f))
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    stage()
+                    feed(Modifier.fillMaxWidth().weight(1f))
                 }
             }
         }
@@ -331,6 +523,55 @@ private fun PlaybackChrome(player: CapPlayer, chapters: List<so.cap.kit.Chapter>
     }
 }
 
+internal enum class CapPageLayout {
+    Stacked,
+    VideoAside,
+    SideBySide,
+}
+
+internal fun capPageLayout(
+    width: Dp,
+    fullHeight: Dp,
+    height: Dp,
+    keyboardOpen: Boolean,
+): CapPageLayout {
+    if (width > fullHeight) return CapPageLayout.SideBySide
+    if (!keyboardOpen) return CapPageLayout.Stacked
+    val video = (width * STAGE_HEIGHT_RATIO).coerceAtMost(360.dp)
+    val room = if (width < SMALL_PHONE_WIDTH) 260.dp else 220.dp
+    return if (height >= video + room) CapPageLayout.Stacked else CapPageLayout.VideoAside
+}
+
+private val HIGHLIGHT_DURATION = 3.seconds
+private val REVEAL_DELAY = 350.milliseconds
+private val SMALL_PHONE_WIDTH = 390.dp
+
+@Composable
+private fun SectionPicker(model: CapDetailModel, sections: List<Section>, current: Section) {
+    val count = model.threadedCommentCount
+    CapScopeSegmentedControl(
+        options =
+            sections.map { item ->
+                if (item == Section.Comments && count > 0) {
+                    stringResource(R.string.cap_section_comments_count, CapFormat.count(count))
+                } else {
+                    stringResource(item.title)
+                }
+            },
+        selectedIndex = sections.indexOf(current).coerceAtLeast(0),
+        onSelected = { model.section = sections[it] },
+        modifier =
+            Modifier.fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(horizontal = CapTheme.pageMargin),
+    )
+}
+
+private const val HEADER_KEY = "header"
+private const val REACTIONS_KEY = "reactions"
+private const val STAGE_ASPECT = 16f / 9f
+private const val SECTIONS_KEY = "sections"
+
 @Composable
 private fun PlayerStage(
     model: CapDetailModel,
@@ -353,7 +594,9 @@ private fun PlayerStage(
                         captions = model.captions,
                         surfaceColor = Color.Transparent,
                         compactInlineControls = true,
-                    )
+                    ) {
+                        BurstLayer(model, player.videoAspect)
+                    }
                 return@Box
             }
             CapThumbnail(
@@ -383,6 +626,7 @@ private fun PlayerStage(
                     )
                 else -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
+            BurstLayer(model, STAGE_ASPECT)
         }
     }
 }
@@ -394,17 +638,22 @@ internal fun capPlayerStageHeight(
     availableHeight: Dp,
     showsPlaybackChrome: Boolean,
     reservesDetailHeight: Boolean = true,
+    pinsTranscriptSearch: Boolean = false,
     minimumHeight: Dp = 0.dp,
 ): Dp {
     val designed = (width * STAGE_HEIGHT_RATIO).coerceAtMost(360.dp)
     val reserved =
         (if (reservesDetailHeight) MINIMUM_DETAIL_HEIGHT else 0.dp) +
-            if (showsPlaybackChrome) PLAYBACK_CHROME_HEIGHT else 0.dp
+            (if (pinsTranscriptSearch) TRANSCRIPT_SEARCH_HEIGHT else 0.dp) +
+            if (showsPlaybackChrome) MARKER_LAYER_HEIGHT + PLAYBACK_CHROME_HEIGHT else 0.dp
     return minOf(designed, (availableHeight - reserved).coerceAtLeast(minimumHeight))
 }
 
 private val MINIMUM_DETAIL_HEIGHT = 96.dp
+private val MINIMUM_SCROLLING_STAGE_HEIGHT = 120.dp
 private val PLAYBACK_CHROME_HEIGHT = 92.dp
+private val MARKER_LAYER_HEIGHT = 36.dp
+private val TRANSCRIPT_SEARCH_HEIGHT = 56.dp
 
 @Composable
 internal fun StageNotice(@DrawableRes icon: Int, text: String) {
