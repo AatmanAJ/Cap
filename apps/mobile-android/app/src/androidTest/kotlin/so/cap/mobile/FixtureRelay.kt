@@ -81,6 +81,8 @@ class FixtureRelay(private val fixture: String) : Closeable {
 
     @Volatile var refusesLaterPages = false
 
+    @Volatile var storageStatus: Int? = null
+
     @Volatile var organizationSettingsBody: String? = null
 
     @Volatile var sharingAudienceBody: String? = null
@@ -162,6 +164,10 @@ class FixtureRelay(private val fixture: String) : Closeable {
         headers: Map<String, String>,
         body: ByteArray,
     ): Reply {
+        val storage = storageStatus
+        if (storage != null && method == "PUT" && target.startsWith("/upload/")) {
+            return Reply(storage, "text/plain", ByteArray(0))
+        }
         val refused = refusal
         if (refused != null && method == "PATCH" && target.endsWith("/sharing")) {
             refused.await()
