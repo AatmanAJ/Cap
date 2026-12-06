@@ -92,6 +92,7 @@ import so.cap.mobile.designsystem.openInBrowser
 import so.cap.mobile.designsystem.shimmering
 import so.cap.mobile.features.cap.CapDetailModel.Content
 import so.cap.mobile.features.cap.CapDetailModel.Section
+import so.cap.mobile.features.home.LocalCapSelection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,9 +105,10 @@ fun CapDetailScreen(
     onAnalytics: (CapSummary) -> Unit,
 ) {
     LaunchedEffect(model) { model.load() }
+    val isPaneRoot = LocalCapSelection.current?.selected == model.id.rawValue
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column {
-            DetailTopBar(model, onBack) {
+            DetailTopBar(onBack, showBack = !isPaneRoot) {
                 (model.content as? Content.Loaded)?.let {
                     CapMoreActions(
                         model,
@@ -170,11 +172,10 @@ fun CapDetailScreen(
 
 @Composable
 private fun DetailTopBar(
-    model: CapDetailModel,
     onBack: () -> Unit,
+    showBack: Boolean,
     actions: @Composable () -> Unit = {},
 ) {
-    val context = LocalContext.current
     Row(
         modifier =
             Modifier.fillMaxWidth()
@@ -183,12 +184,14 @@ private fun DetailTopBar(
                 .padding(start = 12.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(CapTheme.touchTarget)) {
-            Icon(
-                painterResource(R.drawable.ic_cap_back),
-                contentDescription = stringResource(R.string.navigate_back),
-                tint = MaterialTheme.colorScheme.onSurface,
-            )
+        if (showBack) {
+            IconButton(onClick = onBack, modifier = Modifier.size(CapTheme.touchTarget)) {
+                Icon(
+                    painterResource(R.drawable.ic_cap_back),
+                    contentDescription = stringResource(R.string.navigate_back),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
         Spacer(Modifier.weight(1f))
         actions()

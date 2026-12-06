@@ -68,14 +68,14 @@ sealed interface ScreenRecordingState {
     data class Counting(val recordingAt: Long) : ScreenRecordingState
 
     data class Recording(
-        val startedAt: Long,
-        val pausedAt: Long? = null,
+        override val startedAt: Long,
+        override val pausedAt: Long? = null,
         val limit: Duration? = null,
-    ) : ScreenRecordingState {
-        val paused: Boolean
+    ) : ScreenRecordingState, TimedRecordingState {
+        override val paused: Boolean
             get() = pausedAt != null
 
-        fun elapsed(nowMillis: Long): Long = (pausedAt ?: nowMillis) - startedAt
+        override fun elapsed(nowMillis: Long): Long = (pausedAt ?: nowMillis) - startedAt
     }
 
     data object Saving : ScreenRecordingState
