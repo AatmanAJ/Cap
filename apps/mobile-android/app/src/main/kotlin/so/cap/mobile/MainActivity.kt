@@ -18,6 +18,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -41,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import so.cap.kit.AuthCallback
 import so.cap.mobile.app.AppModel
 import so.cap.mobile.app.AppVersion
+import so.cap.mobile.app.Appearance
 import so.cap.mobile.app.Phase
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.app.SessionModel
@@ -56,7 +58,6 @@ import so.cap.mobile.features.cap.LocalPictureInPicture
 import so.cap.mobile.features.cap.PictureInPicture
 import so.cap.mobile.features.cap.PictureInPictureContent
 import so.cap.mobile.features.cap.PictureInPictureParamsEffect
-import so.cap.mobile.features.settings.SettingsScreen
 
 class MainActivity : ComponentActivity() {
     private val services
@@ -141,7 +142,17 @@ class MainActivity : ComponentActivity() {
                 LocalCapEnvironment provides services.environment,
                 LocalPictureInPicture provides pictureInPicture,
             ) {
-                CapTheme {
+                val appearance by
+                    services.settings.appearance.collectAsState(initial = Appearance.System)
+                val systemDark = isSystemInDarkTheme()
+                CapTheme(
+                    darkTheme =
+                        when (appearance) {
+                            Appearance.System -> systemDark
+                            Appearance.Light -> false
+                            Appearance.Dark -> true
+                        }
+                ) {
                     PictureInPictureParamsEffect(pictureInPicture)
                     Box(Modifier.fillMaxSize()) {
                         Root(
@@ -150,6 +161,7 @@ class MainActivity : ComponentActivity() {
                             capModels,
                             services.uploadCenter,
                             services.version,
+                            services.settings,
                             services.firstRun,
                             ::signInWith,
                         )
@@ -220,6 +232,7 @@ private fun Root(
     capModels: CapDetailModels,
     uploads: UploadCenter,
     version: AppVersion,
+    settings: so.cap.mobile.app.SettingsPreferences,
     firstRun: so.cap.mobile.app.FirstRunPreferences,
     onProvider: (String) -> Unit,
 ) {
@@ -249,13 +262,10 @@ private fun Root(
                                 uploads = uploads,
                                 shareLink = model.pendingShareLink,
                                 onShareLinkOpened = { model.pendingShareLink = null },
-                                settings = {
-                                    SettingsScreen(
-                                        version,
-                                        model.isSigningOut,
-                                        onSignOut = { model.signOut() },
-                                    )
-                                },
+                                version = version,
+                                settings = settings,
+                                signingOut = model.isSigningOut,
+                                onSignOut = { model.signOut() },
                             )
                         }
                 } else {

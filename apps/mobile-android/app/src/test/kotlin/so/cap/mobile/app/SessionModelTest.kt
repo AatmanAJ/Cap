@@ -777,6 +777,85 @@ class SessionModelTest {
     }
 
     @Test
+    fun aFailedPlanIsKeptUntilARetrySucceeds() = runBlocking {
+        var refusesPlan = true
+        val model = model { request ->
+            if (request.path == "/api/desktop/plan" && refusesPlan) Reply(500)
+            else answers(json(Samples.bootstrap()), json(Samples.plan(upgraded = false)))(request)
+        }
+
+        model.refreshPlan().join()
+        assertNull(model.plan)
+        assertEquals(CapApiError.Server(500), model.planError)
+
+        refusesPlan = false
+        model.refreshPlan().join()
+        assertEquals(false, model.plan?.upgraded)
+        assertNull(model.planError)
+    }
+
+    @Test
+    fun anEditedUserReplacesTheSignedInUser() = runBlocking {
+        val model = model(handler = answers(json(Samples.bootstrap())))
+        checkNotNull(model.start()).join()
+        val edited = checkNotNull(model.bootstrap).user.copy(name = "Rich", lastName = null)
+
+        model.updateUser(edited)
+
+        assertEquals(edited, model.bootstrap?.user)
+        assertEquals("Rich", model.bootstrap?.user?.displayName)
+        assertEquals("org_cap", model.organizationId)
+    }
+
+    @Test
+    fun aBootstrapAskedForBeforeAnEditDoesNotBringTheOldUserBack() = runBlocking {
+        val held = HeldReply(json(Samples.bootstrap()))
+        val model = model { request ->
+            when {
+                request.path == "/api/desktop/plan" -> json(Samples.plan(upgraded = true))
+                bootstrapRequests() == 2 -> held.answer()
+                else -> json(Samples.bootstrap())
+            }
+        }
+        checkNotNull(model.start()).join()
+        val edited = checkNotNull(model.bootstrap).user.copy(name = "Rich", lastName = null)
+
+        val refresh = model.refreshBootstrap()
+        held.arrived.await()
+        model.updateUser(edited)
+        held.release.complete(Unit)
+        refresh.join()
+        assertEquals(edited, model.bootstrap?.user)
+
+        model.refreshBootstrap().join()
+        assertEquals(3, bootstrapRequests())
+        assertEquals("Richie", model.bootstrap?.user?.name)
+    }
+
+    @Test
+    fun aBootstrapAskedForBeforeAnOrganizationChangeIsReplacedByAFreshOne() = runBlocking {
+        val held = HeldReply(json(Samples.bootstrap(userName = "Stale")))
+        val model = model { request ->
+            when {
+                request.path == "/api/desktop/plan" -> json(Samples.plan(upgraded = true))
+                bootstrapRequests() == 2 -> held.answer()
+                else -> json(Samples.bootstrap())
+            }
+        }
+        checkNotNull(model.start()).join()
+
+        val stale = model.refreshBootstrap()
+        held.arrived.await()
+        val fresh = model.reloadBootstrap()
+        held.release.complete(Unit)
+        fresh.join()
+        stale.join()
+
+        assertEquals(3, bootstrapRequests())
+        assertEquals("Richie", model.bootstrap?.user?.name)
+    }
+
+    @Test
     fun signingOutEndsTheSessionAndItsWork() {
         val phase = MutableStateFlow<Phase>(Phase.SignedIn(Samples.richie))
         val scopes = mutableListOf<CoroutineScope>()
