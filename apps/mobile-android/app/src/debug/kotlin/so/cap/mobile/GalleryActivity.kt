@@ -170,13 +170,13 @@ private fun Gallery(sections: List<GallerySection>) {
 @Composable
 private fun ButtonSamples() {
     InkButton(onClick = {}) {
-        Icon(painterResource(R.drawable.ic_gallery_mail), contentDescription = null)
+        Icon(painterResource(R.drawable.ic_mail), contentDescription = null)
         Text("Continue with email")
     }
     InkButton(onClick = {}, enabled = false) { Text("Verify and sign in") }
     ProviderButton(title = "Continue with Google", isLoading = false, onClick = {}) {
         Image(
-            painterResource(R.drawable.ic_gallery_google),
+            painterResource(R.drawable.ic_google),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
         )
