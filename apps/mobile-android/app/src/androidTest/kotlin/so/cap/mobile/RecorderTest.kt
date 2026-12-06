@@ -3,7 +3,13 @@ package so.cap.mobile
 import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -19,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -41,6 +48,12 @@ class RecorderTest {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         automation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
         automation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            automation.grantRuntimePermission(
+                app.packageName,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+        }
         scenario =
             ActivityScenario.launch(
                 Intent(app, MainActivity::class.java)
@@ -81,6 +94,8 @@ class RecorderTest {
         compose
             .onNode(hasText("Uploads while you record. The link is ready when you stop."))
             .assertIsDisplayed()
+        compose.onNode(hasText("Camera")).assertIsSelected()
+        compose.onNode(hasText("Screen")).assertIsNotSelected()
         assertTrue(cameraFlipVisible())
         compose.onNode(hasContentDescription("Camera preview")).assertIsDisplayed()
         compose
@@ -91,15 +106,20 @@ class RecorderTest {
 
     @Test
     fun leavingCapDuringTheCameraCountdownDoesNotStartRecording() {
+        val existingJobs = app.services.recordingUploads.jobs.map { it.id }.toSet()
         compose.onNode(hasContentDescription("Start recording")).performClick()
 
         scenario.moveToState(Lifecycle.State.CREATED)
         val started = runBlocking {
             withTimeoutOrNull(4_000) {
-                while (app.services.recordingUploads.jobs.isEmpty()) {
+                var found =
+                    app.services.recordingUploads.jobs.firstOrNull { it.id !in existingJobs }
+                while (found == null) {
                     kotlinx.coroutines.yield()
+                    found =
+                        app.services.recordingUploads.jobs.firstOrNull { it.id !in existingJobs }
                 }
-                app.services.recordingUploads.jobs.firstOrNull()
+                found
             }
         }
         scenario.moveToState(Lifecycle.State.RESUMED)
@@ -109,15 +129,20 @@ class RecorderTest {
 
     @Test
     fun tappingTheShutterDuringTheCameraCountdownCancelsIt() {
+        val existingJobs = app.services.recordingUploads.jobs.map { it.id }.toSet()
         compose.onNode(hasContentDescription("Start recording")).performClick()
         compose.onNode(hasContentDescription("Cancel")).performClick()
 
         val started = runBlocking {
             withTimeoutOrNull(4_000) {
-                while (app.services.recordingUploads.jobs.isEmpty()) {
+                var found =
+                    app.services.recordingUploads.jobs.firstOrNull { it.id !in existingJobs }
+                while (found == null) {
                     kotlinx.coroutines.yield()
+                    found =
+                        app.services.recordingUploads.jobs.firstOrNull { it.id !in existingJobs }
                 }
-                app.services.recordingUploads.jobs.firstOrNull()
+                found
             }
         }
 
@@ -125,9 +150,35 @@ class RecorderTest {
     }
 
     @Test
-    fun theUnavailableCaptureModesStayUnavailableInTheCameraLayer() {
-        compose.onNode(hasContentDescription("Studio Mode")).performClick()
-        compose.onNode(hasContentDescription("Screenshot Mode")).performClick()
+    fun screenModeUsesTheSameInstantRecorder() {
+        compose.onNode(hasText("Screen")).performClick()
+
+        compose.onNode(hasText("Screen")).assertIsSelected()
+        compose.onNode(hasContentDescription("Start recording")).assertIsDisplayed()
+        compose
+            .onNode(hasText("Uploads while you record. The link is ready when you stop."))
+            .assertIsDisplayed()
+        assertFalse(cameraFlipVisible())
+
+        compose.onNode(hasText("Camera")).performClick()
+        awaitCamera()
+        assertTrue(cameraFlipVisible())
+    }
+
+    @Test
+    fun theUnavailableCaptureModesStayUnavailableInTheScreenRecorderLayer() {
+        compose
+            .onNode(hasContentDescription("Studio Mode"))
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Coming soon")
+            )
+            .assertIsNotEnabled()
+        compose
+            .onNode(hasContentDescription("Screenshot Mode"))
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Coming soon")
+            )
+            .assertIsNotEnabled()
 
         compose.onNode(hasContentDescription("Instant Mode")).assertIsSelected()
         compose.onNode(hasContentDescription("Start recording")).assertIsDisplayed()

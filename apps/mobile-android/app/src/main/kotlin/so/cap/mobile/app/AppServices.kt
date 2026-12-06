@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import java.io.IOException
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,6 +18,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import so.cap.kit.CapApi
@@ -29,6 +31,7 @@ import so.cap.kit.UploadEngine
 import so.cap.mobile.R
 import so.cap.mobile.features.cap.PlaybackService
 import so.cap.mobile.services.RecordingUploadWorker
+import so.cap.mobile.services.ScreenRecordingService
 import so.cap.mobile.services.UploadWorker
 
 class AppVersion(val name: String, val build: Long)
@@ -105,6 +108,9 @@ class AppServices(
                         )
                 },
                 startUploads = { RecordingUploadWorker.enqueue(context) },
+                stopScreenRecording = { jobId, message ->
+                    ScreenRecordingService.uploadFailed(context, jobId, message)
+                },
             )
             .also(uploadCenter::followRecordings)
     }
@@ -116,10 +122,13 @@ class AppServices(
             imageCache,
         )
 
-    suspend fun discardUnfinishedRecordings() =
+    suspend fun discardUnfinishedRecordings() {
+        withTimeoutOrNull(DISCARD_TIMEOUT) { ScreenRecordingService.discard(context) }
         withContext(Dispatchers.IO) { recordingUploads.discardUnfinished() }
+    }
 
     suspend fun removeLocalData() {
+        withTimeoutOrNull(DISCARD_TIMEOUT) { ScreenRecordingService.discard(context) }
         cache.removeAll()
         workManager.cancelAllWorkByTag(UploadWorker.TAG)
         withContext(Dispatchers.IO) {
@@ -132,5 +141,9 @@ class AppServices(
         }
         context.getSystemService(NotificationManager::class.java).cancelAll()
         context.stopService(Intent(context, PlaybackService::class.java))
+    }
+
+    private companion object {
+        val DISCARD_TIMEOUT = 5.seconds
     }
 }

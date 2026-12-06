@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -775,6 +776,7 @@ private fun DialLabels(
                     .semantics(mergeDescendants = true) {
                         contentDescription = item.title
                         this.selected = chosen
+                        if (!item.enabled) stateDescription = "Coming soon"
                     }
                     .padding(
                         horizontal = labels.horizontalPadding,
