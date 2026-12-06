@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -57,6 +58,8 @@ import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.app.UploadSource
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.ToastHost
+import so.cap.mobile.features.analytics.AnalyticsScope
+import so.cap.mobile.features.analytics.AnalyticsScreen
 import so.cap.mobile.features.cap.CapDetailModels
 import so.cap.mobile.features.cap.CapDetailScreen
 import so.cap.mobile.features.edit.EditorOutcome
@@ -77,7 +80,6 @@ import so.cap.mobile.features.settings.SettingsScreen
 
 enum class AppTab(@StringRes val title: Int, @DrawableRes val icon: Int) {
     Caps(R.string.tab_caps, R.drawable.ic_video_library),
-    Analytics(R.string.tab_analytics, R.drawable.ic_monitoring),
     Settings(R.string.tab_settings, R.drawable.ic_settings),
 }
 
@@ -101,8 +103,6 @@ sealed interface Route : NavKey {
 
     @Serializable data class CapAnalytics(val id: String, val title: String) : Route
 
-    @Serializable data object Analytics : Route
-
     @Serializable data object Settings : Route
 
     @Serializable data class SettingsPage(val destination: SettingsDestination) : Route
@@ -123,12 +123,10 @@ fun MainShell(
     var tab by rememberSaveable { mutableStateOf(AppTab.Caps) }
     var recorderOpen by rememberSaveable { mutableStateOf(false) }
     val capsStack = rememberNavBackStack(Route.Caps)
-    val analyticsStack = rememberNavBackStack(Route.Analytics)
     val settingsStack = rememberNavBackStack(Route.Settings)
     val backStack =
         when (tab) {
             AppTab.Caps -> capsStack
-            AppTab.Analytics -> analyticsStack
             AppTab.Settings -> settingsStack
         }
 
@@ -241,9 +239,6 @@ fun MainShell(
                         },
                         label = { Text(stringResource(R.string.tab_record)) },
                     )
-                    TabItem(AppTab.Analytics, selected = tab == AppTab.Analytics) {
-                        tab = AppTab.Analytics
-                    }
                     TabItem(AppTab.Settings, selected = tab == AppTab.Settings) {
                         tab = AppTab.Settings
                     }
@@ -299,10 +294,10 @@ fun MainShell(
                                 model = model,
                                 player = capModels.player(route),
                                 session = session,
-                                onBack = { capsStack.removeLastOrNull() },
+                                onBack = { backStack.removeLastOrNull() },
                                 onEdit = { state ->
-                                    if (capsStack.lastOrNull() == route) {
-                                        capsStack.add(
+                                    if (backStack.lastOrNull() == route) {
+                                        backStack.add(
                                             Route.Edit(
                                                 route.id,
                                                 model.detail?.cap?.title.orEmpty(),
@@ -313,7 +308,7 @@ fun MainShell(
                                     }
                                 },
                                 onAnalytics = { cap ->
-                                    capsStack.add(Route.CapAnalytics(cap.id, cap.title))
+                                    backStack.add(Route.CapAnalytics(cap.id, cap.title))
                                 },
                             )
                         }
@@ -329,9 +324,9 @@ fun MainShell(
                                 model = capModels.editor(id, route.title, state),
                                 preview = capModels.editorPreview(id),
                                 onFinished = { outcome ->
-                                    capsStack.remove(route)
+                                    backStack.remove(route)
                                     val cap =
-                                        capsStack.filterIsInstance<Route.Cap>().lastOrNull {
+                                        backStack.filterIsInstance<Route.Cap>().lastOrNull {
                                             it.id == route.id
                                         }
                                     when (outcome) {
@@ -355,13 +350,28 @@ fun MainShell(
                             )
                         }
                         entry<Route.CapAnalytics> { route ->
-                            BackPlaceholder(
-                                title = stringResource(R.string.cap_action_analytics),
-                                body = route.title,
-                                onBack = { capsStack.removeLastOrNull() },
-                            )
+                            val stack = backStack
+                            val model =
+                                remember(route) {
+                                    CapId.parse(route.id)?.let {
+                                        session.analytics(AnalyticsScope.Cap(it, route.title))
+                                    }
+                                }
+                            if (model == null) {
+                                BackPlaceholder(
+                                    title = stringResource(R.string.cap_action_analytics),
+                                    body = route.title,
+                                    onBack = { stack.removeLastOrNull() },
+                                )
+                            } else {
+                                AnalyticsScreen(
+                                    model = model,
+                                    session = session,
+                                    onBack = { stack.removeLastOrNull() },
+                                    onOpenCap = {},
+                                )
+                            }
                         }
-                        entry<Route.Analytics> { PlaceholderPage(R.string.tab_analytics) }
                         entry<Route.Settings> {
                             SettingsScreen(
                                 session = session,
@@ -455,14 +465,6 @@ private fun tabColors() =
         selectedTextColor = MaterialTheme.colorScheme.primary,
         indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
     )
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlaceholderPage(@StringRes title: Int) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box { TopAppBar(title = { Text(stringResource(title)) }) }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
