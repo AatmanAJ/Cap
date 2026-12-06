@@ -7,8 +7,10 @@ import androidx.lifecycle.ViewModel
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +26,7 @@ import so.cap.kit.CapApiException
 import so.cap.kit.CapId
 import so.cap.kit.CapSummary
 import so.cap.kit.CredentialSnapshot
+import so.cap.kit.LinkAccess
 import so.cap.kit.Organization
 import so.cap.kit.PlanStatus
 import so.cap.kit.SnapshotCache
@@ -240,23 +243,55 @@ class SessionModel(
         }
     }
 
-    fun setPublic(cap: CapSummary, isPublic: Boolean): Job? {
+    fun setPublic(
+        cap: CapSummary,
+        isPublic: Boolean,
+        linkAccess: LinkAccess? = null,
+    ): Deferred<SharingResult>? {
         val id = CapId.parse(cap.id) ?: return null
         val token = edits.beginVisibility(cap, isPublic)
         libraries.values.forEach { library ->
-            library.update(cap.id) { it.copy(isPublic = isPublic) }
+            library.update(cap.id) {
+                it.copy(isPublic = isPublic, linkAccess = linkAccess ?: it.linkAccess)
+            }
         }
         val writes = visibilityWrites.getOrPut(cap.id) { Mutex() }
-        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        return scope.async(start = CoroutineStart.UNDISPATCHED) {
             writes.withLock {
+                var publishedFirst = false
                 try {
-                    val updated = api.updateSharing(id, isPublic)
-                    if (!edits.visibilitySaved(cap.id, token, updated.isPublic)) return@withLock
+                    val updated =
+                        if (linkAccess != null && isPublic && !cap.isPublic) {
+                            api.updateSharing(id, isPublic)
+                            publishedFirst = true
+                            api.updateSharing(id, isPublic, linkAccess)
+                        } else {
+                            api.updateSharing(id, isPublic, linkAccess)
+                        }
+                    if (!edits.visibilitySaved(cap.id, token, updated.isPublic)) {
+                        return@withLock SharingResult.Superseded(edits.latestVisibility(cap.id))
+                    }
                     libraries.values.toList().forEach { library ->
-                        library.update(cap.id) { updated }
+                        library.update(cap.id) {
+                            it.copy(
+                                isPublic = updated.isPublic,
+                                linkAccess = updated.linkAccess,
+                                linkRestricted = updated.linkRestricted,
+                            )
+                        }
                         library.saveSnapshot()
                     }
-                    if (updated.isPublic && updated.linkRestricted == true) {
+                    val restricted = updated.isPublic && updated.linkRestricted == true
+                    if (linkAccess != null) {
+                        if (restricted) {
+                            toasts.show(
+                                "Only your organization's emails can view",
+                                R.drawable.ic_domain,
+                            )
+                        } else if (updated.isPublic) {
+                            toasts.show("Anyone with the link can view", R.drawable.ic_public)
+                        }
+                    } else if (restricted) {
                         toasts.show(
                             "Only your organization's emails can view",
                             R.drawable.ic_public,
@@ -266,26 +301,56 @@ class SessionModel(
                     } else {
                         toasts.show("Only you and your team can view", R.drawable.ic_lock)
                     }
+                    SharingResult.Saved(updated)
                 } catch (failure: CapApiException) {
-                    val shown = edits.visibilityFailed(cap.id, token) ?: return@withLock
+                    var actual: CapSummary? = null
+                    var actualVisibility: Boolean? = null
+                    if (publishedFirst) {
+                        try {
+                            actual = api.updateSharing(id, isPublic = false)
+                            actualVisibility = false
+                        } catch (_: CapApiException) {
+                            actual =
+                                try {
+                                    api.cap(id).cap
+                                } catch (_: CapApiException) {
+                                    null
+                                }
+                            actualVisibility = actual?.isPublic ?: true
+                        }
+                    }
+                    val shown =
+                        edits.visibilityFailed(cap.id, token, actualVisibility)
+                            ?: return@withLock SharingResult.Superseded(
+                                edits.latestVisibility(cap.id)
+                            )
+                    val shownAccess = actual?.linkAccess ?: cap.linkAccess
+                    val shownRestricted = actual?.linkRestricted ?: cap.linkRestricted
                     libraries.values.toList().forEach { library ->
-                        library.update(cap.id) { it.copy(isPublic = shown) }
+                        library.update(cap.id) {
+                            it.copy(
+                                isPublic = shown,
+                                linkAccess = shownAccess,
+                                linkRestricted = shownRestricted,
+                            )
+                        }
                         library.saveSnapshot()
                     }
                     toasts.show(failure.error)
+                    SharingResult.Refused(shown, shownAccess, shownRestricted)
                 }
             }
         }
     }
 
-    fun capChanged(cap: CapSummary) {
-        libraries.values.forEach { library -> library.update(cap.id) { cap } }
+    fun capChanged(id: String, change: (CapSummary) -> CapSummary) {
+        libraries.values.forEach { library -> library.update(id, change) }
     }
 
-    fun delete(cap: CapSummary): Job? {
+    fun delete(cap: CapSummary): Deferred<Boolean>? {
         val id = CapId.parse(cap.id) ?: return null
         if (!deleting.add(cap.id)) return null
-        return scope.launch {
+        return scope.async {
             try {
                 api.deleteCap(id)
                 edits.deleted(cap.id)
@@ -294,11 +359,21 @@ class SessionModel(
                     it.saveSnapshot()
                 }
                 toasts.show("Cap deleted", R.drawable.ic_delete)
+                true
             } catch (failure: CapApiException) {
                 toasts.show(failure.error)
+                false
             } finally {
                 deleting.remove(cap.id)
             }
+        }
+    }
+
+    fun ownerBlocked(capId: String) {
+        edits.deleted(capId)
+        libraries.values.forEach { library ->
+            library.remove(capId)
+            library.refresh()
         }
     }
 
@@ -333,4 +408,16 @@ class SessionHolder(
             }
         }
     }
+}
+
+sealed interface SharingResult {
+    data class Saved(val cap: CapSummary) : SharingResult
+
+    data class Refused(
+        val isPublic: Boolean,
+        val linkAccess: LinkAccess?,
+        val linkRestricted: Boolean?,
+    ) : SharingResult
+
+    data class Superseded(val isPublic: Boolean?) : SharingResult
 }
