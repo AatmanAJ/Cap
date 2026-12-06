@@ -13,12 +13,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import so.cap.kit.EditTimeline
 import so.cap.kit.InsetSpan
+import so.cap.kit.SocialAspect
 import so.cap.kit.StudioLayout
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioZoom
 import so.cap.kit.TrimEdge
 import so.cap.kit.UndoHistory
 import so.cap.kit.ZoomSegment
+import so.cap.kit.editingReframe
+import so.cap.kit.reframed
 import so.cap.mobile.features.edit.PreviewListener
 import so.cap.mobile.features.edit.PreviewPlayback
 import so.cap.mobile.features.edit.TimelineEditing
@@ -33,6 +36,7 @@ class StudioEditorModel(
         CAMERA,
         ZOOM,
         FRAME,
+        REFRAME,
     }
 
     sealed interface ZoomAnalysis {
@@ -61,6 +65,15 @@ class StudioEditorModel(
 
     var selectedZoom: Int? by mutableStateOf(null)
         private set
+
+    var reframe: SocialAspect? by mutableStateOf(null)
+        private set
+
+    var exportAll by mutableStateOf(false)
+        private set
+
+    val shown: StudioProject
+        get() = project.reframed(reframe)
 
     var analysis: ZoomAnalysis by mutableStateOf(ZoomAnalysis.Idle)
         private set
@@ -139,6 +152,18 @@ class StudioEditorModel(
     fun adjust(next: StudioProject) {
         draft = next
     }
+
+    fun showReframe(aspect: SocialAspect?) {
+        reframe = aspect
+    }
+
+    fun exportAll(next: Boolean) {
+        exportAll = next
+    }
+
+    fun changeShown(next: StudioProject) = change(project.editingReframe(reframe, next))
+
+    fun adjustShown(next: StudioProject) = adjust(project.editingReframe(reframe, next))
 
     fun finishAdjusting() {
         val next = draft ?: return

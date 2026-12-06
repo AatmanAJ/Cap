@@ -105,6 +105,8 @@
     <string name="export_save">Save to gallery</string>
     <string name="export_rendering">Rendering %1$s at %2$s. Keep Cap open.</string>
     <string name="export_percent">%1$d%%</string>
+    <string name="export_file_done">Done</string>
+    <string name="export_file_waiting">Waiting</string>
     <string name="export_cancel">Cancel</string>
     <string name="studio_recording_kept">Couldn\'t finish saving, %1$d s kept</string>
     <string name="studio_recording_failed">Cap couldn\'t save your Studio recording.</string>
@@ -118,4 +120,17 @@
     <string name="export_saved">Saved to Movies/Cap</string>
     <string name="export_save_failed">Cap couldn\'t save the video to your phone.</string>
     <string name="studio_panel_resume">Continue your last recording</string>
+    <string name="reframe_original">Original</string>
+    <string name="reframe_vertical">9:16</string>
+    <string name="reframe_square">1:1</string>
+    <string name="reframe_wide">16:9</string>
+    <string name="reframe_all">All three</string>
+    <string name="reframe_export_all">Export all three</string>
+    <string name="reframe_export_all_detail">Three files, rendered one after another.</string>
+    <plurals name="export_saved_some">
+        <item quantity="one">Saved %1$d of %2$d videos.</item>
+        <item quantity="other">Saved %1$d of %2$d videos.</item>
+    </plurals>
+    <string name="studio_tool_reframe">Reframe</string>
+    <string name="reframe_explanation">Cap keeps your taps and the camera inside the frame.</string>
 </resources>

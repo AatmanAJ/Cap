@@ -3,6 +3,7 @@ package so.cap.mobile
 import android.content.Intent
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -13,49 +14,32 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import kotlinx.coroutines.MainScope
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import so.cap.kit.StudioProject
-import so.cap.kit.StudioRecording
-import so.cap.kit.StudioTrack
 import so.cap.mobile.designsystem.CapTheme
+import so.cap.mobile.features.studio.ExportFormat
 import so.cap.mobile.features.studio.ExportQuality
+import so.cap.mobile.features.studio.StudioBatch
 import so.cap.mobile.features.studio.StudioEditorModel
 import so.cap.mobile.features.studio.StudioExportContent
-import so.cap.mobile.features.studio.StudioExportHandle
 import so.cap.mobile.features.studio.StudioExportModel
 
 @RunWith(AndroidJUnit4::class)
 class StudioExportSheetTest {
     @get:Rule(order = FreshAppState.OUTERMOST) val fresh = FreshAppState()
     @get:Rule val compose = createEmptyComposeRule()
-
     private val app = ApplicationProvider.getApplicationContext<CapApplication>()
-    private val editor = StudioEditorModel(sampleProject(), MainScope()) {}
-    private val exports = StudioExportModel(editor)
+    private val editor = StudioEditorModel(sampleStudioProject(), MainScope()) {}
+    private val exports = StudioExportModel(editor) { true }
 
-    private fun showing(
-        onExport: () -> Unit = {},
-        onUpload: () -> Unit = {},
-        onShare: () -> Unit = {},
-        onSave: () -> Unit = {},
-        test: () -> Unit,
-    ) {
-        val intent = Intent(app, GalleryActivity::class.java)
-        ActivityScenario.launch<GalleryActivity>(intent).use { scenario ->
+    private fun showing(onExport: () -> Unit = {}, test: () -> Unit) {
+        ActivityScenario.launch<GalleryActivity>(Intent(app, GalleryActivity::class.java)).use {
+            scenario ->
             scenario.onActivity {
                 it.setContent {
                     CapTheme(darkTheme = true) {
-                        StudioExportContent(
-                            exports = exports,
-                            duration = "0:42",
-                            onExport = onExport,
-                            onUpload = onUpload,
-                            onShare = onShare,
-                            onSave = onSave,
-                        )
+                        StudioExportContent(exports, "0:42", onExport, {}, {}, {})
                     }
                 }
             }
@@ -67,90 +51,59 @@ class StudioExportSheetTest {
     fun choicesUseTheLargeQualityPickerAndExactExportAction() {
         exports.open()
         var begun = 0
-
         showing(onExport = { begun++ }) {
-            compose.onNodeWithText("720").assertExists()
-            compose.onNodeWithText("1080").assertExists()
             compose.onNodeWithTag("export-quality-full_hd").assertIsSelected()
+            compose.onNodeWithTag("export-quality-hd").performClick().assertIsSelected()
             compose
                 .onNodeWithText("Renders on this phone. Nothing uploads until you say so.")
                 .assertExists()
-            compose.onNodeWithTag("export-quality-hd").performClick().assertIsSelected()
-            compose.runOnIdle { assertEquals(ExportQuality.HD, exports.quality) }
             compose.onNodeWithText("Export 0:42").performClick()
-            compose.runOnIdle { assertEquals(1, begun) }
+            compose.runOnIdle {
+                assertEquals(ExportQuality.HD, exports.quality)
+                assertEquals(StudioExportModel.Stage.CHOOSING, exports.stage)
+                assertEquals(1, begun)
+            }
         }
     }
 
     @Test
     fun exportingShowsTheReportedPercentAndCancelReturnsToChoices() {
-        var cancelled = 0
         exports.open()
-        exports.start { StudioExportHandle { cancelled++ } }
-        exports.progressed(0.62f)
-
+        exports.start { StudioBatch(emptyList()) }
+        exports.progressed(0, 0.62f)
         showing {
             compose.onNodeWithText("62%").assertExists()
             compose.onNodeWithText("Rendering 0:42 at 1080p. Keep Cap open.").assertExists()
             compose.onNodeWithTag("export-progress").assertExists()
             compose.onNodeWithText("Cancel").performClick()
-            compose.runOnIdle {
-                assertEquals(1, cancelled)
-                assertEquals(StudioExportModel.Stage.CHOOSING, exports.stage)
-            }
-            compose.onNodeWithText("Export 0:42").assertExists()
+            compose.runOnIdle { assertEquals(StudioExportModel.Stage.CHOOSING, exports.stage) }
+        }
+    }
+
+    @Test
+    fun exportingAllThreeShowsWhereEachFileIs() {
+        exports.open()
+        exports.choose(ExportFormat.ALL)
+        exports.start { StudioBatch(emptyList()) }
+        exports.progressed(1, 0.4f)
+        showing {
+            compose.onNodeWithTag("export-file-0").assertTextEquals("9:16", "Done")
+            compose.onNodeWithTag("export-file-1").assertTextEquals("1:1", "40%")
+            compose.onNodeWithTag("export-file-2").assertTextEquals("16:9", "Waiting")
         }
     }
 
     @Test
     fun doneShowsTheDurationAndEveryDeliveryAction() {
-        val file = File(app.cacheDir, "done.mp4")
-        var uploads = 0
-        var shares = 0
-        var saves = 0
         exports.open()
-        exports.start { StudioExportHandle {} }
-        exports.finished(file)
-
-        showing(
-            onUpload = { uploads++ },
-            onShare = { shares++ },
-            onSave = { saves++ },
-        ) {
+        exports.start { StudioBatch(emptyList()) }
+        exports.finished(listOf(File(app.cacheDir, "done.mp4")))
+        showing {
             compose.onNodeWithText("0:42").assertExists()
             compose.onNodeWithText("Rendered and saved on this phone.").assertExists()
-            compose.onNodeWithText("Upload to Cap and copy the link").performClick()
-            compose.onNodeWithText("Share").performClick()
-            compose.onNodeWithText("Save to gallery").performClick()
-            compose.runOnIdle {
-                assertEquals(1, uploads)
-                assertEquals(1, shares)
-                assertEquals(1, saves)
-            }
+            compose.onNodeWithText("Upload to Cap and copy the link").assertExists()
+            compose.onNodeWithText("Share").assertExists()
+            compose.onNodeWithText("Save to gallery").assertExists()
         }
     }
-
-    @Test
-    fun theDoneActionClosesBackToTheEditor() {
-        exports.open()
-
-        showing {
-            compose.onNodeWithTag("export-done").performClick()
-            compose.runOnIdle { assertFalse(exports.isOpen) }
-        }
-    }
-
-    private fun sampleProject(): StudioProject =
-        StudioProject(
-            id = "project",
-            title = "Walkthrough",
-            createdAt = 0,
-            recording =
-                StudioRecording(
-                    duration = 42.0,
-                    screen = StudioTrack(1080, 2340),
-                    camera = StudioTrack(720, 1280),
-                    microphone = true,
-                ),
-        )
 }

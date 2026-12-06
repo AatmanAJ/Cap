@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,6 +51,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,6 +63,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -72,6 +75,7 @@ import so.cap.kit.CameraConfiguration
 import so.cap.kit.CameraShape
 import so.cap.kit.DeviceFinish
 import so.cap.kit.DeviceStyle
+import so.cap.kit.SocialAspect
 import so.cap.kit.Studio
 import so.cap.kit.ZoomCause
 import so.cap.kit.ZoomSegment
@@ -700,6 +704,85 @@ fun FramePanel(
         }
     }
 }
+
+@Composable
+fun ReframePanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val labels = SocialAspect.entries.map { stringResource(ExportFormat.of(it).label) }
+        val measurer = rememberTextMeasurer()
+        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
+            val style = CapType.bigOption.monospacedDigit()
+            val gap = with(LocalDensity.current) { REFRAME_GAP.toPx() }
+            val scale =
+                remember(labels, constraints.maxWidth, style) {
+                    val natural =
+                        labels.sumOf { measurer.measure(it, style).size.width } +
+                            gap * (labels.size - 1)
+                    (constraints.maxWidth / natural).coerceAtMost(1f)
+                }
+            val fitted =
+                style.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                horizontalArrangement = Arrangement.spacedBy(REFRAME_GAP * scale),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SocialAspect.entries.forEachIndexed { index, aspect ->
+                    val selected = model.reframe == aspect
+                    Text(
+                        labels[index],
+                        color =
+                            if (selected) CapTheme.colors.editorText
+                            else CapTheme.colors.mutedControl,
+                        style = fitted,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier =
+                            Modifier.selectable(
+                                    selected = selected,
+                                    onClick = {
+                                        model.showReframe(aspect)
+                                        model.exportAll(false)
+                                    },
+                                    role = Role.RadioButton,
+                                )
+                                .testTag("studio-reframe-" + aspect.name.lowercase(Locale.ROOT)),
+                    )
+                }
+            }
+        }
+        Text(
+            text = stringResource(R.string.reframe_explanation),
+            color = CapTheme.colors.textSecondary,
+            style = CapType.metadata,
+        )
+        PanelSwitchRow(
+            title = stringResource(R.string.reframe_export_all),
+            subtitle = stringResource(R.string.reframe_export_all_detail),
+            checked = model.exportAll,
+            onChange = model::exportAll,
+            bottomBorder = true,
+            modifier = Modifier.testTag("studio-reframe-all-row"),
+        )
+        if (model.reframe != null || model.exportAll) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PanelTextButton(
+                    text = stringResource(R.string.reframe_original),
+                    onClick = {
+                        model.showReframe(null)
+                        model.exportAll(false)
+                    },
+                    tag = "studio-reframe-original",
+                )
+            }
+        }
+    }
+}
+
+private val REFRAME_GAP = 28.dp
 
 @Composable
 fun ZoomPanel(model: StudioEditorModel, onSuggest: () -> Unit, modifier: Modifier = Modifier) {

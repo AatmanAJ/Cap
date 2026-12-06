@@ -53,7 +53,9 @@ import so.cap.mobile.features.screenshot.ScreenshotEditorScreen
 import so.cap.mobile.features.screenshot.ScreenshotImages
 import so.cap.mobile.features.screenshot.ScreenshotShareContent
 import so.cap.mobile.features.screenshot.textSize
-import so.cap.mobile.features.studio.StudioExportHandle
+import so.cap.mobile.features.studio.ExportFormat
+import so.cap.mobile.features.studio.ExportProgress
+import so.cap.mobile.features.studio.StudioBatch
 
 @Composable
 fun RecordModeSample(initial: CaptureMode) {
@@ -285,15 +287,22 @@ fun ScreenshotShareSample() {
 }
 
 @Composable
-fun StudioExportSample(progress: Float?) {
+fun StudioExportSample(
+    format: ExportFormat = ExportFormat.ORIGINAL,
+    progress: ExportProgress? = null,
+) {
     StudioEditorSample(
         null,
         prepareExport = { exports ->
             exports.open()
+            exports.choose(format)
             if (progress != null) {
-                exports.start { StudioExportHandle {} }
-                exports.progressed(progress)
+                exports.start { StudioBatch(emptyList()) }
+                exports.progressed(progress.index, progress.fraction)
             }
+        },
+        prepare = { model ->
+            if (format != ExportFormat.ALL) model.showReframe(format.aspects.single())
         },
     )
 }
@@ -304,8 +313,8 @@ fun StudioDoneSample() {
         null,
         prepareExport = { exports ->
             exports.open()
-            exports.start { StudioExportHandle {} }
-            exports.finished(File("walkthrough.mp4"))
+            exports.start { StudioBatch(emptyList()) }
+            exports.finished(listOf(File("walkthrough.mp4")))
         },
     )
 }
