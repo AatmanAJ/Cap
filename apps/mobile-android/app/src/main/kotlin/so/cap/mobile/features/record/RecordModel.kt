@@ -28,6 +28,7 @@ import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.RecordingDefaults
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.Toast
+import so.cap.mobile.services.ScreenRecordingState
 
 sealed interface RecordPhase {
     data object Preparing : RecordPhase
@@ -51,6 +52,17 @@ sealed interface RecordPhase {
     }
 
     data object Finishing : RecordPhase
+}
+
+enum class RecordMode {
+    CAMERA,
+    SCREEN,
+}
+
+sealed interface ScreenCommand {
+    data object AskConsent : ScreenCommand
+
+    data object Stop : ScreenCommand
 }
 
 sealed interface RecorderCommand {
@@ -88,6 +100,19 @@ class RecordModel(
 
     val commands: Flow<RecorderCommand> = channel.receiveAsFlow()
 
+    private val screenChannel = Channel<ScreenCommand>(Channel.UNLIMITED)
+
+    val screenCommands: Flow<ScreenCommand> = screenChannel.receiveAsFlow()
+
+    var mode by mutableStateOf(RecordMode.CAMERA)
+        private set
+
+    var screen: ScreenRecordingState by mutableStateOf(ScreenRecordingState.Idle)
+        private set
+
+    var screenMicrophone by mutableStateOf(defaults.microphoneOn)
+        private set
+
     var phase: RecordPhase by mutableStateOf(RecordPhase.Preparing)
         private set
 
@@ -95,9 +120,6 @@ class RecordModel(
         private set
 
     var hasMicrophone by mutableStateOf(false)
-        private set
-
-    var microphoneOn by mutableStateOf(defaults.microphoneOn)
         private set
 
     var isFlipping by mutableStateOf(false)
@@ -146,7 +168,7 @@ class RecordModel(
             return
         }
         phase = RecordPhase.Preparing
-        send(RecorderCommand.Open(facing))
+        if (mode == RecordMode.CAMERA) send(RecorderCommand.Open(facing))
     }
 
     fun pause() {
@@ -221,7 +243,7 @@ class RecordModel(
         RecordingUploads.markActive(job.id, true)
         coordinator.activeModel = this
         recordings.begin(job)
-        send(RecorderCommand.Start(job, microphoneOn))
+        send(RecorderCommand.Start(job, screenMicrophone))
         phase = RecordPhase.Recording(timeSource.markNow())
         armLimit(phase as RecordPhase.Recording)
     }
@@ -260,12 +282,6 @@ class RecordModel(
             )
             stop()
         }
-    }
-
-    fun toggleMicrophone() {
-        if (!hasMicrophone) return
-        microphoneOn = !microphoneOn
-        if (isRecording) send(RecorderCommand.SetMicrophone(microphoneOn))
     }
 
     fun stop() {
@@ -335,9 +351,53 @@ class RecordModel(
         becomeReady()
     }
 
+    fun choose(mode: RecordMode) {
+        if (
+            mode == this.mode ||
+                isRecording ||
+                phase == RecordPhase.Finishing ||
+                screen is ScreenRecordingState.Recording ||
+                screen == ScreenRecordingState.Saving
+        ) {
+            return
+        }
+        stateVersion++
+        this.mode = mode
+        if (mode == RecordMode.SCREEN) {
+            cameraRunning = false
+            isFlipping = false
+            send(RecorderCommand.Close)
+            if (phase == RecordPhase.Ready || phase is RecordPhase.Unavailable) {
+                phase = RecordPhase.Preparing
+            }
+        } else if (phase != RecordPhase.CameraDenied) {
+            reopen()
+        }
+    }
+
+    fun recordScreen() {
+        if (mode != RecordMode.SCREEN || screen != ScreenRecordingState.Idle) return
+        screenChannel.trySend(ScreenCommand.AskConsent)
+    }
+
+    fun stopScreen() {
+        if (screen !is ScreenRecordingState.Recording) return
+        screenChannel.trySend(ScreenCommand.Stop)
+    }
+
+    fun toggleScreenMicrophone() {
+        if (!hasMicrophone || screen != ScreenRecordingState.Idle) return
+        screenMicrophone = !screenMicrophone
+        if (isRecording) send(RecorderCommand.SetMicrophone(screenMicrophone))
+    }
+
+    fun screenChanged(state: ScreenRecordingState) {
+        screen = state
+    }
+
     fun cameraRunning(running: Facing) {
         isFlipping = false
-        if (!wantsCamera) return
+        if (!wantsCamera || mode != RecordMode.CAMERA) return
         facing = running
         cameraRunning = true
         if (phase == RecordPhase.Preparing) phase = RecordPhase.Ready
@@ -378,7 +438,7 @@ class RecordModel(
 
     private fun reopen() {
         phase = RecordPhase.Preparing
-        if (wantsCamera) send(RecorderCommand.Open(facing))
+        if (wantsCamera && mode == RecordMode.CAMERA) send(RecorderCommand.Open(facing))
     }
 
     private fun throwAway(jobId: String) {

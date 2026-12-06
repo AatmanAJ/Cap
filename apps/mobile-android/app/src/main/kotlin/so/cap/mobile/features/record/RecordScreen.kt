@@ -2,10 +2,18 @@ package so.cap.mobile.features.record
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -22,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.keepScreenOn
@@ -29,12 +39,18 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlin.time.Duration
 import kotlinx.coroutines.delay
 import so.cap.media.CameraCapture.Facing
 import so.cap.media.VideoEncoderCapabilities
@@ -50,6 +66,9 @@ import so.cap.mobile.features.permissions.RuntimeAppPermission
 import so.cap.mobile.features.permissions.RuntimePermissionPrimeSheet
 import so.cap.mobile.features.permissions.granted
 import so.cap.mobile.features.permissions.rememberRuntimePermissionRequester
+import so.cap.mobile.services.ScreenCaptureConsent
+import so.cap.mobile.services.ScreenRecordingService
+import so.cap.mobile.services.ScreenRecordingState
 
 @Composable
 fun RecordScreen(
@@ -86,6 +105,36 @@ fun RecordScreen(
         CameraRecorder(context.applicationContext, model, coordinator.recordings)
     }
     LaunchedEffect(model) { model.commands.collect(recorder::execute) }
+    val consent =
+        rememberLauncherForActivityResult(ScreenCaptureConsent()) { granted ->
+            if (
+                granted != null &&
+                    model.mode == RecordMode.SCREEN &&
+                    model.screen == ScreenRecordingState.Idle
+            ) {
+                ScreenRecordingService.start(
+                    context,
+                    granted,
+                    model.screenMicrophone,
+                    quality = defaults.quality,
+                    framesPerSecond = defaults.framesPerSecond,
+                    countdownSeconds = defaults.countdownSeconds,
+                )
+            }
+        }
+    val cancelCountdown: () -> Unit = {
+        countdown.cancel()
+        ScreenRecordingService.cancelCountdown(context)
+    }
+    LaunchedEffect(model) {
+        model.screenCommands.collect { command ->
+            when (command) {
+                ScreenCommand.AskConsent -> consent.launch(Unit)
+                ScreenCommand.Stop -> ScreenRecordingService.stop(context)
+            }
+        }
+    }
+    LaunchedEffect(model) { ScreenRecordingService.current.collect(model::screenChanged) }
     val permissions = rememberRuntimePermissionRequester(firstRun)
     var cameraPrimeShown by rememberSaveable { mutableStateOf(false) }
     val refreshPermissions = {
@@ -96,14 +145,24 @@ fun RecordScreen(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { refreshPermissions() }
     LaunchedEffect(model) { refreshPermissions() }
-    LaunchedEffect(model.phase) {
+    LaunchedEffect(model.phase, model.mode) {
         if (
-            model.phase == RecordPhase.CameraDenied &&
+            model.mode == RecordMode.CAMERA &&
+                model.phase == RecordPhase.CameraDenied &&
                 !cameraPrimeShown &&
                 permissions.prime == null
         ) {
             cameraPrimeShown = true
             permissions.ask(RuntimeAppPermission.Camera) { refreshPermissions() }
+        }
+    }
+    LaunchedEffect(model.mode) {
+        if (
+            model.mode == RecordMode.SCREEN &&
+                !RuntimeAppPermission.Notifications.granted(context) &&
+                permissions.prime == null
+        ) {
+            permissions.ask(RuntimeAppPermission.Notifications) {}
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
@@ -124,8 +183,12 @@ fun RecordScreen(
     }
     val activity = LocalActivity.current
     val recording = model.isRecording
-    val countingDown = countdown.remaining != null
-    val recorderDark = isSystemInDarkTheme() || countingDown || recording
+    val countingDown = countdown.remaining != null || model.screen is ScreenRecordingState.Counting
+    val recorderDark =
+        isSystemInDarkTheme() ||
+            countingDown ||
+            recording ||
+            model.screen is ScreenRecordingState.Recording
     DisposableEffect(activity, recorderDark) {
         val insets =
             activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
@@ -153,7 +216,7 @@ fun RecordScreen(
     var confirmingDiscard by remember { mutableStateOf(false) }
     val close: () -> Unit = {
         if (countingDown) {
-            countdown.cancel()
+            cancelCountdown()
         } else if (model.isRecording) {
             confirmingDiscard = true
         }
@@ -162,13 +225,23 @@ fun RecordScreen(
 
     val startCameraRecording = {
         val begin: () -> Unit = { countdown.start(defaults.countdownSeconds) { model.record() } }
-        if (model.microphoneOn && !model.hasMicrophone) {
+        if (model.screenMicrophone && !model.hasMicrophone) {
             permissions.ask(RuntimeAppPermission.Microphone) { outcome ->
                 model.updateMicrophonePermission(RuntimeAppPermission.Microphone.granted(context))
                 if (outcome != PermissionOutcome.Cancelled) begin()
             }
         } else {
             begin()
+        }
+    }
+    val startScreenRecording = {
+        if (model.screenMicrophone && !model.hasMicrophone) {
+            permissions.ask(RuntimeAppPermission.Microphone) { outcome ->
+                model.updateMicrophonePermission(RuntimeAppPermission.Microphone.granted(context))
+                if (outcome != PermissionOutcome.Cancelled) model.recordScreen()
+            }
+        } else {
+            model.recordScreen()
         }
     }
 
@@ -213,7 +286,9 @@ fun RecordScreen(
                 session,
                 countdown,
                 defaults.countdownSeconds,
+                cancelCountdown,
                 startCameraRecording,
+                startScreenRecording,
                 permissions,
                 refreshPermissions,
                 cameraPreview = { modifier -> Viewfinder(recorder, modifier) },
@@ -238,7 +313,9 @@ private fun Controls(
     session: SessionModel,
     countdown: RecordingCountdown,
     countdownSeconds: Int,
+    onCancelCountdown: () -> Unit,
     startCameraRecording: () -> Unit,
+    startScreenRecording: () -> Unit,
     permissions: so.cap.mobile.features.permissions.RuntimePermissionRequester,
     refreshPermissions: () -> Unit,
     cameraPreview: @Composable (Modifier) -> Unit,
@@ -247,7 +324,13 @@ private fun Controls(
     val context = LocalContext.current
     val phase = model.phase
     val cameraRecording = phase as? RecordPhase.Recording
-    val counting = countdown.remaining != null
+    val screenRecording = model.screen as? ScreenRecordingState.Recording
+    val screenMicrophoneOn by ScreenRecordingService.microphoneOn.collectAsState()
+    val counting = countdown.remaining != null || model.screen is ScreenRecordingState.Counting
+    val screenCountdown = (model.screen as? ScreenRecordingState.Counting)?.recordingAt
+    val screenCountdownRemaining = serviceCountdownSeconds(screenCountdown)
+    val cameraMode = model.mode == RecordMode.CAMERA
+    val screenMode = model.mode == RecordMode.SCREEN
     var savedCapture by remember { mutableStateOf<SavedCapture?>(null) }
     val afterItem = coordinator.afterItem()
     LaunchedEffect(savedCapture) {
@@ -255,14 +338,17 @@ private fun Controls(
         delay(SAVED_HOME_MILLIS)
         if (savedCapture == shown) savedCapture = null
     }
-    LaunchedEffect(phase, afterItem) {
-        if (savedCapture != null && phase == RecordPhase.Ready && afterItem == null) {
+    LaunchedEffect(phase, model.screen, afterItem) {
+        val settled = phase == RecordPhase.Ready && model.screen == ScreenRecordingState.Idle
+        if (savedCapture != null && settled && afterItem == null) {
             savedCapture = null
         }
     }
     val visualPhase =
         when {
             counting -> RecorderVisualPhase.Countdown
+            screenRecording != null ->
+                if (screenRecording.paused) RecorderVisualPhase.Paused else RecorderVisualPhase.Live
             cameraRecording != null ->
                 if (cameraRecording.paused) RecorderVisualPhase.Paused else RecorderVisualPhase.Live
             savedCapture != null -> RecorderVisualPhase.Saved
@@ -277,13 +363,20 @@ private fun Controls(
                 delay(1_000)
             }
         }
-    val liveSeconds = ticking.let { cameraRecording?.elapsedNow()?.inWholeSeconds ?: 0L }
+    val liveSeconds = ticking.let {
+        when {
+            screenRecording != null -> screenRecording.elapsed(System.currentTimeMillis()) / 1000
+            else -> cameraRecording?.elapsedNow()?.inWholeSeconds ?: 0L
+        }
+    }
     val clock = recordingClock(liveSeconds)
-    val limitSeconds = if (cameraRecording != null) model.limit?.inWholeSeconds else null
+    val limitSeconds =
+        appliedLimit(cameraRecording != null, screenRecording, model.limit)?.inWholeSeconds
     val remainingSeconds = limitSeconds?.let { (it - liveSeconds).coerceAtLeast(0) }
     val readout =
         when (visualPhase) {
-            RecorderVisualPhase.Countdown -> (countdown.remaining ?: countdownSeconds).toString()
+            RecorderVisualPhase.Countdown ->
+                (countdown.remaining ?: screenCountdownRemaining ?: countdownSeconds).toString()
             RecorderVisualPhase.Saved -> recordingClock(savedCapture?.seconds ?: liveSeconds)
             RecorderVisualPhase.Live,
             RecorderVisualPhase.Paused ->
@@ -327,43 +420,75 @@ private fun Controls(
             ),
         )
     val cameraOn =
-        phase == RecordPhase.Ready ||
-            phase is RecordPhase.Recording ||
-            phase == RecordPhase.Finishing
+        cameraMode &&
+            (phase == RecordPhase.Ready ||
+                phase is RecordPhase.Recording ||
+                phase == RecordPhase.Finishing)
     val shutter: () -> Unit = {
-        when {
-            counting -> {
-                haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
-                countdown.cancel()
+        if (screenMode) {
+            val capturing = model.screen is ScreenRecordingState.Recording
+            val cancelling = model.screen is ScreenRecordingState.Counting
+            when {
+                cancelling -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                    onCancelCountdown()
+                }
+                capturing -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                    savedCapture = SavedCapture(liveSeconds)
+                    model.stopScreen()
+                }
+                else -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                    startScreenRecording()
+                }
             }
-            model.isRecording -> {
-                haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
-                savedCapture = SavedCapture(liveSeconds)
-                model.stop()
-            }
-            else -> {
-                haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
-                startCameraRecording()
+        } else {
+            when {
+                counting -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                    onCancelCountdown()
+                }
+                model.isRecording -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                    savedCapture = SavedCapture(liveSeconds)
+                    model.stop()
+                }
+                else -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                    startCameraRecording()
+                }
             }
         }
     }
     val notice =
-        when (val current = phase) {
-            RecordPhase.CameraDenied ->
-                RecorderNotice(
-                    title = stringResource(R.string.recorder_camera_denied_title),
-                    message = stringResource(R.string.recorder_camera_denied_message),
-                    primary =
-                        RecorderNoticeAction(stringResource(R.string.permission_camera_allow)) {
-                            permissions.ask(RuntimeAppPermission.Camera) { refreshPermissions() }
-                        },
-                )
-            is RecordPhase.Unavailable ->
-                RecorderNotice(
-                    title = stringResource(R.string.recorder_camera_unavailable),
-                    message = current.message,
-                )
-            else -> null
+        if (!cameraMode) {
+            null
+        } else {
+            when (val current = phase) {
+                RecordPhase.CameraDenied ->
+                    RecorderNotice(
+                        title = stringResource(R.string.recorder_camera_denied_title),
+                        message = stringResource(R.string.recorder_camera_denied_message),
+                        primary =
+                            RecorderNoticeAction(stringResource(R.string.permission_camera_allow)) {
+                                permissions.ask(RuntimeAppPermission.Camera) {
+                                    refreshPermissions()
+                                }
+                            },
+                        secondary =
+                            RecorderNoticeAction(stringResource(R.string.recorder_use_screen)) {
+                                onCancelCountdown()
+                                model.choose(RecordMode.SCREEN)
+                            },
+                    )
+                is RecordPhase.Unavailable ->
+                    RecorderNotice(
+                        title = stringResource(R.string.recorder_camera_unavailable),
+                        message = current.message,
+                    )
+                else -> null
+            }
         }
     RecorderHome(
         modes = modes,
@@ -373,28 +498,41 @@ private fun Controls(
         readout = readout,
         caption = caption,
         clock = clock,
-        microphoneOn = model.microphoneOn && model.hasMicrophone,
+        microphoneOn =
+            if (screenRecording != null) screenMicrophoneOn
+            else model.screenMicrophone && model.hasMicrophone,
         cameraOn = cameraOn,
-        cameraVisible = true,
+        cameraVisible = cameraMode,
         cameraInteractive = false,
         readoutWarning = readoutWarning,
-        accessoryVisible = open || model.isRecording,
-        shutterEnabled = counting || phase == RecordPhase.Ready || model.isRecording,
+        accessoryVisible = open || (cameraMode && model.isRecording),
+        shutterEnabled =
+            counting ||
+                model.screen is ScreenRecordingState.Counting ||
+                (screenMode && model.screen == ScreenRecordingState.Idle) ||
+                (cameraMode && phase == RecordPhase.Ready) ||
+                model.isRecording ||
+                screenRecording != null,
         screenshot = false,
         saved = savedCapture != null,
         latestCap = rememberLatestCap(session),
         onShutter = shutter,
-        onPause = model::toggleRecordingPause,
+        onPause = {
+            if (screenRecording != null) ScreenRecordingService.togglePause(context)
+            else model.toggleRecordingPause()
+        },
         onMicrophone = {
-            if (model.hasMicrophone) {
-                model.toggleMicrophone()
+            if (screenRecording != null) {
+                ScreenRecordingService.toggleMicrophone(context)
+            } else if (model.hasMicrophone) {
+                model.toggleScreenMicrophone()
             } else {
                 permissions.ask(RuntimeAppPermission.Microphone) { outcome ->
                     model.updateMicrophonePermission(
                         RuntimeAppPermission.Microphone.granted(context)
                     )
-                    if (outcome == PermissionOutcome.Granted && !model.microphoneOn) {
-                        model.toggleMicrophone()
+                    if (outcome == PermissionOutcome.Granted && !model.screenMicrophone) {
+                        model.toggleScreenMicrophone()
                     }
                 }
             }
@@ -405,16 +543,73 @@ private fun Controls(
         accountName = session.bootstrap?.user?.displayName.orEmpty(),
         accountImageUrl = session.bootstrap?.user?.imageUrl,
         notice = notice,
-        preparing = phase == RecordPhase.Preparing,
-        cameraPreview = cameraPreview,
+        preparing = cameraMode && phase == RecordPhase.Preparing,
+        cameraPreview = if (cameraMode) cameraPreview else null,
     ) {
-        if (open || model.isRecording) {
-            RecorderCameraFlipButton(
-                visible = cameraOn,
-                facingBack = model.facing == Facing.BACK,
-                enabled = !model.isFlipping && (phase == RecordPhase.Ready || model.isRecording),
-                onClick = model::flip,
-            )
+        val cameraFlipVisible = cameraMode && cameraOn && (open || model.isRecording)
+        if (open || cameraFlipVisible) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (open) {
+                    ModePicker(
+                        model.mode,
+                        { mode ->
+                            onCancelCountdown()
+                            model.choose(mode)
+                        },
+                    )
+                }
+                RecorderCameraFlipButton(
+                    visible = cameraFlipVisible,
+                    facingBack = model.facing == Facing.BACK,
+                    enabled =
+                        !model.isFlipping && (phase == RecordPhase.Ready || model.isRecording),
+                    onClick = model::flip,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ModePicker(
+    mode: RecordMode,
+    onChoose: (RecordMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CapTheme.colors
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(colors.quietFill)
+            .border(1.dp, colors.hairline, CircleShape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for ((option, title) in
+            listOf(
+                RecordMode.CAMERA to R.string.recorder_mode_camera,
+                RecordMode.SCREEN to R.string.recorder_mode_screen,
+            )) {
+            val chosen = option == mode
+            Box(
+                Modifier.heightIn(min = 34.dp)
+                    .clip(CircleShape)
+                    .background(if (chosen) colors.text else Color.Transparent)
+                    .clickable(role = Role.Tab) { onChoose(option) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .semantics(mergeDescendants = true) { selected = chosen },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (chosen) colors.background else colors.text,
+                )
+            }
         }
     }
 }
@@ -422,4 +617,43 @@ private fun Controls(
 @Composable
 private fun Viewfinder(recorder: CameraRecorder, modifier: Modifier) {
     CameraBubbleSurface(onSurface = recorder::setViewfinder, modifier = modifier)
+}
+
+internal fun appliedLimit(
+    cameraRecording: Boolean,
+    screenRecording: ScreenRecordingState.Recording?,
+    cameraLimit: Duration?,
+): Duration? =
+    when {
+        screenRecording != null -> screenRecording.limit
+        cameraRecording -> cameraLimit
+        else -> null
+    }
+
+@Composable
+private fun serviceCountdownSeconds(recordingAt: Long?): Int? {
+    val remaining by
+        produceState(initialValue = recordingAt?.let(::secondsUntil), recordingAt) {
+            val target = recordingAt
+            if (target == null) {
+                value = null
+                return@produceState
+            }
+            while (true) {
+                val left = target - System.currentTimeMillis()
+                if (left <= 0) {
+                    value = null
+                    break
+                }
+                value = ((left + 999) / 1000).toInt()
+                val nextSecond = left % 1000
+                delay(if (nextSecond == 0L) 1000 else nextSecond)
+            }
+        }
+    return remaining
+}
+
+private fun secondsUntil(target: Long): Int? {
+    val left = target - System.currentTimeMillis()
+    return if (left <= 0) null else ((left + 999) / 1000).toInt()
 }

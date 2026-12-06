@@ -81,6 +81,10 @@ class FixtureRelay(private val fixture: String) : Closeable {
 
     @Volatile var createsRecordings = false
 
+    @Volatile var refusesCompletion = false
+
+    @Volatile var refusesRecordings = false
+
     @Volatile var listsFolders = true
 
     @Volatile var emptyFirstPage = false
@@ -188,9 +192,12 @@ class FixtureRelay(private val fixture: String) : Closeable {
         if (refusesMedia && target.startsWith("/media/")) {
             return Reply(500, "text/plain", ByteArray(0))
         }
-        if (createsRecordings && method == "POST" && target == "/api/mobile/recordings") {
-            val created = """{"id":"cap_rec","shareUrl":"https://cap.so/s/cap_rec"}"""
-            return Reply(200, "application/json", created.toByteArray())
+        if (method == "POST" && target == "/api/mobile/recordings") {
+            if (refusesRecordings) return Reply(404, "application/json", "{}".toByteArray())
+            if (createsRecordings) {
+                val created = """{"id":"cap_rec","shareUrl":"https://cap.so/s/cap_rec"}"""
+                return Reply(200, "application/json", created.toByteArray())
+            }
         }
         if (createsRecordings && target.startsWith("/api/mobile/recordings/")) {
             if (target.endsWith("/segments/targets")) {
@@ -209,7 +216,10 @@ class FixtureRelay(private val fixture: String) : Closeable {
                 val targets = JSONObject().put("uploads", uploads).toString()
                 return Reply(200, "application/json", targets.toByteArray())
             }
-            if (target.endsWith("/complete")) return success()
+            if (target.endsWith("/complete")) {
+                if (refusesCompletion) return Reply(403, "application/json", "{}".toByteArray())
+                return success()
+            }
         }
         if (createsRecordings && method == "PUT" && target.startsWith("/storage/")) {
             return Reply(200, "text/plain", ByteArray(0))

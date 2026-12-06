@@ -13,9 +13,9 @@ import android.os.Build
 import androidx.core.net.toUri
 import kotlin.time.Duration.Companion.minutes
 import so.cap.kit.CapId
-import so.cap.kit.DeepLink
 import so.cap.mobile.MainActivity
 import so.cap.mobile.R
+import so.cap.mobile.services.ScreenRecordingService
 import so.cap.mobile.services.UploadActions
 
 fun preparingTag(capId: String) = "preparing-$capId"
@@ -40,20 +40,45 @@ class Notifications(private val context: Context) {
         )
     }
 
-    fun recording(startedAtMillis: Long, withCamera: Boolean, stopping: Boolean): Notification =
+    fun recording(
+        startedAtMillis: Long,
+        withCamera: Boolean,
+        stopping: Boolean,
+        paused: Boolean = false,
+    ): Notification =
         builder(
                 RECORDING,
                 RecordingCopy.title(withCamera, stopping),
-                DeepLink.STOP_SCREEN_RECORDING_URL,
+                link = null,
+            )
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    Intent().setClassName(context, MainActivity.STOP_SCREEN_RECORDING),
+                    PendingIntent.FLAG_IMMUTABLE,
+                )
             )
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentText(RecordingCopy.detail(stopping))
+            .setContentText(RecordingCopy.detail(stopping, paused))
             .setOngoing(true)
-            .setShowWhen(true)
+            .setGroup(RECORDING)
+            .setShowWhen(!paused)
             .setWhen(startedAtMillis)
-            .setUsesChronometer(true)
+            .setUsesChronometer(!paused)
             .also {
                 if (!stopping) {
+                    it.addAction(
+                        Notification.Action.Builder(
+                                Icon.createWithResource(
+                                    context,
+                                    if (paused) R.drawable.ic_play_arrow else R.drawable.ic_pause,
+                                ),
+                                if (paused) "Resume" else "Pause",
+                                ScreenRecordingService.togglePauseFromNotification(context),
+                            )
+                            .build()
+                    )
                     it.addAction(
                         Notification.Action.Builder(
                                 Icon.createWithResource(
@@ -61,7 +86,7 @@ class Notifications(private val context: Context) {
                                     R.drawable.ic_radio_button_checked,
                                 ),
                                 "Stop",
-                                open(DeepLink.STOP_SCREEN_RECORDING_URL),
+                                ScreenRecordingService.stopFromNotification(context),
                             )
                             .build()
                     )
@@ -73,6 +98,36 @@ class Notifications(private val context: Context) {
                     it.setRequestPromotedOngoing(true)
                 }
             }
+            .build()
+
+    fun recordingCountdown(recordingAtMillis: Long): Notification =
+        builder(RECORDING, context.getString(R.string.screen_recording_countdown), null)
+            .setSmallIcon(R.drawable.ic_schedule)
+            .setContentText(context.getString(R.string.screen_recording_countdown_detail))
+            .setOngoing(true)
+            .setGroup(RECORDING)
+            .setShowWhen(true)
+            .setWhen(recordingAtMillis)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .build()
+
+    fun recordingSaved(capId: String?, text: String): Notification =
+        builder(
+                RECORDING,
+                context.getString(R.string.screen_recording_saved),
+                capId?.let(CapId::parse)?.let(::capLink),
+            )
+            .setSmallIcon(R.drawable.ic_check_circle)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .build()
+
+    fun recordingFailed(message: String): Notification =
+        builder(RECORDING, message, null)
+            .setSmallIcon(R.drawable.ic_error)
+            .setAutoCancel(true)
             .build()
 
     fun upload(title: String, kind: LiveKind, state: LiveState, stale: Boolean): Notification {
@@ -138,17 +193,20 @@ class Notifications(private val context: Context) {
     }
 
     fun post(tag: String, notification: Notification) {
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                    PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        manager.notify(tag, ID, notification)
+        if (canPost) manager.notify(tag, ID, notification)
+    }
+
+    fun post(id: Int, notification: Notification) {
+        if (canPost) manager.notify(id, notification)
     }
 
     fun cancel(tag: String) = manager.cancel(tag, ID)
+
+    private val canPost: Boolean
+        get() =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
 
     private fun builder(channel: String, title: String, link: String?): Notification.Builder =
         Notification.Builder(context, channel)

@@ -27,13 +27,16 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -59,6 +62,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -84,6 +88,8 @@ private val DialBottomSpace = 143.dp
 private val DialFaceRadius = 252.dp
 private val DialLabelRadius = 214.dp
 private val CrownRadius = 288.dp
+private val NoticeMinimumHeight = 72.dp
+private val DialAccessoryHeight = 48.dp
 private val LabelHeight = 46.dp
 private val AccountTop = 34.dp
 
@@ -222,39 +228,66 @@ fun RecorderHome(
                 )
             }
         }
-        Box(Modifier.fillMaxSize().alpha(dialAlpha)) {
-            DialLabels(
-                modes,
-                selected,
-                dialRotation,
-                centerX,
-                centerY,
-                visualDialScale,
-                dialLabelStep,
-                dialLabels,
-                open,
-                onMode,
-            )
-        }
-
-        val cameraAffordanceVisible = cameraVisible && (cameraOn || notice == null)
-        val cameraObstructionTop = if (cameraAffordanceVisible) centerY - 358.dp else centerY
-        val crownObstructionTop = centerY - (CrownRadius + 30.dp) * dialAccessibilityScale
-        val upperMaxBottom = minOf(cameraObstructionTop, crownObstructionTop) - 12.dp
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val topShift = (statusBarTop - AccountTop).coerceAtLeast(0.dp)
         val upperMinTop = topShift + if (accessory != null && accessoryVisible) 146.dp else 92.dp
+        val cameraMakesRoom =
+            notice != null && centerY - 358.dp - 12.dp - upperMinTop < NoticeMinimumHeight
+        val cameraAffordanceVisible =
+            cameraVisible && (cameraOn || notice == null) && !cameraMakesRoom
+        val cameraObstructionTop = if (cameraAffordanceVisible) centerY - 358.dp else centerY
+        val crownObstructionTop = centerY - (CrownRadius + 30.dp) * dialAccessibilityScale
+        val upperMaxBottom = minOf(cameraObstructionTop, crownObstructionTop) - 12.dp
+        val labelObstructionTop = centerY - DialLabelRadius * visualDialScale - LabelHeight / 2
+        val noticeAboveLabels = minOf(cameraObstructionTop, labelObstructionTop) - 12.dp
+        val labelsMakeRoom = notice != null && noticeAboveLabels - upperMinTop < NoticeMinimumHeight
+        val shutterObstructionTop =
+            if (dialAccessory != null && accessoryVisible) {
+                centerY - 76.dp * dialAccessibilityScale - DialAccessoryHeight
+            } else {
+                centerY - 48.dp
+            }
+        val noticeMaxBottom =
+            if (labelsMakeRoom) {
+                minOf(cameraObstructionTop, shutterObstructionTop) - 12.dp
+            } else {
+                noticeAboveLabels
+            }
+        if (!labelsMakeRoom) {
+            Box(Modifier.fillMaxSize().alpha(dialAlpha)) {
+                DialLabels(
+                    modes,
+                    selected,
+                    dialRotation,
+                    centerX,
+                    centerY,
+                    visualDialScale,
+                    dialLabelStep,
+                    dialLabels,
+                    open,
+                    onMode,
+                )
+            }
+        }
+
         val upperPreferredTop = if (height < 700.dp) height * 0.18f else 196.dp
         UpperContent(
             minimumTop = upperMinTop,
             preferredTop = upperPreferredTop,
-            maxBottom = upperMaxBottom,
+            maxBottom = if (notice != null) noticeMaxBottom else upperMaxBottom,
         ) {
             when {
                 notice != null ->
                     RecorderNoticeContent(
                         notice,
                         width = upperContentWidth(width, fontScale, 328.dp),
+                        maxHeight = (noticeMaxBottom - upperMinTop).coerceAtLeast(0.dp),
+                        modes =
+                            if (labelsMakeRoom) {
+                                { width -> NoticeModeTabs(modes, selected, open, width, onMode) }
+                            } else {
+                                null
+                            },
                     )
                 preparing -> CircularProgressIndicator(color = colors.text)
                 else ->
@@ -284,11 +317,11 @@ fun RecorderHome(
         val cameraStart = centerX - 174.dp
         val cameraScale by
             animateFloatAsState(
-                targetValue = if (cameraOn && cameraVisible) 1f else 0f,
+                targetValue = if (cameraOn && cameraAffordanceVisible) 1f else 0f,
                 animationSpec = tween(CapMotion.PANEL_MILLIS, easing = CapEasing.springLike),
                 label = "recorder-camera-scale",
             )
-        if (cameraOn && cameraVisible) {
+        if (cameraOn && cameraAffordanceVisible) {
             Box(
                 Modifier.offset(x = cameraStart, y = cameraTop)
                     .size(88.dp)
@@ -566,14 +599,24 @@ private fun TimerReadout(
 }
 
 @Composable
-private fun RecorderNoticeContent(notice: RecorderNotice, width: Dp) {
+private fun RecorderNoticeContent(
+    notice: RecorderNotice,
+    width: Dp,
+    maxHeight: Dp,
+    modes: (@Composable (Dp) -> Unit)?,
+) {
     val colors = CapTheme.colors
     val fontScale = LocalDensity.current.fontScale
     Column(
-        modifier = Modifier.width(width).testTag("recorder-permission"),
+        modifier =
+            Modifier.width(width)
+                .heightIn(max = maxHeight)
+                .testTag("recorder-permission")
+                .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        modes?.invoke(width)
         Text(
             notice.title,
             style = CapType.detailTitle.capFontScale(fontScale, 1.5f),
@@ -605,6 +648,52 @@ private fun RecorderNoticeContent(notice: RecorderNotice, width: Dp) {
                     notice.secondary.label,
                     style = CapType.rowTitle,
                     color = colors.text,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoticeModeTabs(
+    modes: List<RecorderDialMode>,
+    selected: Int,
+    open: Boolean,
+    width: Dp,
+    onMode: (String) -> Unit,
+) {
+    val colors = CapTheme.colors
+    val fontScale = LocalDensity.current.fontScale
+    val tabWidth = width / modes.size
+    Row(Modifier.width(width).testTag("recorder-notice-modes")) {
+        modes.forEachIndexed { index, item ->
+            val chosen = index == selected
+            Box(
+                Modifier.width(tabWidth)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clickable(enabled = open && item.enabled, role = Role.Tab) {
+                        onMode(item.id)
+                    }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = item.title
+                        this.selected = chosen
+                        if (!item.enabled) stateDescription = "Coming soon"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    item.label,
+                    style =
+                        fittedTextStyle(
+                            item.label,
+                            CapType.rowTitle.capFontScale(fontScale, 1.5f),
+                            tabWidth - 8.dp,
+                        ),
+                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (chosen) colors.text else colors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -774,6 +863,7 @@ private fun DialLabels(
                     .semantics(mergeDescendants = true) {
                         contentDescription = item.title
                         this.selected = chosen
+                        if (!item.enabled) stateDescription = "Coming soon"
                     }
                     .padding(
                         horizontal = labels.horizontalPadding,

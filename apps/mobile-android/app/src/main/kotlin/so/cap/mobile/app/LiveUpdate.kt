@@ -95,9 +95,12 @@ object RecordingCopy {
             else -> "Recording your screen"
         }
 
-    fun detail(stopping: Boolean): String =
-        if (stopping) "Saving your recording"
-        else "Recording your screen. Stop here or from the pill."
+    fun detail(stopping: Boolean, paused: Boolean = false): String =
+        when {
+            stopping -> "Saving your recording"
+            paused -> "Paused. Nothing is being recorded."
+            else -> "Recording your screen. Stop here or from the pill."
+        }
 }
 
 class RecordingUploadUpdate(val capId: String, val title: String, val state: LiveState?)
