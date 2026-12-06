@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import so.cap.kit.CapDetail
+import so.cap.kit.CapEditState
 import so.cap.kit.CapFormat
 import so.cap.kit.CapSummary
 import so.cap.kit.LinkAccess
@@ -63,7 +64,7 @@ internal fun CapMoreActions(
     detail: CapDetail,
     session: SessionModel,
     onClose: () -> Unit,
-    onEdit: (CapSummary) -> Unit,
+    onEdit: (CapEditState) -> Unit,
     onAnalytics: (CapSummary) -> Unit,
 ) {
     val management = model.management
@@ -105,7 +106,7 @@ private fun CapShareSheet(
     player: CapPlayer?,
     detail: CapDetail,
     session: SessionModel,
-    onEdit: (CapSummary) -> Unit,
+    onEdit: (CapEditState) -> Unit,
     onAnalytics: (CapSummary) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -305,8 +306,14 @@ private fun CapShareSheet(
                         management.saveToDevice(videos)
                     }
                 }
-                SheetRow(stringResource(R.string.cap_action_edit), enabled = !cap.isProcessing) {
-                    onEdit(cap)
+                if (!detail.viewer.isScreenshot) {
+                    SheetRow(
+                        stringResource(R.string.cap_action_edit),
+                        enabled = !cap.isProcessing && !model.isOpeningEditor,
+                    ) {
+                        player?.player?.pause()
+                        model.openEditor(onEdit)
+                    }
                 }
                 SheetRow(stringResource(R.string.cap_action_analytics)) { onAnalytics(cap) }
                 SheetRow(stringResource(R.string.cap_action_delete_this_cap), destructive = true) {
