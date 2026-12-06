@@ -114,6 +114,7 @@ class GalleryTest {
                     "Duration 12:34",
                     "Duration 0:42",
                     "Loading Caps",
+                    "Views over time",
                 )
             assertTrue(
                 "missing accessibility labels from $labels",
