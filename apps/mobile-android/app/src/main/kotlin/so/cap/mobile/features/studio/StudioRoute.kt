@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import so.cap.kit.StudioProject
+import so.cap.kit.ZoomSegment
 import so.cap.mobile.R
 import so.cap.mobile.app.StudioProjects
 import so.cap.mobile.app.Toast
@@ -136,6 +138,11 @@ private fun StudioSession(
             preview.release()
         }
     }
+    val find: suspend (report: (Float) -> Unit) -> List<ZoomSegment> = { report ->
+        findZooms(projects.screen(initial.id), initial.recording.duration, report)
+    }
+    val suggest = { model.suggestZooms(find) }
+    LaunchedEffect(Unit) { model.suggestZoomsOnOpen(find) }
     val exports = remember { StudioExportModel(model) }
     DisposableEffect(exports) {
         onDispose { exports.cancel() }
@@ -149,6 +156,7 @@ private fun StudioSession(
                 projects.screen(initial.id),
                 camera,
                 exports.quality,
+                exports.motionBlur,
                 out,
                 scope,
                 onProgress = exports::progressed,
@@ -174,6 +182,7 @@ private fun StudioSession(
     StudioEditorScreen(
         model = model,
         onClose = onClose,
+        onSuggestZooms = suggest,
         onExport = exports::open,
         export = exports,
         exportContent = { modifier ->

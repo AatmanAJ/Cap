@@ -82,11 +82,19 @@ data class ZoomSegment(
     val amount: Double = Studio.DEFAULT_ZOOM,
     val x: Double = 0.5,
     val y: Double = 0.5,
+    val suggested: Boolean = false,
+    val cause: ZoomCause? = null,
 ) {
     val duration: Double
         get() = end - start
 
     fun contains(time: Double): Boolean = time >= start && time <= end
+}
+
+@Serializable
+enum class ZoomCause {
+    @SerialName("tap") TAP,
+    @SerialName("activity") ACTIVITY,
 }
 
 @Serializable data class StudioTrack(val width: Int, val height: Int)
@@ -112,6 +120,7 @@ data class StudioProject(
     val background: BackgroundConfiguration = BackgroundConfiguration(),
     val camera: CameraConfiguration = CameraConfiguration(),
     val zoomSegments: List<ZoomSegment> = emptyList(),
+    val zoomsSuggested: Boolean = false,
 ) {
     val timeline: EditTimeline
         get() = EditTimeline(recording.duration, clips)
@@ -120,14 +129,11 @@ data class StudioProject(
         get() = recording.camera != null && !camera.hide
 
     fun editing(timeline: EditTimeline): StudioProject {
-        val length = timeline.outputDuration
+        val before = this.timeline
+        if (before.playsSame(timeline)) return copy(clips = timeline.clips)
         return copy(
             clips = timeline.clips,
-            zoomSegments =
-                zoomSegments.mapNotNull { zoom ->
-                    if (zoom.start >= length - Studio.MIN_ZOOM) null
-                    else zoom.copy(end = minOf(zoom.end, length))
-                },
+            zoomSegments = zoomSegments.mapNotNull { it.following(before, timeline) },
         )
     }
 
@@ -163,13 +169,70 @@ data class StudioProject(
                                 ),
                             x = zoom.x.coerceIn(0.0, 1.0),
                             y = zoom.y.coerceIn(0.0, 1.0),
+                            suggested = false,
                         )
                     else current
                 }
         )
 
+    fun suggestingZooms(found: List<ZoomSegment>): StudioProject {
+        val timeline = timeline
+        val placed = zoomSegments.filterNot { it.suggested }.toMutableList()
+        for (zoom in found) {
+            val piece =
+                timeline.clips
+                    .map { clip -> maxOf(zoom.start, clip.start) to minOf(zoom.end, clip.end) }
+                    .filter { (start, end) -> end - start >= Studio.MIN_ZOOM }
+                    .maxByOrNull { (start, end) -> end - start } ?: continue
+            val start = timeline.outputTime(piece.first)
+            val end = timeline.outputTime(piece.second)
+            if (placed.any { start < it.end && it.start < end }) continue
+            placed += zoom.copy(start = start, end = end, suggested = true)
+        }
+        return copy(zoomSegments = placed.sortedBy { it.start })
+    }
+
+    fun keepingZoom(index: Int): StudioProject =
+        copy(
+            zoomSegments =
+                zoomSegments.mapIndexed { position, zoom ->
+                    if (position == index) zoom.copy(suggested = false) else zoom
+                }
+        )
+
     fun deletingZoom(index: Int): StudioProject =
         copy(zoomSegments = zoomSegments.filterIndexed { position, _ -> position != index })
+}
+
+private fun ZoomSegment.following(before: EditTimeline, after: EditTimeline): ZoomSegment? {
+    val pieces = mutableListOf<EditRange>()
+    before.clips.zip(before.outputStarts).forEach { (clip, clipStart) ->
+        val from = maxOf(start, clipStart)
+        val to = minOf(end, clipStart + clip.duration)
+        if (to <= from) return@forEach
+        val sourceFrom = clip.start + from - clipStart
+        val sourceTo = clip.start + to - clipStart
+        after.clips.zip(after.outputStarts).forEach { (kept, keptStart) ->
+            val keptFrom = maxOf(sourceFrom, kept.start)
+            val keptTo = minOf(sourceTo, kept.end)
+            if (keptTo > keptFrom) {
+                pieces +=
+                    EditRange(keptStart + keptFrom - kept.start, keptStart + keptTo - kept.start)
+            }
+        }
+    }
+    val runs = mutableListOf<EditRange>()
+    for (piece in pieces.sortedBy { it.start }) {
+        val last = runs.lastOrNull()
+        if (last != null && piece.start - last.end < Studio.JOIN_TOLERANCE) {
+            runs[runs.lastIndex] = EditRange(last.start, maxOf(last.end, piece.end))
+        } else {
+            runs += piece
+        }
+    }
+    val run = runs.maxByOrNull { it.duration } ?: return null
+    if (run.duration < Studio.MIN_ZOOM) return null
+    return copy(start = run.start, end = run.end)
 }
 
 object Studio {
@@ -184,6 +247,7 @@ object Studio {
     const val MAX_ZOOM_AMOUNT = 4.5
     const val NEW_ZOOM_LENGTH = 2.0
     const val MIN_ZOOM = 0.5
+    internal const val JOIN_TOLERANCE = 1e-6
 
     val GRADIENT_PRESETS: List<BackgroundSource.Gradient> =
         listOf(

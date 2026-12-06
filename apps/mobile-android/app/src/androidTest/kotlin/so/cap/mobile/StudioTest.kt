@@ -471,6 +471,7 @@ class StudioTest {
                 missing,
                 null,
                 ExportQuality.HD,
+                motionBlur = true,
                 File(app.cacheDir, "failed.mp4"),
                 scope,
                 onProgress = {},
@@ -578,6 +579,38 @@ class StudioTest {
     }
 
     @Test
+    fun aNewRecordingIsAnalysedForZoomsWhenTheEditorOpens() {
+        record()
+        awaitZoomAnalysis()
+    }
+
+    @Test
+    fun anAnalysisCutShortRunsAgainWhenTheRecordingIsOpenedLater() {
+        val project = record()
+        compose.onNode(hasContentDescription("Close")).performClick()
+        app.services.studioProjects.saveLater(
+            project.copy(zoomSegments = emptyList(), zoomsSuggested = false)
+        ) {}
+
+        continueLastRecording()
+
+        awaitZoomAnalysis()
+    }
+
+    private fun awaitZoomAnalysis() {
+        compose.onNode(hasTestTag("studio-tool-zoom")).performClick()
+        val suggested = hasContentDescription(app.getString(R.string.zoom_use_switch, ""), true)
+        val none = hasText(app.getString(R.string.zoom_none_found))
+        val failed = app.getString(R.string.zoom_analysis_failed)
+        compose.waitUntil(SAVE_MILLIS) {
+            listOf(suggested, none, hasText(failed)).any { matcher ->
+                compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        assertTrue(compose.onAllNodes(hasText(failed)).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
     fun theEditorKeepsLightStatusBarIconsWhenThePhoneIsInLightMode() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val modes = app.getSystemService(UiModeManager::class.java)
@@ -598,6 +631,46 @@ class StudioTest {
         }
     }
 
+    @Test
+    fun aStudioRecordingKeepsASteadyFrameCadenceWhileTheScreenIsStill() {
+        val project = record()
+        val times = videoSampleTimes(app.services.studioProjects.screen(project.id))
+        val widest = times.zipWithNext { earlier, later -> later - earlier }.max()
+        assertTrue(
+            "The widest gap between screen frames was $widest µs",
+            widest <= MAX_FRAME_GAP_US,
+        )
+    }
+
+    @Test
+    fun motionBlurSoftensAZoomTransitionAndLeavesHeldFramesSharp() {
+        val recorded = record()
+        scenario.close()
+        val output = recorded.timeline.outputDuration
+        val zoomed =
+            recorded.copy(
+                zoomSegments =
+                    listOf(ZoomSegment(ZOOM_START, output, amount = 3.0, x = 0.5, y = 0.5))
+            )
+        val blurred = export(zoomed, "blurred.mp4", motionBlur = true)
+        val sharp = export(zoomed, "sharp.mp4", motionBlur = false)
+        val times = videoSampleTimes(sharp).map { it / 1_000_000.0 }
+        assertEquals(times, videoSampleTimes(blurred).map { it / 1_000_000.0 })
+        val ramp = StudioLayout.ZOOM_RAMP
+        val moving = times.filter { it in ZOOM_START + ramp / 4..ZOOM_START + ramp * 3 / 4 }
+        assertTrue("Too few frames inside the zoom ramp: $times", moving.size >= MIN_RAMP_FRAMES)
+        val settled = ZOOM_START + ramp + HELD_AFTER
+        val held =
+            checkNotNull(times.filter { it >= settled }.minOrNull()) {
+                "No frame after $settled: $times"
+            }
+        assertTrue("The held frame at $held is too close to the end", held < output - ramp)
+        val softened = moving.map { detail(blurred, it) / detail(sharp, it) }
+        assertTrue("$softened", softened.average() < 0.9)
+        val kept = detail(blurred, held) / detail(sharp, held)
+        assertEquals(1.0, kept, 0.05)
+    }
+
     private fun record(): StudioProject {
         compose.onNode(hasContentDescription("Start recording")).performClick()
         acceptCaptureConsent()
@@ -614,6 +687,7 @@ class StudioTest {
     private fun export(
         project: StudioProject,
         name: String,
+        motionBlur: Boolean = true,
     ): File {
         val projects = app.services.studioProjects
         val out = File(app.cacheDir, name)
@@ -626,6 +700,7 @@ class StudioTest {
                 projects.screen(project.id),
                 projects.camera(project.id).takeIf { project.recording.camera != null },
                 ExportQuality.HD,
+                motionBlur,
                 out,
                 scope,
                 onProgress = {},
@@ -667,6 +742,25 @@ class StudioTest {
                 abs((pixel shr 8 and 0xFF) - expected.green) < 40 &&
                 abs((pixel and 0xFF) - expected.blue) < 40,
         )
+
+    private fun detail(file: File, seconds: Double): Double {
+        val retriever = MediaMetadataRetriever()
+        retriever.setDataSource(file.path)
+        val bitmap = frame(retriever, seconds)
+        retriever.release()
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        fun luma(pixel: Int) =
+            (pixel shr 16 and 0xFF) * 299 + (pixel shr 8 and 0xFF) * 587 + (pixel and 0xFF) * 114
+        var total = 0L
+        for (y in 0 until bitmap.height) {
+            for (x in 1 until bitmap.width) {
+                val at = y * bitmap.width + x
+                total += abs(luma(pixels[at]) - luma(pixels[at - 1]))
+            }
+        }
+        return total.toDouble() / pixels.size
+    }
 
     private fun isRed(pixel: Int): Boolean =
         (pixel shr 16 and 0xFF) > 200 && (pixel shr 8 and 0xFF) < 60 && (pixel and 0xFF) < 60
@@ -786,6 +880,10 @@ class StudioTest {
         const val METADATA_WIDTH = MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
         const val METADATA_HEIGHT = MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT
         const val AUDIO_SLACK = 0.15
+        const val ZOOM_START = 0.5
+        const val MIN_RAMP_FRAMES = 3
+        const val HELD_AFTER = 0.3
+        const val MAX_FRAME_GAP_US = 100_000L
         const val CAMERA_LAG = 0.04
         const val CAMERA_HINT =
             "If the emulator camera stopped delivering frames, cold-boot the emulator."

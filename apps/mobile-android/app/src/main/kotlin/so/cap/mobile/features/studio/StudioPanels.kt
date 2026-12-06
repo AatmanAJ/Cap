@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +71,7 @@ import so.cap.kit.BackgroundSource
 import so.cap.kit.CameraConfiguration
 import so.cap.kit.CameraShape
 import so.cap.kit.Studio
+import so.cap.kit.ZoomCause
 import so.cap.kit.ZoomSegment
 import so.cap.mobile.R
 import so.cap.mobile.designsystem.CapColorSwatch
@@ -622,15 +624,26 @@ private fun PanelTickStrip(fraction: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
+fun ZoomPanel(model: StudioEditorModel, onSuggest: () -> Unit, modifier: Modifier = Modifier) {
     val project = model.project
     val selectedIndex = model.selectedZoom
     val selected = selectedIndex?.let { project.zoomSegments.getOrNull(it) }
+    val analysis = model.analysis
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ZoomSummary(project.zoomSegments.size)
+        ZoomSummary(project.zoomSegments)
+        if (analysis is StudioEditorModel.ZoomAnalysis.Running)
+            ZoomAnalysisRow(analysis.progress, model::stopSuggesting)
         if (project.zoomSegments.isEmpty()) {
             Text(
-                text = stringResource(R.string.zoom_empty_hint),
+                text =
+                    when (analysis) {
+                        is StudioEditorModel.ZoomAnalysis.Failed ->
+                            stringResource(R.string.zoom_analysis_failed)
+                        is StudioEditorModel.ZoomAnalysis.Finished ->
+                            if (analysis.found == 0) stringResource(R.string.zoom_none_found)
+                            else stringResource(R.string.zoom_empty_hint)
+                        else -> stringResource(R.string.zoom_empty_hint)
+                    },
                 color = CapTheme.colors.textSecondary,
                 style = CapType.metadata,
                 modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
@@ -641,12 +654,13 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                     zoom = zoom,
                     selected = index == selectedIndex,
                     onSelect = { model.selectZoom(if (index == selectedIndex) null else index) },
-                    onKeep = { keep ->
-                        if (keep) model.selectZoom(index)
-                        else {
-                            model.selectZoom(index)
-                            model.deleteZoom()
-                        }
+                    onKeep = {
+                        model.selectZoom(index)
+                        model.keepZoom()
+                    },
+                    onRemove = {
+                        model.selectZoom(index)
+                        model.deleteZoom()
                     },
                 )
             }
@@ -666,11 +680,18 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                 modifier = Modifier.testTag("studio-zoom-amount"),
             )
         }
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        FlowRow(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(26.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
+            val suggestions = project.zoomSegments.any { it.suggested }
+            if (suggestions) {
+                PanelTextButton(
+                    text = stringResource(R.string.zoom_keep_all),
+                    onClick = model::keepAllZooms,
+                    tag = "studio-zoom-keep-all",
+                )
+            }
             PanelTextButton(
                 text = stringResource(R.string.studio_undo),
                 onClick = model::undo,
@@ -686,6 +707,13 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                 onClick = model::addZoom,
                 tag = "studio-zoom-add",
             )
+            if (!suggestions && analysis !is StudioEditorModel.ZoomAnalysis.Running) {
+                PanelTextButton(
+                    text = stringResource(R.string.zoom_suggest),
+                    onClick = onSuggest,
+                    tag = "studio-zoom-suggest",
+                )
+            }
         }
         Text(
             text = stringResource(R.string.zoom_focus_hint),
@@ -696,24 +724,70 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun ZoomSummary(count: Int) {
-    if (count == 0) return
+private fun ZoomAnalysisRow(progress: Float, onStop: () -> Unit) {
+    val hairline = CapTheme.colors.editorHairline
+    Column(
+        Modifier.fillMaxWidth()
+            .drawBehind { drawLine(hairline, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+            .padding(vertical = 8.dp)
+            .testTag("studio-zoom-analysis")
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.zoom_analysing, (progress * 100).toInt()),
+                Modifier.weight(1f),
+                color = CapTheme.colors.editorText,
+                style = CapType.body,
+            )
+            PanelTextButton(stringResource(R.string.zoom_stop), onStop, tag = "studio-zoom-stop")
+        }
+        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).background(hairline)) {
+            Box(
+                Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
+                    .height(2.dp)
+                    .background(CapTheme.colors.blue)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ZoomSummary(zooms: List<ZoomSegment>) {
+    if (zooms.isEmpty()) return
+    val found = zooms.all { it.suggested }
     Row(verticalAlignment = Alignment.Bottom) {
         Text(
-            count.toString(),
+            zooms.size.toString(),
             color = CapTheme.colors.editorText,
             style = CapType.largeMetric.monospacedDigit(),
         )
+        val (one, many) =
+            when {
+                !found -> R.string.zoom_count_manual_one to R.string.zoom_count_manual
+                zooms.all { it.cause == ZoomCause.TAP } ->
+                    R.string.zoom_count_suggestions_one to R.string.zoom_count_suggestions
+                else -> R.string.zoom_count_found_one to R.string.zoom_count_found
+            }
         Text(
-            stringResource(
-                if (count == 1) R.string.zoom_count_manual_one else R.string.zoom_count_manual
-            ),
+            stringResource(if (zooms.size == 1) one else many),
             color = CapTheme.colors.textSecondary,
             style = CapType.body,
             modifier = Modifier.padding(start = 10.dp, bottom = 4.dp),
         )
     }
 }
+
+@Composable
+private fun zoomLabel(zoom: ZoomSegment): String =
+    stringResource(
+        when (zoom.cause) {
+            ZoomCause.TAP -> R.string.zoom_tap_label
+            ZoomCause.ACTIVITY -> R.string.zoom_activity_label
+            null ->
+                if (zoom.suggested) R.string.zoom_suggested_label else R.string.zoom_manual_label
+        },
+        zoomPlace(zoom),
+    )
 
 @Composable
 internal fun zoomPlace(zoom: ZoomSegment): String {
@@ -744,9 +818,12 @@ internal fun ZoomRow(
     zoom: ZoomSegment,
     selected: Boolean,
     onSelect: () -> Unit,
-    onKeep: (Boolean) -> Unit,
+    onKeep: () -> Unit,
+    onRemove: () -> Unit,
 ) {
     val hairline = CapTheme.colors.editorHairline
+    val time = so.cap.kit.CapFormat.timestamp(zoom.start)
+    val foreground = CapTheme.colors.editorText
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = 52.dp)
@@ -757,30 +834,34 @@ internal fun ZoomRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            so.cap.kit.CapFormat.timestamp(zoom.start),
-            color = if (selected) CapTheme.colors.editorText else CapTheme.colors.textSecondary,
+            time,
+            color = if (selected) CapTheme.colors.blue else foreground,
             style = CapType.bodyStrong.monospacedDigit(),
         )
         Text(
-            stringResource(R.string.zoom_manual_label, zoomPlace(zoom)),
+            zoomLabel(zoom),
             Modifier.weight(1f),
-            color = if (selected) CapTheme.colors.editorText else CapTheme.colors.textSecondary,
+            color = foreground,
             style = CapType.body,
             maxLines = 1,
         )
         Text(
             String.format(Locale.ROOT, "%.1f×", zoom.amount),
-            color = if (selected) CapTheme.colors.editorText else CapTheme.colors.textSecondary,
+            color = foreground,
             style = CapType.bodyStrong.monospacedDigit(),
         )
+        if (zoom.suggested) {
+            val keep = stringResource(R.string.zoom_keep_suggestion, time)
+            PanelTextButton(
+                text = stringResource(R.string.zoom_keep),
+                onClick = onKeep,
+                modifier = Modifier.semantics { contentDescription = keep },
+            )
+        }
         CapSwitch(
             checked = true,
-            onCheckedChange = onKeep,
-            contentDescription =
-                stringResource(
-                    R.string.zoom_keep_switch,
-                    so.cap.kit.CapFormat.timestamp(zoom.start),
-                ),
+            onCheckedChange = { if (!it) onRemove() },
+            contentDescription = stringResource(R.string.zoom_use_switch, time),
         )
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,6 +35,7 @@ import so.cap.mobile.R
 import so.cap.mobile.designsystem.CapLargeNumericReadout
 import so.cap.mobile.designsystem.CapNumericSize
 import so.cap.mobile.designsystem.CapPrimaryButton
+import so.cap.mobile.designsystem.CapSwitchTrack
 import so.cap.mobile.designsystem.CapTextAction
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
@@ -137,6 +139,27 @@ private fun ExportChoices(
                         else CapTheme.colors.switchOffTrack,
                     style = CapType.bigOption,
                 )
+            }
+        }
+        if (exports.offersMotionBlur) {
+            Row(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .padding(bottom = 20.dp)
+                        .toggleable(
+                            exports.motionBlur,
+                            role = Role.Switch,
+                            onValueChange = exports::blur,
+                        ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.export_motion_blur),
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = CapType.body,
+                )
+                CapSwitchTrack(checked = exports.motionBlur)
             }
         }
         Text(

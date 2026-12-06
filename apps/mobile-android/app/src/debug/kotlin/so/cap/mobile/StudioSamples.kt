@@ -80,6 +80,7 @@ fun StudioEditorSample(
     StudioEditorScreen(
         model = model,
         onClose = {},
+        onSuggestZooms = {},
         onExport = exports::open,
         export = exports,
         exportContent = { modifier ->
