@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.joinAll
@@ -95,6 +96,16 @@ class SessionModel(
             val cached = cache.read(Bootstrap.serializer(), credentials.userId, BOOTSTRAP_KEY)
             if (cached != null && bootstrap == null) apply(cached, bootstrapGeneration)
             joinAll(refreshBootstrap(), refreshPlan())
+        }
+    }
+
+    fun onEnd(block: () -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                block()
+            }
         }
     }
 
@@ -265,6 +276,10 @@ class SessionModel(
                 }
             }
         }
+    }
+
+    fun capChanged(cap: CapSummary) {
+        libraries.values.forEach { library -> library.update(cap.id) { cap } }
     }
 
     fun delete(cap: CapSummary): Job? {

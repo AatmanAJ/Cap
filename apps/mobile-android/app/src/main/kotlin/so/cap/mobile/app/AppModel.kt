@@ -22,6 +22,7 @@ import so.cap.kit.CapApi
 import so.cap.kit.CapApiException
 import so.cap.kit.CredentialSnapshot
 import so.cap.kit.DeepLink
+import so.cap.kit.ShareTarget
 import so.cap.mobile.features.auth.SignInModel
 
 sealed interface Phase {
@@ -49,6 +50,8 @@ class AppModel(
 
     var isSigningOut: Boolean by mutableStateOf(false)
         private set
+
+    var pendingShareLink: ShareTarget? by mutableStateOf(null)
 
     init {
         scope.launch { unauthorized.collect(::handleUnauthorized) }
@@ -122,7 +125,15 @@ class AppModel(
         }
     }
 
-    fun open(url: String): Job? = finishProvider(url, fromAuthTab = false)
+    fun open(url: String): Job? {
+        when (val link = DeepLink.parse(url)) {
+            is DeepLink.Share -> pendingShareLink = link.target
+            is DeepLink.AuthCallback -> return finishProvider(url, fromAuthTab = false)
+            DeepLink.StopScreenRecording,
+            null -> {}
+        }
+        return null
+    }
 
     fun finishAuthTab(url: String): Job? = finishProvider(url, fromAuthTab = true)
 
