@@ -59,6 +59,7 @@ import so.cap.mobile.R
 import so.cap.mobile.app.LibraryModel
 import so.cap.mobile.app.LibrarySort
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapHairline
 import so.cap.mobile.designsystem.CapRadioRow
 import so.cap.mobile.designsystem.CapTheme
@@ -72,6 +73,7 @@ import so.cap.mobile.designsystem.shimmering
 @Composable
 fun LibraryContent(
     session: SessionModel,
+    uploads: UploadCenter,
     library: LibraryModel,
     onOpenFolder: (Folder) -> Unit,
     onOpenCap: (CapId) -> Unit,
@@ -91,6 +93,10 @@ fun LibraryContent(
     var isRefreshing by remember { mutableStateOf(false) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    val uploadJob = uploads.visibleJob
+    LaunchedEffect(uploadJob) {
+        if (uploadJob != null && listState.firstVisibleItemIndex <= 1) listState.scrollToItem(0)
+    }
     val folderInsertionStamp = library.folderInsertionStamp
     LaunchedEffect(folderInsertionStamp) {
         if (library.takeFolderInsertion()) listState.scrollToItem(0)
@@ -135,6 +141,16 @@ fun LibraryContent(
                 state = listState,
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
+                uploads.visibleJob?.let { job ->
+                    item(key = "upload", contentType = "upload") {
+                        UploadBanner(
+                            job = job,
+                            uploads = uploads,
+                            session = session,
+                            modifier = Modifier.padding(horizontal = CapTheme.spacing),
+                        )
+                    }
+                }
                 when {
                     showsDesignedEmpty -> {
                         item(key = "designed-empty", contentType = "empty") {

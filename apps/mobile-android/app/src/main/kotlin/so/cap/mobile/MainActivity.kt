@@ -44,6 +44,7 @@ import so.cap.mobile.app.AppVersion
 import so.cap.mobile.app.Phase
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.LocalCapEnvironment
 import so.cap.mobile.designsystem.LocalImageLoader
@@ -147,6 +148,7 @@ class MainActivity : ComponentActivity() {
                             model,
                             sessions,
                             capModels,
+                            services.uploadCenter,
                             services.version,
                             services.firstRun,
                             ::signInWith,
@@ -216,6 +218,7 @@ private fun Root(
     model: AppModel,
     sessions: SessionHolder,
     capModels: CapDetailModels,
+    uploads: UploadCenter,
     version: AppVersion,
     firstRun: so.cap.mobile.app.FirstRunPreferences,
     onProvider: (String) -> Unit,
@@ -243,6 +246,7 @@ private fun Root(
                             MainShell(
                                 session = session,
                                 capModels = capModels,
+                                uploads = uploads,
                                 shareLink = model.pendingShareLink,
                                 onShareLinkOpened = { model.pendingShareLink = null },
                                 settings = {

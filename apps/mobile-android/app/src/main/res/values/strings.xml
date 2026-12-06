@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="action_cancel">Cancel</string>
+    <string name="action_cancel_upload">Cancel upload</string>
     <string name="add_import_loom">Import from Loom</string>
     <string name="add_label">Add</string>
     <string name="add_new_folder">New folder</string>
@@ -117,6 +118,13 @@
     <string name="link_open">Open</string>
     <string name="link_paste">Paste</string>
     <string name="link_placeholder">https://cap.so/s/…</string>
+    <string name="loom_error_link">Enter a loom.com share link.</string>
+    <string name="loom_error_pro">Loom import requires Cap Pro.</string>
+    <string name="loom_error_refused">Cap couldn\'t import that link. Check the Loom video is shared publicly and isn\'t already in this organization, then try again in a minute.</string>
+    <string name="loom_footer">Cap copies the video into your library. Loom import is available on Cap Pro.</string>
+    <string name="loom_import">Import</string>
+    <string name="loom_link_header">Loom share link</string>
+    <string name="loom_placeholder">https://www.loom.com/share/…</string>
     <string name="marker_and">%1$s and %2$s</string>
     <plurals name="marker_comments">
         <item quantity="one">%1$d comment</item>
@@ -128,6 +136,13 @@
         <item quantity="other">%1$d reactions</item>
     </plurals>
     <string name="navigate_back">Back</string>
+    <string name="notification_channel_uploads">Uploads</string>
+    <string name="notification_finishing">Finishing up</string>
+    <string name="notification_loom_failed">The Loom import failed.</string>
+    <string name="notification_loom_importing">Importing from Loom</string>
+    <string name="notification_loom_importing_percent">Importing from Loom · %1$d%%</string>
+    <string name="notification_loom_title">Loom import</string>
+    <string name="notification_ready">Ready to share</string>
     <plurals name="library_offline_saved_caps">
         <item quantity="one">Offline. Showing the %1$d Cap saved on this phone. Uploads carry on when you\'re back.</item>
         <item quantity="other">Offline. Showing the %1$d Caps saved on this phone. Uploads carry on when you\'re back.</item>
@@ -223,6 +238,17 @@
     <string name="transcript_processing">The transcript is still being generated.</string>
     <string name="transcript_search">Search transcript</string>
     <string name="transcript_share">Share transcript</string>
+    <string name="upload_copy_link">Copy link</string>
+    <string name="upload_dismiss">Dismiss</string>
+    <string name="upload_done">Uploaded</string>
+    <string name="upload_done_detail">Your Cap is processing and the link is ready to share.</string>
+    <string name="upload_failed">Upload failed</string>
+    <string name="upload_finishing">Finishing upload</string>
+    <string name="upload_finishing_detail">Almost done</string>
+    <string name="upload_preparing">Preparing video</string>
+    <string name="upload_preparing_detail">Getting your video ready</string>
+    <string name="upload_uploading">Uploading %1$s</string>
+    <string name="upload_uploading_detail">%1$d%% · Keeps going if you leave Cap</string>
     <string name="first_run_allow">Allow</string>
     <string name="first_run_allowed">Allowed</string>
     <string name="first_run_camera">Camera</string>
