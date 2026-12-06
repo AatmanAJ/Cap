@@ -136,8 +136,6 @@ class SettingsTest {
     private fun plan(upgraded: Boolean) =
         """{"upgraded":$upgraded,"stripeSubscriptionStatus":null}"""
 
-    private fun tab(title: String) = compose.onNode(hasText(title) and isSelectable())
-
     private fun row(title: String) = compose.onNode(hasText(title) and hasClickAction())
 
     private fun switch(title: String) = compose.onNode(hasText(title) and isToggleable())
@@ -146,7 +144,7 @@ class SettingsTest {
         performScrollTo().assertIsDisplayed().performClick()
 
     private fun openNotifications() {
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
         row("Notifications").scrollToAndClick()
         await {
             val model = session?.notificationSettings ?: return@await false
@@ -166,7 +164,7 @@ class SettingsTest {
     @Test
     fun aProAccountShowsCapPro() {
         launch()
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
 
         compose.onNode(hasText("Plan")).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Cap Pro")).assertIsDisplayed()
@@ -176,7 +174,7 @@ class SettingsTest {
     @Test
     fun aFreeAccountShowsFreeAndKeepsUpgradeReachable() {
         launch(session = empty)
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
 
         compose.onNode(hasText("Plan")).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Free")).assertIsDisplayed()
@@ -188,7 +186,7 @@ class SettingsTest {
     fun aFailedPlanReadCanBeRetried() {
         relay.planStatus = 500
         launch(session = empty)
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
 
         compose.onNode(hasText("Plan")).performScrollTo().assertIsDisplayed()
         val retry = compose.onNode(hasText("Retry") and hasClickAction())
@@ -205,7 +203,7 @@ class SettingsTest {
     @Test
     fun aFreeAccountRefreshesThePlanWhenSettingsResumes() {
         launch(session = empty)
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
         compose.onNode(hasText("Plan")).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Free")).assertIsDisplayed()
 
@@ -254,7 +252,7 @@ class SettingsTest {
     @Test
     fun onlyTypingDeleteEnablesTheRequest() {
         launch()
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
         row("Delete account").scrollToAndClick()
         val request = compose.onNode(hasText("Request account deletion") and hasClickAction())
         val field = compose.onNode(hasContentDescription("Type DELETE to confirm"))
@@ -275,15 +273,29 @@ class SettingsTest {
     }
 
     @Test
+    fun theCameraDefaultIsScopedToScreenAndStudioRecordings() {
+        launch()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
+        row("Quality").scrollToAndClick()
+
+        compose
+            .onNode(hasContentDescription("Start screen and studio recordings with the camera on"))
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun recordingDefaultsCanBeChangedAndStayAfterARelaunch() {
         launch()
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
         row("Quality").scrollToAndClick()
 
         compose.onNode(hasText("1440") and isSelectable()).performClick()
         compose.onNode(hasText("30") and isSelectable()).performClick()
         compose.onNode(hasText("10") and isSelectable()).performClick()
-        compose.onNode(hasContentDescription("Start with the camera on")).performClick()
+        compose
+            .onNode(hasContentDescription("Start screen and studio recordings with the camera on"))
+            .performClick()
         compose.onNode(hasContentDescription("Start with the microphone on")).performClick()
         await {
             kotlinx.coroutines.runBlocking {
@@ -297,7 +309,7 @@ class SettingsTest {
         }
 
         relaunch()
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
         compose.onNode(hasText("1440p")).assertIsDisplayed()
         compose.onNode(hasText("30")).assertIsDisplayed()
         compose.onNode(hasText("10 s")).assertIsDisplayed()
@@ -306,14 +318,16 @@ class SettingsTest {
         compose.onNode(hasText("1440") and isSelectable()).assertIsSelected()
         compose.onNode(hasText("30") and isSelectable()).assertIsSelected()
         compose.onNode(hasText("10") and isSelectable()).assertIsSelected()
-        compose.onNode(hasContentDescription("Start with the camera on")).assertIsOff()
+        compose
+            .onNode(hasContentDescription("Start screen and studio recordings with the camera on"))
+            .assertIsOff()
         compose.onNode(hasContentDescription("Start with the microphone on")).assertIsOff()
     }
 
     @Test
     fun organisationsUseRadioRowsAndSwitchTheActiveWorkspace() {
         launch()
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
         row("Organisation").scrollToAndClick()
 
         compose.onNode(hasText("Cap") and isSelectable()).assertIsSelected()
@@ -326,7 +340,7 @@ class SettingsTest {
     @Test
     fun theDesignOmittedFeaturesStayReachableAtTheEnd() {
         launch()
-        tab("Settings").performClick()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
 
         listOf(
                 "Plan",

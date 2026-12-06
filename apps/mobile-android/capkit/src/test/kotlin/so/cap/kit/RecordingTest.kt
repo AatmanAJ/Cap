@@ -14,14 +14,18 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -446,8 +450,13 @@ class RecordingUploadTest {
     }
 
     private suspend fun RecordingUploads.awaitJob(id: String, reached: (RecordingJob) -> Boolean) {
-        if (job(id)?.let(reached) == true) return
-        events.first { job(id)?.let(reached) == true }
+        coroutineScope {
+            val seen =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    events.first { job(id)?.let(reached) == true }
+                }
+            if (job(id)?.let(reached) == true) seen.cancel() else seen.await()
+        }
     }
 
     private suspend fun RecordingUploads.awaitUploaded(id: String, bytes: Long) =
@@ -521,6 +530,12 @@ class RecordingUploadTest {
         world().use { world ->
             val uploads = world.uploads(backgroundScope)
             val recording = recording(hasAudio = false)
+            val progress = Channel<Long>(Channel.UNLIMITED)
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                uploads.events.collect {
+                    if (it is RecordingUploadEvent.Progress) progress.send(it.uploaded)
+                }
+            }
             uploads.begin(recording)
             val segments = (0..2).map(::video)
             for (segment in segments) write(uploads, recording.id, segment)
@@ -539,8 +554,7 @@ class RecordingUploadTest {
             }
             var uploaded = 0L
             while (uploaded < 96) {
-                val event = uploads.events.first { it is RecordingUploadEvent.Progress }
-                uploaded = (event as RecordingUploadEvent.Progress).uploaded
+                uploaded = progress.receive()
                 checkInvariant()
             }
             delay(5.seconds)
@@ -975,6 +989,26 @@ class RecordingUploadTest {
             assertEquals(emptyList<RecordingJob>(), uploads.jobs)
             uploads.discard(recording.id)
             uploads.awaitNoUnfinishedJobs()
+        }
+    }
+
+    @Test
+    fun theWaitForUnfinishedJobsEndsWhileSomethingElseCollectsTheEvents() = runTest {
+        world().use { world ->
+            val uploads = world.uploads(backgroundScope, userId = null)
+            val recording = recording(hasAudio = true)
+            uploads.begin(recording)
+            val collected = mutableListOf<RecordingUploadEvent>()
+            backgroundScope.launch { uploads.events.collect { collected += it } }
+            val waiting = async { uploads.awaitNoUnfinishedJobs() }
+            testScheduler.advanceUntilIdle()
+            assertFalse(waiting.isCompleted)
+
+            uploads.discard(recording.id)
+            waiting.await()
+
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(RecordingUploadEvent.Discarded(recording.id)), collected)
         }
     }
 

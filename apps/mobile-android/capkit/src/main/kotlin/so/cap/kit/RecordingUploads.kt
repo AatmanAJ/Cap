@@ -10,11 +10,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 
@@ -54,9 +55,12 @@ class RecordingUploads(
     private val dirty = mutableSetOf<String>()
     private var persistScheduled = false
     private val uploadedFiles = mutableMapOf<String, MutableList<String>>()
-    private val channel = Channel<RecordingUploadEvent>(Channel.UNLIMITED)
+    private val shared =
+        MutableSharedFlow<RecordingUploadEvent>(extraBufferCapacity = Int.MAX_VALUE)
 
-    val events: Flow<RecordingUploadEvent> = channel.receiveAsFlow()
+    private val revision = MutableStateFlow(0L)
+
+    val events: Flow<RecordingUploadEvent> = shared
 
     init {
         root.mkdirs()
@@ -108,7 +112,7 @@ class RecordingUploads(
             }
         transfer?.cancel()
         synchronized(persistLock) { File(root, jobId).deleteRecursively() }
-        if (job != null) channel.trySend(RecordingUploadEvent.Discarded(jobId))
+        if (job != null) send(RecordingUploadEvent.Discarded(jobId))
         return job?.capId
     }
 
@@ -130,6 +134,21 @@ class RecordingUploads(
         if (job(jobId)?.phase == RecordingJob.Phase.FAILED) discard(jobId)
     }
 
+    fun retry(jobId: String) {
+        synchronized(lock) {
+            val job = saved[jobId]?.takeIf { it.phase == RecordingJob.Phase.FAILED } ?: return
+            failures[jobId] = 0
+            val segments =
+                job.segments.map {
+                    if (it.state == RecordedSegment.State.UPLOADED) it else it.copy(attempts = 0)
+                }
+            saved[jobId] =
+                job.copy(phase = RecordingJob.Phase.UPLOADING, failure = null, segments = segments)
+        }
+        persistNow(jobId)
+        scope.launch { pump(jobId) }
+    }
+
     val jobs: List<RecordingJob>
         get() = synchronized(lock) { saved.values.sortedBy { it.createdAt } }
 
@@ -137,7 +156,12 @@ class RecordingUploads(
 
     suspend fun awaitNoUnfinishedJobs() {
         if (jobs.all { it.isFinished }) return
-        events.first { jobs.all { it.isFinished } }
+        revision.first { jobs.all { it.isFinished } }
+    }
+
+    private fun send(event: RecordingUploadEvent) {
+        shared.tryEmit(event)
+        revision.update { it + 1 }
     }
 
     suspend fun resumeAll() {
@@ -252,9 +276,7 @@ class RecordingUploads(
                     return@launch
                 }
                 persistNow(job.id)
-                channel.trySend(
-                    RecordingUploadEvent.Created(job.id, capId.rawValue, created.shareUrl)
-                )
+                send(RecordingUploadEvent.Created(job.id, capId.rawValue, created.shareUrl))
                 pump(job.id)
             } catch (exception: CapApiException) {
                 release(job.id, "create")
@@ -394,7 +416,7 @@ class RecordingUploads(
                 transfer?.cancel()
                 if (done == null) return@launch
                 synchronized(persistLock) { File(root, jobId).deleteRecursively() }
-                channel.trySend(
+                send(
                     RecordingUploadEvent.Completed(done.copy(phase = RecordingJob.Phase.COMPLETED))
                 )
             } catch (exception: CapApiException) {
@@ -441,7 +463,7 @@ class RecordingUploads(
                 }
             }
         persistNow(jobId)
-        channel.trySend(RecordingUploadEvent.Failed(failed, message))
+        send(RecordingUploadEvent.Failed(failed, message))
     }
 
     private fun update(jobId: String, change: (RecordingJob) -> RecordingJob) {
@@ -479,7 +501,7 @@ class RecordingUploads(
                 RecordingUploadEvent.Progress(jobId, next.uploadedBytes, next.totalBytes) to
                     (refused && finished.attempts >= MAX_SEGMENT_ATTEMPTS)
             }
-        channel.trySend(progress)
+        send(progress)
         schedulePersist(jobId)
         when {
             giveUp -> fail(jobId, "Storage kept refusing part of the recording. Try again later.")
