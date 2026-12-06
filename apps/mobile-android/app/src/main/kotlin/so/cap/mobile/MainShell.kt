@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,8 +26,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,8 +38,14 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import kotlinx.serialization.Serializable
-import so.cap.mobile.app.ToastCenter
+import so.cap.mobile.app.LibraryScope
+import so.cap.mobile.app.SessionModel
+import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.ToastHost
+import so.cap.mobile.features.home.AddAction
+import so.cap.mobile.features.home.FolderScreen
+import so.cap.mobile.features.home.HomeScreen
+import so.cap.mobile.features.home.OpenLinkSheet
 
 enum class AppTab(@StringRes val title: Int, @DrawableRes val icon: Int) {
     Caps(R.string.tab_caps, R.drawable.ic_video_library),
@@ -52,15 +57,19 @@ enum class AppTab(@StringRes val title: Int, @DrawableRes val icon: Int) {
 sealed interface Route : NavKey {
     @Serializable data object Caps : Route
 
+    @Serializable data class Cap(val id: String) : Route
+
+    @Serializable data class Folder(val id: String, val name: String, val spaceId: String?) : Route
+
+    @Serializable data class Pending(val action: AddAction) : Route
+
     @Serializable data object Analytics : Route
 
     @Serializable data object Settings : Route
 }
 
 @Composable
-fun MainShell(settings: @Composable () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val toasts = remember(scope) { ToastCenter(scope) }
+fun MainShell(session: SessionModel, settings: @Composable () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(AppTab.Caps) }
     var recorderOpen by rememberSaveable { mutableStateOf(false) }
     val capsStack = rememberNavBackStack(Route.Caps)
@@ -72,6 +81,24 @@ fun MainShell(settings: @Composable () -> Unit) {
             AppTab.Analytics -> analyticsStack
             AppTab.Settings -> settingsStack
         }
+
+    var linkSheetOpen by rememberSaveable { mutableStateOf(false) }
+    val add: (AddAction) -> Unit = { action ->
+        when (action) {
+            AddAction.Record -> recorderOpen = true
+            AddAction.OpenLink -> linkSheetOpen = true
+            else -> capsStack.add(Route.Pending(action))
+        }
+    }
+    if (linkSheetOpen) {
+        OpenLinkSheet(
+            onOpen = { id ->
+                linkSheetOpen = false
+                capsStack.add(Route.Cap(id.rawValue))
+            },
+            onCancel = { linkSheetOpen = false },
+        )
+    }
 
     BackHandler(enabled = tab != AppTab.Caps && backStack.size == 1) { tab = AppTab.Caps }
 
@@ -109,13 +136,63 @@ fun MainShell(settings: @Composable () -> Unit) {
                 onBack = { backStack.removeLastOrNull() },
                 entryProvider =
                     entryProvider {
-                        entry<Route.Caps> { PlaceholderPage(R.string.tab_caps) }
+                        entry<Route.Caps> {
+                            HomeScreen(
+                                session = session,
+                                onOpenFolder = { folder, scope ->
+                                    if (capsStack.lastOrNull() == Route.Caps) {
+                                        capsStack.add(
+                                            Route.Folder(folder.id, folder.name, scope.spaceId)
+                                        )
+                                    }
+                                },
+                                onOpenCap = { id ->
+                                    if (capsStack.lastOrNull() == Route.Caps) {
+                                        capsStack.add(Route.Cap(id.rawValue))
+                                    }
+                                },
+                                onAdd = add,
+                            )
+                        }
+                        entry<Route.Folder> { route ->
+                            FolderScreen(
+                                session = session,
+                                folderId = route.id,
+                                name = route.name,
+                                scope =
+                                    route.spaceId?.let(LibraryScope::Space)
+                                        ?: LibraryScope.Personal,
+                                onBack = { capsStack.removeLastOrNull() },
+                                onOpenCap = { id ->
+                                    if (capsStack.lastOrNull() == route) {
+                                        capsStack.add(Route.Cap(id.rawValue))
+                                    }
+                                },
+                                onAdd = add,
+                            )
+                        }
+                        entry<Route.Cap> { route ->
+                            BackPlaceholder(
+                                title = stringResource(R.string.cap_placeholder_title),
+                                body = route.id,
+                                onBack = { capsStack.removeLastOrNull() },
+                            )
+                        }
+                        entry<Route.Pending> { route ->
+                            BackPlaceholder(
+                                title = stringResource(route.action.label),
+                                body = null,
+                                onBack = { capsStack.removeLastOrNull() },
+                            )
+                        }
                         entry<Route.Analytics> { PlaceholderPage(R.string.tab_analytics) }
                         entry<Route.Settings> { settings() }
                     },
             )
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { ToastHost(toasts) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            ToastHost(session.toasts)
+        }
         AnimatedVisibility(
             visible = recorderOpen,
             enter = slideInVertically { it },
@@ -155,6 +232,27 @@ private fun tabColors() =
 private fun PlaceholderPage(@StringRes title: Int) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box { TopAppBar(title = { Text(stringResource(title)) }) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BackPlaceholder(title: String, body: String?, onBack: () -> Unit) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column {
+            TopAppBar(
+                title = { Text(title) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            painterResource(R.drawable.ic_arrow_back),
+                            contentDescription = stringResource(R.string.navigate_back),
+                        )
+                    }
+                },
+            )
+            if (body != null) Text(text = body, modifier = Modifier.padding(CapTheme.spacing))
+        }
     }
 }
 
