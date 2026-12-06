@@ -33,12 +33,14 @@ import androidx.core.net.toUri
 import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import so.cap.kit.AuthCallback
 import so.cap.mobile.app.AppModel
 import so.cap.mobile.app.AppVersion
@@ -58,6 +60,7 @@ import so.cap.mobile.features.cap.LocalPictureInPicture
 import so.cap.mobile.features.cap.PictureInPicture
 import so.cap.mobile.features.cap.PictureInPictureContent
 import so.cap.mobile.features.cap.PictureInPictureParamsEffect
+import so.cap.mobile.services.RecordingUploadWorker
 
 class MainActivity : ComponentActivity() {
     private val services
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
                     MutableCreationExtras(this)
                         .apply { set(DEFAULT_ARGS_KEY, Bundle.EMPTY) }
                         .createSavedStateHandle(),
+                    discardUnfinishedRecordings = services::discardUnfinishedRecordings,
                 )
             }
         }
@@ -136,6 +140,9 @@ class MainActivity : ComponentActivity() {
             )
         }
         if (savedInstanceState == null) intent?.dataString?.let(model::open)
+        lifecycleScope.launch(Dispatchers.IO) {
+            RecordingUploadWorker.enqueueIfUnfinished(applicationContext, services.recordingUploads)
+        }
         setContent {
             CompositionLocalProvider(
                 LocalImageLoader provides services.images,
