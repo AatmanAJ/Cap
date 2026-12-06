@@ -1,7 +1,9 @@
 package so.cap.mobile
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -23,12 +25,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.core.net.toUri
 import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.Lifecycle
@@ -37,15 +42,19 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import so.cap.kit.AuthCallback
+import so.cap.kit.DeepLink
 import so.cap.mobile.app.AppModel
 import so.cap.mobile.app.AppVersion
 import so.cap.mobile.app.Appearance
+import so.cap.mobile.app.CapturePreferences
 import so.cap.mobile.app.Phase
+import so.cap.mobile.app.RecorderSurfaceCenter
 import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.app.SessionModel
@@ -164,6 +173,7 @@ class MainActivity : ComponentActivity() {
                         }
                 ) {
                     PictureInPictureParamsEffect(pictureInPicture)
+                    OrientationPolicy(this)
                     Box(Modifier.fillMaxSize()) {
                         Root(
                             model,
@@ -171,6 +181,8 @@ class MainActivity : ComponentActivity() {
                             capModels,
                             services.uploadCenter,
                             services.recordingCoordinator,
+                            services.capture,
+                            services.recorderSurfaces,
                             services.version,
                             services.settings,
                             services.firstRun,
@@ -197,7 +209,18 @@ class MainActivity : ComponentActivity() {
         if (intent.component?.className == STOP_SCREEN_RECORDING) {
             ScreenRecordingService.stop(this)
         }
-        intent.dataString?.let(model::open)
+        intent.dataString?.let { url ->
+            val link = DeepLink.parse(url)
+            // Any app can fire this public link, so only the explicit non-exported component
+            // above is trusted to stop a recording.
+            if (link is DeepLink.OpenRecorder) {
+                val token = intent.getStringExtra(RecorderSurfaceCenter.EXTRA_START_TOKEN)
+                val trusted = services.recorderSurfaces.claimStart(token, link.mode)
+                model.openRecorder(link.copy(start = trusted))
+            } else {
+                model.open(url)
+            }
+        }
     }
 
     // A browser without Auth Tab returns through the cap://auth intent filter, and the platform
@@ -248,12 +271,33 @@ class MainActivity : ComponentActivity() {
 private const val PHASE_FADE_MILLIS = 300
 
 @Composable
+private fun OrientationPolicy(activity: Activity) {
+    val size = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current.density
+    val rotates = allowsRotation(size.width / density, size.height / density)
+    LaunchedEffect(activity, rotates) {
+        activity.requestedOrientation =
+            if (rotates) {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+    }
+}
+
+internal fun allowsRotation(widthDp: Float, heightDp: Float): Boolean =
+    maxOf(widthDp, heightDp) >= WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND &&
+        minOf(widthDp, heightDp) >= WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND
+
+@Composable
 private fun Root(
     model: AppModel,
     sessions: SessionHolder,
     capModels: CapDetailModels,
     uploads: UploadCenter,
     recordings: RecordingCoordinator,
+    capture: CapturePreferences,
+    surfaces: RecorderSurfaceCenter,
     version: AppVersion,
     settings: so.cap.mobile.app.SettingsPreferences,
     firstRun: so.cap.mobile.app.FirstRunPreferences,
@@ -286,6 +330,10 @@ private fun Root(
                                 recordings = recordings,
                                 shareLink = model.pendingShareLink,
                                 onShareLinkOpened = { model.pendingShareLink = null },
+                                recorderLaunch = model.pendingRecorderLaunch,
+                                onRecorderLaunchOpened = { model.pendingRecorderLaunch = null },
+                                capture = capture,
+                                surfaces = surfaces,
                                 version = version,
                                 settings = settings,
                                 firstRun = firstRun,

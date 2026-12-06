@@ -124,9 +124,7 @@ class LibraryTest {
             sessions = ViewModelProvider(it)[SessionHolder::class.java]
             keyboard = KeyboardSettled(it)
         }
-        compose.registerIdlingResource(loaded)
         compose.registerIdlingResource(keyboard)
-        compose.waitForIdle()
         scenario.onActivity { activity ->
             val toasts = sessions.session?.toasts ?: return@onActivity
             activity.lifecycleScope.launch {
@@ -134,6 +132,8 @@ class LibraryTest {
             }
         }
         compose.onNode(hasContentDescription("Open the library")).performClick()
+        compose.registerIdlingResource(loaded)
+        compose.waitForIdle()
     }
 
     private fun await(signal: () -> Boolean) {

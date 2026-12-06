@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -88,6 +89,7 @@ fun LibraryContent(
     }
     val caps = library.caps
     val rows = remember(caps) { caps.mapNotNull { cap -> CapId.parse(cap.id)?.let { it to cap } } }
+    val selection = LocalCapSelection.current
     val status = library.status
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -144,7 +146,7 @@ fun LibraryContent(
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("library"),
                 state = listState,
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
@@ -211,7 +213,11 @@ fun LibraryContent(
                             CapRow(
                                 cap = cap,
                                 userId = session.credentials.userId,
-                                onClick = { onOpenCap(id) },
+                                isSelected = selection?.selected == cap.id,
+                                onClick = {
+                                    if (selection == null) onOpenCap(id)
+                                    else selection.select(cap.id)
+                                },
                                 onAction = { action ->
                                     when (action) {
                                         CapAction.CopyLink ->
