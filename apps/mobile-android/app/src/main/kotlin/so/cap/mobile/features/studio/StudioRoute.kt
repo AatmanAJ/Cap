@@ -143,26 +143,26 @@ private fun StudioSession(
     }
     val suggest = { model.suggestZooms(find) }
     LaunchedEffect(Unit) { model.suggestZoomsOnOpen(find) }
-    val exports = remember { StudioExportModel(model) }
+    val exports = remember { StudioExportModel(model) { saveToMovies(context, it) } }
     DisposableEffect(exports) {
         onDispose { exports.cancel() }
     }
     val beginExport = {
-        exports.start {
-            val out = projects.export(model.project)
-            startStudioExport(
+        exports.start { aspects ->
+            val project = model.project
+            startStudioBatch(
                 context,
-                model.project,
+                project,
                 projects.screen(initial.id),
                 camera,
                 exports.quality,
                 exports.motionBlur,
-                out,
+                aspects.map { StudioBatchItem(it, projects.export(project, it)) },
                 scope,
                 onProgress = exports::progressed,
                 onFinished = { result ->
                     when (result) {
-                        is StudioExportResult.Failed -> {
+                        is StudioBatchResult.Failed -> {
                             exports.failed()
                             toasts.show(
                                 resources.getString(result.message),
@@ -170,14 +170,49 @@ private fun StudioSession(
                                 Toast.Style.Error,
                             )
                         }
-                        is StudioExportResult.Done -> exports.finished(result.file)
+                        is StudioBatchResult.Done -> exports.finished(result.files)
                     }
                 },
             )
         }
     }
+    val saveExports: (List<File>) -> Unit = { toSave ->
+        scope.launch {
+            val saved = exports.save(toSave) ?: return@launch
+            when {
+                saved.count == saved.total ->
+                    toasts.show(resources.getString(R.string.export_saved))
+                saved.total == 1 ->
+                    toasts.show(
+                        resources.getString(R.string.export_save_failed),
+                        R.drawable.ic_warning,
+                        Toast.Style.Error,
+                    )
+                else ->
+                    toasts.show(
+                        resources.getQuantityString(
+                            R.plurals.export_saved_some,
+                            saved.total,
+                            saved.count,
+                            saved.total,
+                        ),
+                        R.drawable.ic_warning,
+                        Toast.Style.Error,
+                    )
+            }
+        }
+    }
     val deliverExport: (ExportAction) -> Unit = { action ->
-        exports.file?.let { deliver(context, action, it, uploads, toasts, scope) }
+        val files = exports.files
+        when (action) {
+            ExportAction.UPLOAD ->
+                files.singleOrNull()?.let {
+                    deliver(context, action, it, uploads, toasts, scope)
+                }
+            ExportAction.SHARE -> if (files.isNotEmpty()) share(context, files)
+            ExportAction.SAVE ->
+                saveExports(if (exports.unsaved.isEmpty()) files else exports.unsaved)
+        }
     }
     StudioEditorScreen(
         model = model,
@@ -271,6 +306,21 @@ private fun deliver(
             }
     }
 }
+
+private fun share(context: Context, files: List<File>) {
+    val uris = files.map { FileProvider.getUriForFile(context, context.packageName + ".files", it) }
+    context.startActivity(
+        Intent.createChooser(shareIntent(uris), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+}
+
+fun shareIntent(uris: List<Uri>): Intent =
+    (if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+        else
+            Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)))
+        .setType("video/mp4")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
 private fun saveToMovies(context: Context, file: File): Boolean {
     val resolver = context.contentResolver
