@@ -12,6 +12,8 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
+import android.view.Surface
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasContentDescription
@@ -53,8 +55,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import so.cap.kit.BackgroundConfiguration
 import so.cap.kit.BackgroundSource
+import so.cap.kit.DeviceFinish
+import so.cap.kit.DeviceFrames
+import so.cap.kit.DeviceStyle
 import so.cap.kit.EditRange
 import so.cap.kit.Rgb
+import so.cap.kit.StatusBars
 import so.cap.kit.StudioLayout
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioRecording
@@ -458,6 +464,111 @@ class StudioTest {
     }
 
     @Test
+    fun anExportWithAPhoneFrameDrawsTheBezelTheCameraHoleAndEachStretchsOwnCleanBar() {
+        val recorded = record()
+        scenario.close()
+        val captured = recorded.recording.insets.first()
+        assertEquals(0.0, captured.start, 0.0)
+        assertTrue(captured.insets.statusBar > 0)
+        assertNotNull(captured.barColor)
+        val green = Rgb(0, 255, 0)
+        val blue = Rgb(0, 0, 255)
+        val framed =
+            recorded.copy(
+                recording =
+                    recorded.recording.copy(
+                        insets =
+                            listOf(
+                                captured.copy(barColor = green),
+                                captured.copy(start = SECOND_STRETCH, barColor = blue),
+                            )
+                    ),
+                background =
+                    BackgroundConfiguration(
+                        source = BackgroundSource.Color(Rgb(255, 0, 0)),
+                        padding = 20.0,
+                        shadow = 0.0,
+                        device =
+                            DeviceStyle(
+                                frame = true,
+                                finish = DeviceFinish.DARK,
+                                punchHole = true,
+                                cleanStatusBar = true,
+                            ),
+                    ),
+                camera = recorded.camera.copy(hide = true),
+            )
+
+        val file = export(framed, "framed.mp4")
+
+        val (width, height) =
+            StudioLayout.exportSize(
+                StudioLayout.baseSize(framed),
+                ExportQuality.HD.longEdge,
+                ExportQuality.HD.shortEdge,
+            )
+        val layout = StudioLayout.frame(framed, StudioSize(width.toDouble(), height.toDouble()))
+        val body = checkNotNull(layout.device).body
+        val screen = layout.display
+        val retriever = MediaMetadataRetriever()
+        retriever.setDataSource(file.path)
+        val first = frame(retriever, 0.5)
+        val second = frame(retriever, SECOND_STRETCH + 1.0)
+        retriever.release()
+        val middle = (screen.y + screen.height / 2).toInt()
+        val bezel = first.getPixel(((body.x + screen.x) / 2).toInt(), middle)
+        assertTrue(
+            Integer.toHexString(bezel),
+            listOf(bezel shr 16, bezel shr 8, bezel).all { (it and 0xFF) < 70 },
+        )
+        assertTrue(isRed(first.getPixel((body.x - 6).toInt(), middle)))
+        val track = framed.recording.screen
+        val statusBar =
+            checkNotNull(StatusBars.geometry(captured.insets, track))
+                .placed(screen.width / track.width, screen.x, screen.y)
+        val bar = StatusBars.layout(statusBar)
+        val hole = DeviceFrames.punchHole(screen, statusBar)
+        val time = checkNotNull(bar.time)
+        val gapX = ((time.right + hole.x - hole.radius) / 2).toInt()
+        val gapY = (bar.bar.y + bar.bar.height / 2).toInt()
+        assertTrue(time.right < hole.x - hole.radius)
+        assertColour(green, first.getPixel(gapX, gapY))
+        assertColour(blue, second.getPixel(gapX, gapY))
+        assertColour(Rgb(0, 0, 0), first.getPixel(hole.x.toInt(), hole.y.toInt()))
+    }
+
+    @Test
+    fun turningThePhoneMidRecordingStartsAStretchWithItsOwnInsets() {
+        val project = record(turn = true)
+        val spans = project.recording.insets
+        spans.forEach { Log.i("CapRotation", it.toString()) }
+        assertTrue(spans.toString(), spans.size >= 3)
+        val upright = spans.first()
+        val turned = spans.first { it.insets.width > it.insets.height }
+        assertTrue(spans.toString(), spans.last().insets.height > spans.last().insets.width)
+        assertTrue(upright.toString(), upright.insets.height > upright.insets.width)
+        assertTrue(turned.toString(), turned.insets.width > turned.insets.height)
+        assertTrue(turned.toString(), turned.start > 0 && turned.start < project.recording.duration)
+        assertTrue(upright.insets.statusBar > 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            assertTrue(turned.toString(), turned.insets.statusBar > 0)
+            assertNotNull(turned.barColor)
+        } else {
+            assertEquals(0, turned.insets.statusBar)
+        }
+    }
+
+    @Test
+    fun aRecordingCutOffAfterATurnKeepsTheTurnedStretch() {
+        var cutOff: StudioProject? = null
+        val project = record(turn = true) { id -> cutOff = app.services.studioProjects.draft(id) }
+        val recovered = checkNotNull(cutOff).recording.insets.map { it.copy(barColor = null) }
+        val saved = project.recording.insets.map { it.copy(barColor = null) }
+        assertTrue(recovered.toString(), recovered.any { it.insets.width > it.insets.height })
+        assertEquals(saved.take(recovered.size), recovered)
+    }
+
+    @Test
     fun theCameraStillAnExportHoldsIsRemovedWithTheProjects() {
         val project = record()
         scenario.close()
@@ -713,12 +824,30 @@ class StudioTest {
         assertEquals(1.0, kept, 0.05)
     }
 
-    private fun record(): StudioProject {
+    private fun record(turn: Boolean = false, beforeStop: (String) -> Unit = {}): StudioProject {
         compose.onNode(hasContentDescription("Start recording")).performClick()
         acceptCaptureConsent()
         awaitRecording()
         val recording = checkNotNull(app.services.studioProjects.directory("").listFiles()).single()
+        fun segments(track: String) =
+            File(recording, "$track-segments").list().orEmpty().count { it.endsWith(".m4s") }
         awaitSegments(recording, screen = 3, camera = 1)
+        if (turn) {
+            val tests = InstrumentationRegistry.getInstrumentation().context
+            app.startActivity(
+                Intent()
+                    .setClassName(tests.packageName, TurnedActivity::class.java.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            compose.waitUntil(WAIT_MILLIS) { device.displayRotation % 2 == 1 }
+            val turnedAt = segments("screen")
+            compose.waitUntil(WAIT_MILLIS) { segments("screen") >= turnedAt + 2 }
+            device.pressBack()
+            compose.waitUntil(WAIT_MILLIS) { device.displayRotation == Surface.ROTATION_0 }
+            val backAt = segments("screen")
+            compose.waitUntil(WAIT_MILLIS) { segments("screen") >= backAt + 1 }
+        }
+        beforeStop(recording.name)
         compose.onNode(hasContentDescription("Stop recording")).performClick()
         compose.waitUntil(SAVE_MILLIS) {
             compose.onAllNodes(hasTestTag("studio-export")).fetchSemanticsNodes().isNotEmpty()
@@ -917,15 +1046,16 @@ class StudioTest {
     private companion object {
         const val WAIT_MILLIS = 10_000L
         const val SAVE_MILLIS = 20_000L
+        const val SECOND_STRETCH = 1.5
         const val EXPORT_MILLIS = 120_000L
         const val CHOICE_MILLIS = 3_000L
         const val METADATA_WIDTH = MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
         const val METADATA_HEIGHT = MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT
         const val AUDIO_SLACK = 0.15
         const val ZOOM_START = 0.5
+        const val MAX_FRAME_GAP_US = 100_000L
         const val MIN_RAMP_FRAMES = 3
         const val HELD_AFTER = 0.3
-        const val MAX_FRAME_GAP_US = 100_000L
         const val CAMERA_LAG = 0.04
         const val CAMERA_HINT =
             "If the emulator camera stopped delivering frames, cold-boot the emulator."

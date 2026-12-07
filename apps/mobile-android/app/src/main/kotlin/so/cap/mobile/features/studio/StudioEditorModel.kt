@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import so.cap.kit.EditTimeline
+import so.cap.kit.InsetSpan
 import so.cap.kit.StudioLayout
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioZoom
@@ -31,6 +32,7 @@ class StudioEditorModel(
         BACKGROUND,
         CAMERA,
         ZOOM,
+        FRAME,
     }
 
     sealed interface ZoomAnalysis {
@@ -102,6 +104,9 @@ class StudioEditorModel(
 
     val zoom: StudioZoom
         get() = StudioLayout.zoom(project.zoomSegments, outputTime)
+
+    val insets: InsetSpan?
+        get() = project.insetsAt(outputTime)
 
     val canUndo: Boolean
         get() = history.canUndo

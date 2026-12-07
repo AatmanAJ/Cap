@@ -227,7 +227,7 @@ fun importScreenshot(
         }
     return try {
         projects
-            .create(bitmap.width, bitmap.height, session) {
+            .create(bitmap.width, bitmap.height, session = session) {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
             .id

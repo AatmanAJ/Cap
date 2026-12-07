@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.view.Surface
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,6 +53,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -61,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -97,8 +100,10 @@ import so.cap.mobile.features.permissions.RuntimePermissionPrimeSheet
 import so.cap.mobile.features.permissions.granted
 import so.cap.mobile.features.permissions.rememberRuntimePermissionRequester
 import so.cap.mobile.features.screenshot.importScreenshot
+import so.cap.mobile.services.AppStatusBar
 import so.cap.mobile.services.RecorderSurfaceAvailability
 import so.cap.mobile.services.ScreenCaptureConsent
+import so.cap.mobile.services.ScreenInsetsProbe
 import so.cap.mobile.services.ScreenRecordingService
 import so.cap.mobile.services.ScreenRecordingState
 import so.cap.mobile.services.ScreenshotService
@@ -175,6 +180,15 @@ fun RecordScreen(
     var overlayInSettings by rememberSaveable { mutableStateOf(false) }
     var overlaySheet by rememberSaveable { mutableStateOf(false) }
     val studio by StudioRecordingService.current.collectAsState()
+    val view = LocalView.current
+    val statusBar = {
+        AppStatusBar(
+            ViewCompat.getRootWindowInsets(view)
+                ?.getInsets(WindowInsetsCompat.Type.statusBars())
+                ?.top ?: 0,
+            ScreenInsetsProbe.isTurned(view.display?.rotation ?: Surface.ROTATION_0),
+        )
+    }
     var cameraGranted by remember { mutableStateOf(RuntimeAppPermission.Camera.granted(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         cameraGranted = RuntimeAppPermission.Camera.granted(context)
@@ -193,6 +207,7 @@ fun RecordScreen(
                     granted,
                     studioCamera,
                     studioMicrophone,
+                    statusBar(),
                     overlay = withOverlay,
                     quality = defaults.quality,
                     framesPerSecond = defaults.framesPerSecond,
@@ -412,6 +427,7 @@ fun RecordScreen(
                     context,
                     granted,
                     screenshotDelay.seconds,
+                    statusBar(),
                 )
                 activity?.moveTaskToBack(true)
             }
