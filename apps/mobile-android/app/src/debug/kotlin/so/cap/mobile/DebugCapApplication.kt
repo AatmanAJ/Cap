@@ -21,6 +21,8 @@ class DebugCapApplication :
     Application.ActivityLifecycleCallbacks,
     StudioWriterFactory,
     RuntimePermissionControl {
+    @Volatile override var overlayFoldMillis: Long? = super.overlayFoldMillis
+
     @Volatile var deniedRuntimePermissions = emptySet<RuntimeAppPermission>()
 
     override fun permissionDenied(permission: RuntimeAppPermission): Boolean =

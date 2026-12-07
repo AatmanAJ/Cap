@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -940,15 +941,12 @@ private fun MicrophoneButton(
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
+    val label = stringResource(R.string.recorder_microphone)
     Box(
         modifier
             .size(52.dp)
-            .clickable(
-                role = Role.Switch,
-                onClickLabel = stringResource(R.string.recorder_microphone),
-                onClick = onClick,
-            )
-            .semantics { contentDescription = "Microphone" },
+            .toggleable(value = on, role = Role.Switch, onValueChange = { onClick() })
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Icon(

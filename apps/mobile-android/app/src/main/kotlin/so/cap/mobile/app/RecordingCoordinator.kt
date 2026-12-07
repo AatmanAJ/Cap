@@ -15,6 +15,7 @@ import so.cap.kit.RecordingJob
 import so.cap.kit.RecordingUploadEvent
 import so.cap.kit.RecordingUploads
 import so.cap.mobile.R
+import so.cap.mobile.features.record.CaptureMode
 import so.cap.mobile.features.record.RecordModel
 
 sealed interface RecentStatus {
@@ -56,6 +57,7 @@ class RecordingCoordinator(
 
     var activeModel: RecordModel? = null
     var isRecorderVisible = false
+    var pendingOverlayMode: CaptureMode? by mutableStateOf(null)
 
     var recent: List<RecentRecording> by mutableStateOf(emptyList())
         private set

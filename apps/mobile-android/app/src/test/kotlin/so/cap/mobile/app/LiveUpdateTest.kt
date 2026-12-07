@@ -137,6 +137,10 @@ class LiveUpdateTest {
             "Paused. Nothing is being recorded.",
             RecordingCopy.detail(stopping = false, paused = true),
         )
+        assertEquals(
+            "Paused. Nothing is being recorded.",
+            RecordingCopy.detail(stopping = false, studio = true, paused = true),
+        )
         assertEquals("Saving your recording", RecordingCopy.detail(stopping = true, paused = true))
     }
 
