@@ -163,7 +163,7 @@ fun MainShell(
     LaunchedEffect(studioRecording) {
         val saved = studioRecording as? StudioRecordingState.Saved ?: return@LaunchedEffect
         StudioRecordingService.opened(saved.projectId)
-        if (backStack.lastOrNull() != Route.Studio(saved.projectId)) {
+        if ((backStack.lastOrNull() as? Route.Studio)?.id != saved.projectId) {
             backStack.add(Route.Studio(saved.projectId))
         }
     }
