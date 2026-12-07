@@ -24,10 +24,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -35,10 +37,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import okhttp3.OkHttpClient
 import so.cap.kit.CapEditState
 import so.cap.kit.CapId
 import so.cap.kit.DeepLink
@@ -51,6 +58,7 @@ import so.cap.mobile.app.RecorderSurfaceCenter
 import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.SettingsPreferences
+import so.cap.mobile.app.StudioProjects
 import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.app.UploadSource
 import so.cap.mobile.designsystem.CapTheme
@@ -85,6 +93,10 @@ import so.cap.mobile.features.settings.ProfileScreen
 import so.cap.mobile.features.settings.RecordingDefaultsScreen
 import so.cap.mobile.features.settings.SettingsDestination
 import so.cap.mobile.features.settings.SettingsScreen
+import so.cap.mobile.features.studio.StudioRoute
+import so.cap.mobile.services.StudioAssembly
+import so.cap.mobile.services.StudioRecordingService
+import so.cap.mobile.services.StudioRecordingState
 
 @Serializable
 sealed interface Route : NavKey {
@@ -95,6 +107,8 @@ sealed interface Route : NavKey {
     @Serializable
     data class Cap(val id: String, val startTime: Double? = null, val commentId: String? = null) :
         Route
+
+    @Serializable data class Studio(val id: String) : Route
 
     @Serializable data class Folder(val id: String, val name: String, val spaceId: String?) : Route
 
@@ -130,12 +144,30 @@ fun MainShell(
     firstRun: FirstRunPreferences,
     signingOut: Boolean,
     onSignOut: () -> Unit,
+    studioProjects: StudioProjects,
+    mediaClient: OkHttpClient,
 ) {
     var recorderFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     var recorderLaunchRequest by remember {
         mutableStateOf<DeepLink.OpenRecorder?>(null, policy = referentialEqualityPolicy())
     }
     val backStack = rememberNavBackStack(Route.Main)
+    val studioRecording by StudioRecordingService.current.collectAsState()
+    LaunchedEffect(studioRecording) {
+        val saved = studioRecording as? StudioRecordingState.Saved ?: return@LaunchedEffect
+        StudioRecordingService.opened(saved.projectId)
+        if (backStack.lastOrNull() != Route.Studio(saved.projectId)) {
+            backStack.add(Route.Studio(saved.projectId))
+        }
+    }
+    val scope = rememberCoroutineScope()
+    LifecycleStartEffect(studioProjects) {
+        scope.launch {
+            withContext(Dispatchers.IO) { StudioAssembly.finishUnfinished(studioProjects) }
+                ?.let { StudioRecordingService.finished(it.id) }
+        }
+        onStopOrDispose {}
+    }
 
     LaunchedEffect(uploads, session) { uploads.attach(session) }
 
@@ -265,7 +297,9 @@ fun MainShell(
                                 if (recorderLaunchRequest === handled) recorderLaunchRequest = null
                             },
                             capture = capture,
+                            studioProjects = studioProjects,
                             surfaces = surfaces,
+                            current = backStack.lastOrNull() == Route.Main,
                             onOpenSettings = {
                                 if (backStack.lastOrNull() == Route.Main) {
                                     recorderFolderId = null
@@ -279,7 +313,8 @@ fun MainShell(
                                     backStack.add(Route.Caps)
                                 }
                             },
-                            onOpenCap = { id -> backStack.add(Route.Cap(id)) },
+                            onOpenStudio = { id -> backStack.add(Route.Studio(id)) },
+                            onOpenCap = { id -> backStack.openCap(Route.Cap(id), largeWindow) },
                         )
                     }
                     entry<Route.Caps> {
@@ -341,6 +376,16 @@ fun MainShell(
                             onAnalytics = { cap ->
                                 backStack.add(Route.CapAnalytics(cap.id, cap.title))
                             },
+                        )
+                    }
+                    entry<Route.Studio> { route ->
+                        StudioRoute(
+                            projectId = route.id,
+                            projects = studioProjects,
+                            client = mediaClient,
+                            uploads = uploads,
+                            toasts = session.toasts,
+                            onClose = { backStack.remove(route) },
                         )
                     }
                     entry<Route.Edit> { route ->

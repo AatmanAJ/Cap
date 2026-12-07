@@ -16,6 +16,7 @@ import so.cap.kit.CapId
 import so.cap.mobile.MainActivity
 import so.cap.mobile.R
 import so.cap.mobile.services.ScreenRecordingService
+import so.cap.mobile.services.StudioRecordingService
 import so.cap.mobile.services.UploadActions
 
 fun preparingTag(capId: String) = "preparing-$capId"
@@ -44,6 +45,7 @@ class Notifications(private val context: Context) {
         startedAtMillis: Long,
         withCamera: Boolean,
         stopping: Boolean,
+        studio: Boolean = false,
         paused: Boolean = false,
     ): Notification =
         builder(
@@ -60,7 +62,7 @@ class Notifications(private val context: Context) {
                 )
             )
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentText(RecordingCopy.detail(stopping, paused))
+            .setContentText(RecordingCopy.detail(stopping, studio, paused))
             .setOngoing(true)
             .setGroup(RECORDING)
             .setShowWhen(!paused)
@@ -75,7 +77,9 @@ class Notifications(private val context: Context) {
                                     if (paused) R.drawable.ic_play_arrow else R.drawable.ic_pause,
                                 ),
                                 if (paused) "Resume" else "Pause",
-                                ScreenRecordingService.togglePauseFromNotification(context),
+                                if (studio)
+                                    StudioRecordingService.togglePauseFromNotification(context)
+                                else ScreenRecordingService.togglePauseFromNotification(context),
                             )
                             .build()
                     )
@@ -86,7 +90,8 @@ class Notifications(private val context: Context) {
                                     R.drawable.ic_radio_button_checked,
                                 ),
                                 "Stop",
-                                ScreenRecordingService.stopFromNotification(context),
+                                if (studio) StudioRecordingService.stopFromNotification(context)
+                                else ScreenRecordingService.stopFromNotification(context),
                             )
                             .build()
                     )
@@ -121,6 +126,23 @@ class Notifications(private val context: Context) {
             .setSmallIcon(R.drawable.ic_check_circle)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .build()
+
+    fun studioSaved(
+        detail: String = context.getString(R.string.studio_recording_saved_detail)
+    ): Notification =
+        builder(RECORDING, context.getString(R.string.studio_recording_saved), null)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    context.packageManager.getLaunchIntentForPackage(context.packageName),
+                    PendingIntent.FLAG_IMMUTABLE,
+                )
+            )
+            .setSmallIcon(R.drawable.ic_check_circle)
+            .setContentText(detail)
             .setAutoCancel(true)
             .build()
 
