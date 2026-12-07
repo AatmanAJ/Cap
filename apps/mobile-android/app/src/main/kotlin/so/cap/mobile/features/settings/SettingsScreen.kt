@@ -91,6 +91,7 @@ enum class SettingsDestination {
     Organization,
     OrganizationSettings,
     Notifications,
+    Captions,
     RecordingDefaults,
     Analytics,
     DeleteAccount,
@@ -107,6 +108,7 @@ fun SettingsScreen(
     onClose: () -> Unit,
     onOpenFolders: () -> Unit,
     onImportLoom: () -> Unit,
+    extraSections: @Composable ColumnScope.() -> Unit = {},
 ) {
     val defaults by settings.recordingDefaults.collectAsState(initial = RecordingDefaults())
     val appearance by settings.appearance.collectAsState(initial = Appearance.System)
@@ -192,6 +194,8 @@ fun SettingsScreen(
                         bottomHairline = true,
                     )
                 }
+
+                extraSections()
 
                 SettingsDesignSection(stringResource(R.string.settings_appearance)) {
                     AppearanceRow(
@@ -326,7 +330,7 @@ private fun SettingsOrganisationRow(session: SessionModel, onClick: () -> Unit) 
 }
 
 @Composable
-private fun SettingsDesignSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsDesignSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.padding(top = 28.dp)) {
         Text(
             text = title,
@@ -439,6 +443,7 @@ private fun KeptSettingsRows(
     onOpen: (SettingsDestination) -> Unit,
     onOpenFolders: () -> Unit,
     onImportLoom: () -> Unit,
+    extraSections: @Composable ColumnScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
     val environment = LocalCapEnvironment.current

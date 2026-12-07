@@ -29,6 +29,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -276,6 +277,21 @@ class SettingsTest {
         compose.onNode(hasText("Delete your Cap account?")).assertDoesNotExist()
         field.assertIsNotFocused()
         assertFalse(relay.requests.any { "account-deletion" in it })
+    }
+
+    @Test
+    fun theCaptionsWiFiOnlySwitchControlsMobileDataDownloads() {
+        launch()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
+
+        val wifiOnly = compose.onNode(hasContentDescription("Download on Wi-Fi only"))
+        wifiOnly.performScrollTo().assertIsOn()
+        wifiOnly.performClick()
+
+        await {
+            runBlocking { app.services.speechModels.preferences.mobileData.first() }
+        }
+        compose.onNode(hasContentDescription("Download on Wi-Fi only")).assertIsOff()
     }
 
     @Test

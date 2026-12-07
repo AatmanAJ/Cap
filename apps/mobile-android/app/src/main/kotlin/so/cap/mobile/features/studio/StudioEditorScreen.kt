@@ -85,6 +85,9 @@ fun StudioEditorScreen(
     export: StudioExportModel,
     exportContent: @Composable (Modifier) -> Unit,
     camera: (@Composable (Modifier) -> Unit)?,
+    overlay: (@Composable (Modifier) -> Unit)?,
+    captions: @Composable (Modifier) -> Unit,
+    cleanup: @Composable (Modifier) -> Unit,
     screen: @Composable (Modifier) -> Unit,
 ) {
     val exportOpen = export.isOpen
@@ -136,6 +139,7 @@ fun StudioEditorScreen(
                 width = layout.preview.width,
                 height = layout.preview.height,
                 camera = camera,
+                overlay = overlay,
                 screen = screen,
                 modifier = Modifier.align(Alignment.TopCenter).offset(y = layout.previewTop),
             )
@@ -195,7 +199,9 @@ fun StudioEditorScreen(
                         .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
                         .testTag("studio-panel")
                 ) {
-                    model.tool?.let { tool -> StudioPanel(model, tool, onSuggestZooms) }
+                    model.tool?.let { tool ->
+                        StudioPanel(model, tool, onSuggestZooms, captions, cleanup)
+                    }
                 }
             } else if (clipSelected) {
                 ClipActions(
@@ -368,6 +374,7 @@ private fun PreviewFrame(
     width: Dp,
     height: Dp,
     camera: (@Composable (Modifier) -> Unit)?,
+    overlay: (@Composable (Modifier) -> Unit)?,
     screen: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -406,6 +413,7 @@ private fun PreviewFrame(
                     },
                 highlightCamera = model.tool == StudioEditorModel.Tool.CAMERA,
                 camera = camera,
+                overlay = overlay,
                 insets = model.insets,
                 screen = screen,
             )
@@ -610,7 +618,13 @@ private fun StudioPanel(
     model: StudioEditorModel,
     tool: StudioEditorModel.Tool,
     onSuggestZooms: () -> Unit,
+    captions: @Composable (Modifier) -> Unit,
+    cleanup: @Composable (Modifier) -> Unit,
 ) {
+    if (tool == StudioEditorModel.Tool.CLEANUP) {
+        cleanup(Modifier.fillMaxWidth())
+        return
+    }
     CapPanelScaffold(title = toolLabel(tool), onDone = model::closePanel) {
         val project = model.shown
         when (tool) {
@@ -646,6 +660,8 @@ private fun StudioPanel(
                     modifier = Modifier.fillMaxWidth(),
                 )
             StudioEditorModel.Tool.REFRAME -> ReframePanel(model, Modifier.fillMaxWidth())
+            StudioEditorModel.Tool.CAPTIONS -> captions(Modifier.fillMaxWidth())
+            StudioEditorModel.Tool.CLEANUP -> Unit
         }
     }
 }
@@ -658,6 +674,8 @@ private fun toolLabel(tool: StudioEditorModel.Tool): String =
         StudioEditorModel.Tool.ZOOM -> stringResource(R.string.studio_tool_zoom)
         StudioEditorModel.Tool.FRAME -> stringResource(R.string.studio_tool_frame)
         StudioEditorModel.Tool.REFRAME -> stringResource(R.string.studio_tool_reframe)
+        StudioEditorModel.Tool.CAPTIONS -> stringResource(R.string.studio_tool_captions)
+        StudioEditorModel.Tool.CLEANUP -> stringResource(R.string.studio_tool_cleanup)
     }
 
 @DrawableRes
@@ -668,4 +686,6 @@ private fun toolIcon(tool: StudioEditorModel.Tool): Int =
         StudioEditorModel.Tool.ZOOM -> R.drawable.ic_studio_zoom
         StudioEditorModel.Tool.FRAME -> R.drawable.ic_studio_frame
         StudioEditorModel.Tool.REFRAME -> R.drawable.ic_studio_reframe
+        StudioEditorModel.Tool.CAPTIONS -> R.drawable.ic_studio_captions
+        StudioEditorModel.Tool.CLEANUP -> R.drawable.ic_studio_cleanup
     }

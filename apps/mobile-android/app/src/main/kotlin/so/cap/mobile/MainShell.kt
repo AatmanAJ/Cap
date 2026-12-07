@@ -59,6 +59,7 @@ import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.ScreenshotProjects
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.SettingsPreferences
+import so.cap.mobile.app.SpeechModels
 import so.cap.mobile.app.StudioProjects
 import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.app.UploadSource
@@ -87,6 +88,8 @@ import so.cap.mobile.features.permissions.rememberRuntimePermissionRequester
 import so.cap.mobile.features.record.AfterScreen
 import so.cap.mobile.features.record.RecordScreen
 import so.cap.mobile.features.screenshot.ScreenshotRoute
+import so.cap.mobile.features.settings.CaptionSettingsScreen
+import so.cap.mobile.features.settings.CaptionSettingsSummary
 import so.cap.mobile.features.settings.DeleteAccountScreen
 import so.cap.mobile.features.settings.NotificationSettingsScreen
 import so.cap.mobile.features.settings.OrganizationScreen
@@ -153,6 +156,7 @@ fun MainShell(
     studioProjects: StudioProjects,
     screenshotProjects: ScreenshotProjects,
     mediaClient: OkHttpClient,
+    speechModels: SpeechModels,
 ) {
     var recorderFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     var recorderLaunchRequest by remember {
@@ -402,6 +406,7 @@ fun MainShell(
                             client = mediaClient,
                             uploads = uploads,
                             toasts = session.toasts,
+                            speechModels = speechModels,
                             onClose = { backStack.remove(route) },
                         )
                     }
@@ -496,6 +501,11 @@ fun MainShell(
                                     backStack.add(Route.SettingsPage(destination))
                                 }
                             },
+                            extraSections = {
+                                CaptionSettingsSummary(speechModels) {
+                                    backStack.add(Route.SettingsPage(SettingsDestination.Captions))
+                                }
+                            },
                         )
                     }
                     entry<Route.SettingsPage> { route ->
@@ -534,6 +544,8 @@ fun MainShell(
                                 )
                             SettingsDestination.DeleteAccount ->
                                 DeleteAccountScreen(session, onSignOut) { back() }
+                            SettingsDestination.Captions ->
+                                CaptionSettingsScreen(speechModels) { back() }
                         }
                     }
                 },
