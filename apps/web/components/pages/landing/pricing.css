@@ -1,0 +1,224 @@
+.cap-landing .pricing {
+	padding-top: 140px;
+	scroll-margin-top: 12px;
+	.plans {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		margin-top: 52px;
+		border-block: 1px solid var(--border);
+	}
+	article {
+		padding: 34px clamp(20px, 2.6vw, 40px) 44px;
+		position: relative;
+		font-size: 16px;
+		line-height: 1.5;
+	}
+	article + article {
+		border-left: 1px solid var(--border);
+	}
+	article:last-child {
+		background: color-mix(in srgb, var(--selection) 7%, var(--paper));
+		box-shadow: inset 0 3px 0 #4785ff;
+	}
+	h3 {
+		font-size: clamp(26px, 2.2vw, 34px);
+	}
+	.row {
+		gap: 12px;
+		min-height: 50px;
+		margin-bottom: 24px;
+	}
+	.plan-mark {
+		width: 70px;
+		color: var(--link);
+	}
+	article:last-child .plan-mark {
+		color: var(--selection);
+	}
+	p {
+		margin-top: 10px;
+	}
+	.period {
+		position: relative;
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		background: color-mix(in srgb, var(--ink) 7%, transparent);
+		border: 0;
+		border-radius: 12px;
+		padding: 3px;
+		margin: 0;
+		font-size: 13px;
+		letter-spacing: 0;
+		font-weight: 500;
+	}
+	.period::before {
+		content: "";
+		inset: 3px 50% 3px 3px;
+		position: absolute;
+		background: var(--raised);
+		border-radius: 9px;
+		box-shadow:
+			0 1px 4px #0a0c101c,
+			0 0 0 1px #0a0c100a;
+	}
+	.period[data-alternate="true"]::before {
+		transform: translateX(100%);
+	}
+	.period button {
+		position: relative;
+		padding: 6px 11px;
+		border-radius: 9px;
+	}
+	.period button[aria-pressed="false"] {
+		color: var(--muted);
+	}
+	.amount {
+		margin-block: 32px 28px;
+		color: var(--muted);
+	}
+	.amount strong {
+		display: inline-block;
+		font: 500 64px / 1 var(--display);
+		letter-spacing: -0.055em;
+		margin-right: 6px;
+		color: var(--ink);
+	}
+	.amount p {
+		margin-top: 12px;
+		font-size: 15px;
+	}
+	a,
+	a.primary {
+		min-height: 50px;
+		width: 100%;
+		border-radius: 13px;
+		gap: 10px;
+	}
+	a:not(.primary) {
+		border: 1px solid var(--border);
+		box-shadow: 0 2px 4px #0a0c1008;
+		background: var(--raised);
+	}
+	ul {
+		padding: 0;
+		margin: 32px 0 0;
+		display: grid;
+		gap: 12px;
+	}
+	li {
+		display: flex;
+		gap: 10px;
+		align-items: baseline;
+	}
+	li svg {
+		flex-shrink: 0;
+		transform: translateY(3px);
+		color: var(--link);
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.period::before {
+			transition: transform 0.23s cubic-bezier(0.2, 0.8, 0.2, 1);
+		}
+		.amount strong {
+			animation: cap-amount 0.22s ease-out;
+		}
+		.foreground {
+			transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+		}
+		article:is(:hover, :focus-within) .foreground {
+			transform: translate(3px, -3px);
+		}
+		article:first-child:is(:hover, :focus-within) .foreground {
+			transform: translate(5px, 3px);
+		}
+	}
+	@media (min-width: 901px) and (max-width: 1150px) {
+		article {
+			padding: 28px 18px;
+		}
+		.period button {
+			padding-inline: 7px;
+		}
+		article > p {
+			min-height: 48px;
+		}
+	}
+	@media (max-width: 900px) {
+		padding-top: 90px;
+		.plans {
+			grid-template-columns: 1fr;
+			margin-top: 32px;
+		}
+		article {
+			padding: 32px 24px;
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			column-gap: 28px;
+		}
+		article + article {
+			border-left: 0;
+			border-top: 1px solid var(--border);
+		}
+		.row {
+			grid-column: 1 / -1;
+		}
+		h3,
+		article > p,
+		.amount,
+		a {
+			grid-column: 1;
+		}
+		.amount {
+			margin-block: 28px;
+		}
+		.amount strong {
+			font-size: 52px;
+		}
+		ul {
+			grid-column: 2;
+			grid-row: 2 / 6;
+			align-self: center;
+			margin: 0;
+		}
+	}
+	@media (max-width: 620px) {
+		padding-top: 76px;
+		article {
+			display: flex;
+			flex-direction: column;
+			padding: 28px 16px 32px;
+		}
+		.period button {
+			padding: 8px 9px;
+		}
+		.plan-mark {
+			width: 56px;
+		}
+		.row {
+			margin-bottom: 14px;
+		}
+		ul {
+			align-self: start;
+			margin-bottom: 24px;
+			gap: 8px;
+		}
+		a {
+			order: 1;
+		}
+		.amount {
+			margin-block: 24px;
+		}
+		.amount p {
+			margin-top: 6px;
+		}
+		.amount strong {
+			font-size: 48px;
+		}
+	}
+}
+@keyframes cap-amount {
+	from {
+		opacity: 0.4;
+		transform: translateY(5px);
+	}
+}

@@ -1,53 +1,65 @@
 import {
 	Captions,
-	CirclePause,
-	CircleStop,
 	Clapperboard,
-	EllipsisVertical,
+	Link2,
 	Maximize,
-	Mic,
 	Pause,
 	Play,
 	RotateCcw,
 	Search,
 	SkipBack,
 	SkipForward,
-	Trash2,
+	SlidersHorizontal,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-const duration = 12;
+import { Artwork, duration, Filmstrip, zooms } from "./bloom";
+
 const timecode = (time: number) =>
 	`0:${String(Math.floor(time)).padStart(2, "0")}`;
-const clamp = (n: number) => Math.max(0, Math.min(1, n));
-
-function spring(seconds: number) {
-	const decay = 42.2 / (2 * 1.5);
-	const frequency = Math.sqrt(decay ** 2 - 286 / 1.5);
-	const t = Math.max(0, seconds);
-	if (t >= 0.62) return 1;
-	return (
-		1 -
-		Math.exp(-decay * t) *
-			(Math.cosh(frequency * t) +
-				(decay / frequency) * Math.sinh(frequency * t))
-	);
-}
-
-function usePlayer(initialTime: number) {
+function usePlayer(initialTime: number, autoplay = false) {
+	const surface = useRef<HTMLDivElement>(null);
+	const [visible, setVisible] = useState(false);
+	const [compact, setCompact] = useState(false);
+	const started = useRef(false);
 	const [time, setTime] = useState(initialTime);
 	const [playing, setPlaying] = useState(false);
 	const [speed, setSpeed] = useState(1);
 	const [reduced, setReduced] = useState(false);
 	useEffect(() => {
 		const media = matchMedia("(prefers-reduced-motion: reduce)");
-		const update = () => setReduced(media.matches);
+		const node = surface.current;
+		if (!node) return;
+		const update = () => {
+			setReduced(media.matches);
+			if (media.matches) {
+				setPlaying(false);
+				started.current = true;
+			}
+		};
 		update();
+		const size = new ResizeObserver(([entry]) => {
+			if (entry) setCompact(entry.contentRect.width < 680);
+		});
+		const observer = new IntersectionObserver(([entry]) => {
+			setVisible(Boolean(entry?.isIntersecting));
+			if (autoplay && !started.current && entry?.isIntersecting) {
+				started.current = true;
+				setTime(0);
+				setPlaying(true);
+			}
+		});
+		observer.observe(node);
+		size.observe(node);
 		media.addEventListener("change", update);
-		return () => media.removeEventListener("change", update);
-	}, []);
+		return () => {
+			observer.disconnect();
+			size.disconnect();
+			media.removeEventListener("change", update);
+		};
+	}, [autoplay]);
 	useEffect(() => {
-		if (!playing) return;
+		if (!playing || !visible) return;
 		let last = performance.now();
 		let frame = requestAnimationFrame(tick);
 		function tick(now: number) {
@@ -57,159 +69,35 @@ function usePlayer(initialTime: number) {
 			frame = requestAnimationFrame(tick);
 		}
 		return () => cancelAnimationFrame(frame);
-	}, [playing, speed]);
+	}, [playing, speed, visible]);
 	useEffect(() => {
 		if (time === duration) setPlaying(false);
 	}, [time]);
 
 	function seek(seconds: number) {
+		started.current = true;
 		setPlaying(false);
 		setTime(seconds);
 	}
 	function toggle() {
+		started.current = true;
 		if (time === duration) setTime(0);
 		setPlaying(!playing);
 	}
-	return { time, playing, speed, setSpeed, reduced, seek, toggle };
+	return {
+		time,
+		playing,
+		speed,
+		setSpeed,
+		reduced,
+		seek,
+		toggle,
+		surface,
+		compact,
+	};
 }
 
 type Player = ReturnType<typeof usePlayer>;
-
-function Flower({ x, y, size }: { x: number; y: number; size: number }) {
-	return (
-		<image
-			href="/landing/Bloom.svg"
-			x={x - size / 2}
-			y={y - size / 2}
-			width={size}
-			height={size}
-		/>
-	);
-}
-
-function Pointer({
-	x,
-	y,
-	scale = 1,
-}: {
-	x: number;
-	y: number;
-	scale?: number;
-}) {
-	return (
-		<path
-			transform={`translate(${x} ${y}) scale(${scale})`}
-			d="M-1 -2 6 28 12 17 24 17Z"
-			stroke="white"
-			strokeLinejoin="round"
-			strokeWidth="2.5"
-			fill="#0A0C10"
-		/>
-	);
-}
-
-function Artwork({
-	player,
-	viewer = false,
-	annotated = false,
-}: {
-	player: Player;
-	viewer?: boolean;
-	annotated?: boolean;
-}) {
-	const { time, reduced } = player;
-	const review = time >= 6;
-	const click = review ? 8 : 4;
-	const zoom = reduced
-		? 1
-		: 1 + 0.22 * (spring(time - click) - spring(time - click - 1.35));
-	const move = clamp((time - 8.75) / 1.1);
-	const offset = 130 * (1 - clamp((time - 1) / 2));
-	const x = review ? 392 + 36 * move : 530 + offset;
-	const y = review ? 338 : 259;
-	const label = review
-		? "Bloom on blue, with the B moving clear of the petals"
-		: "Bloom selected beside the blue petals";
-	return (
-		<svg
-			className={`art ${review ? "review" : ""}`}
-			role="img"
-			aria-label={label}
-			viewBox={
-				viewer
-					? review
-						? "0 0 824 584"
-						: "0 -70 824 584"
-					: review
-						? "-58 -19 940 584"
-						: "0 0 1280 346"
-			}
-			preserveAspectRatio={
-				review && !viewer ? "xMidYMid slice" : "xMidYMid meet"
-			}
-		>
-			<g
-				transform={`translate(${x} ${y}) scale(${zoom}) translate(${-x} ${-y})`}
-			>
-				{review ? (
-					<>
-						<Flower x={116 - 94 * move} y={322} size={720} />
-						<text x={329 + 36 * move} y="333" fontSize="218" fill="white">
-							Bloom
-						</text>
-						{annotated && time === 8 && (
-							<circle
-								cx="378"
-								cy="294"
-								r="53"
-								fill="none"
-								stroke="#ff4766"
-								strokeWidth="5"
-							/>
-						)}
-					</>
-				) : (
-					<>
-						<Flower x={895} y={202} size={720} />
-						<g transform={`translate(${offset} 0)`}>
-							<text x="135" y="233" fontSize="192" fill="currentColor">
-								Bloom
-							</text>
-							<rect
-								x="122"
-								y="79"
-								width="408"
-								height="180"
-								stroke="var(--selection)"
-								strokeWidth="2"
-								fill="none"
-							/>
-							{[79, 259].flatMap((top) =>
-								[122, 530].map((left) => (
-									<rect
-										key={`${top}-${left}`}
-										x={left - 4.5}
-										y={top - 4.5}
-										width="9"
-										height="9"
-										stroke="var(--selection)"
-										strokeWidth="2"
-										fill="var(--paper)"
-									/>
-								)),
-							)}
-						</g>
-					</>
-				)}
-				<Pointer
-					x={x + 90 * clamp((click - time) / 1.5)}
-					y={y - 64 * clamp((click - time) / 1.5)}
-					scale={review ? 1.25 : 1}
-				/>
-			</g>
-		</svg>
-	);
-}
 
 function PlayButton({
 	player,
@@ -218,7 +106,11 @@ function PlayButton({
 	player: Player;
 	onPlay?: () => void;
 }) {
-	const Icon = player.playing ? Pause : Play;
+	const Icon = player.playing
+		? Pause
+		: player.time === duration
+			? RotateCcw
+			: Play;
 	return (
 		<button
 			type="button"
@@ -229,29 +121,50 @@ function PlayButton({
 				player.toggle();
 			}}
 		>
-			<Icon size={16} fill="currentColor" />
+			<Icon
+				size={16}
+				fill={player.time === duration ? "none" : "currentColor"}
+			/>
 		</button>
 	);
 }
 
 function Scrubber({ player }: { player: Player }) {
+	const [hover, setHover] = useState<number>();
 	return (
-		<input
-			className="scrubber"
-			type="range"
-			aria-label="Recording position"
-			min={0}
-			max={duration}
-			step={0.1}
-			value={player.time}
-			aria-valuetext={timecode(player.time)}
-			onChange={(event) => player.seek(event.currentTarget.valueAsNumber)}
-		/>
+		<>
+			{hover !== undefined && (
+				<div
+					aria-hidden="true"
+					className="seek-tip"
+					style={{ left: `${hover * 100}%` }}
+				>
+					{timecode(hover * duration)}
+				</div>
+			)}
+			<input
+				className="scrubber"
+				type="range"
+				aria-label="Recording position"
+				min={0}
+				max={duration}
+				step={0.1}
+				value={player.time}
+				aria-valuetext={timecode(player.time)}
+				onPointerMove={(event) => {
+					if (event.pointerType !== "mouse") return;
+					const { left, width } = event.currentTarget.getBoundingClientRect();
+					setHover(Math.max(0, Math.min(1, (event.clientX - left) / width)));
+				}}
+				onPointerLeave={() => setHover(undefined)}
+				onChange={(event) => player.seek(event.currentTarget.valueAsNumber)}
+			/>
+		</>
 	);
 }
 
 export function Editor({ onPlay }: { onPlay: () => void }) {
-	const player = usePlayer(4);
+	const player = usePlayer(4, true);
 	const [captions, setCaptions] = useState(false);
 	const [split, setSplit] = useState<number | null>(null);
 	const [scale, setScale] = useState(1);
@@ -262,16 +175,21 @@ export function Editor({ onPlay }: { onPlay: () => void }) {
 			: [0, 4, 8, duration, split].sort((a, b) => a - b);
 	return (
 		<section className="editor" aria-label="Bloom editing demo">
-			<div className="preview" style={{ scale }}>
-				<Artwork player={player} />
+			<div className="preview" ref={player.surface}>
+				<Artwork
+					time={player.time}
+					format={player.compact ? "phone" : "desktop"}
+					reduced={player.reduced}
+					crop={scale}
+				/>
+				{captions && (
+					<span className="caption">
+						{player.time < 6
+							? "Move the type clear of the petals."
+							: "Shift the B to the right."}
+					</span>
+				)}
 			</div>
-			{captions && (
-				<span className="caption">
-					{player.time < 6
-						? "Move the type clear of the petals."
-						: "Shift the B to the right."}
-				</span>
-			)}
 			<div className="transport">
 				<span>
 					{timecode(player.time)} <span className="muted">/ 0:12</span>
@@ -330,6 +248,7 @@ export function Editor({ onPlay }: { onPlay: () => void }) {
 				<div className="tracks">
 					<button
 						type="button"
+						aria-label="Captions"
 						aria-pressed={captions}
 						onClick={() => setCaptions(!captions)}
 					>
@@ -349,14 +268,26 @@ export function Editor({ onPlay }: { onPlay: () => void }) {
 						))}
 					</div>
 					<div className="clip">
-						Clip
+						<Filmstrip />
 						{split !== null && (
 							<i style={{ left: `${(split / duration) * 100}%` }} />
 						)}
 					</div>
 					<div className="zooms">
-						<span>Automatic Zoom</span>
-						<span>Automatic Zoom</span>
+						{zooms.map(({ start, end, factor }) => (
+							<span
+								key={start}
+								data-active={player.time >= start && player.time < end}
+								style={{
+									left: `${(100 * start) / duration}%`,
+									width: `${(100 * (end - start)) / duration}%`,
+								}}
+							>
+								<Search size={14} />
+								<span>Automatic Zoom</span>
+								{factor}×
+							</span>
+						))}
 					</div>
 					<div className="needle" style={{ left: position }} />
 					<Scrubber player={player} />
@@ -367,61 +298,50 @@ export function Editor({ onPlay }: { onPlay: () => void }) {
 }
 
 export function Modes() {
-	const [edited, setEdited] = useState(true);
+	const [studio, setStudio] = useState(true);
 	return (
 		<section className="wrap modes" id={"modes"}>
 			<h2>What happens when you stop?</h2>
-			<div className="columns">
-				{[false, true].map((studio) => (
-					<div key={String(studio)} id={studio ? "studio" : "instant"}>
-						<button
-							type="button"
-							className={`comparison ${studio ? "studio" : "instant"}`}
-							aria-label={studio ? "Show Studio crop" : "Show Instant framing"}
-							aria-pressed={studio === edited}
-							onClick={() => setEdited(studio)}
-						>
-							<svg aria-hidden="true" viewBox="0 0 628 370">
-								<rect
-									className="sheet"
-									x={studio ? 48 : 42}
-									y={studio ? 38 : 24}
-									width={studio ? 532 : 544}
-									height={studio ? 294 : 304}
-									rx={studio ? 16 : 0}
-								/>
-								<g className={studio && edited ? "cropped" : ""}>
-									<Flower x={353} y={205} size={290} />
-									<text x={101} y={217} fill="currentColor" fontSize={100}>
-										Bloom
-									</text>
-									{!studio && <Pointer x={294} y={210} scale={0.7} />}
-								</g>
-							</svg>
-							{studio ? (
-								edited && (
-									<span className="caption">
-										Move the type clear of the petals.
-									</span>
-								)
-							) : (
-								<span className="recorder" aria-hidden="true">
-									<CircleStop /> 0:08 <Mic />
-									<CirclePause />
-									<RotateCcw />
-									<Trash2 />
-									<EllipsisVertical />
-								</span>
-							)}
-						</button>
-						<h3>{studio ? "Studio" : "Instant"} Mode</h3>
-						<p>
-							{studio
-								? "Save the full-quality recording locally. Adjust zoom, padding and corners, then add captions."
-								: "Cap uploads while you record. When you stop, the link is on your clipboard."}
-						</p>
+			<div className="mode-choice">
+				<div>
+					<button
+						type="button"
+						id={"instant"}
+						aria-pressed={!studio}
+						onClick={() => setStudio(false)}
+					>
+						<Link2 />
+						<span>
+							<strong>Instant Mode</strong>Cap uploads while you record. When
+							you stop, the link is on your clipboard.
+						</span>
+					</button>
+					<button
+						type="button"
+						id={"studio"}
+						aria-pressed={studio}
+						onClick={() => setStudio(true)}
+					>
+						<SlidersHorizontal />
+						<span>
+							<strong>Studio Mode</strong>Save the full-quality recording
+							locally. Adjust zoom, padding and corners, then add captions.
+						</span>
+					</button>
+				</div>
+				<div className="comparison" data-edited={studio}>
+					<div>
+						<Artwork time={4} format="modes" reduced />
+						{studio && (
+							<span className="caption">
+								Move the type clear of the petals.
+							</span>
+						)}
 					</div>
-				))}
+					<span className="mode-note">
+						{studio ? "Studio · Edited" : "Instant · Original"}
+					</span>
+				</div>
 			</div>
 		</section>
 	);
@@ -440,15 +360,15 @@ const transcript = [
 
 export function Share() {
 	const player = usePlayer(8);
-	const [annotated, setAnnotated] = useState(false);
+	const [annotation, setAnnotation] = useState<string>();
 	const [active, setActive] = useState(0);
 	const id = useId();
-	const viewer = useRef<HTMLDivElement>(null);
+	const viewer = player.surface;
 	const [fullscreen, setFullscreen] = useState(false);
 	useEffect(() => setFullscreen(document.fullscreenEnabled), []);
-	function jump(at: number) {
+	function jump(at: number, author?: string) {
 		player.seek(at);
-		setAnnotated(at === 8);
+		setAnnotation(author);
 	}
 	return (
 		<section className="wrap feedback" id={"share"}>
@@ -458,7 +378,12 @@ export function Share() {
 			</div>
 			<div className="share">
 				<div className="viewer" ref={viewer}>
-					<Artwork viewer player={player} annotated={annotated} />
+					<Artwork
+						time={player.time}
+						format="viewer"
+						reduced={player.reduced}
+						annotated={!!annotation}
+					/>
 					<div className="controls">
 						<div className="progress">
 							<span style={{ width: `${(player.time / duration) * 100}%` }} />
@@ -536,7 +461,8 @@ export function Share() {
 									key={author}
 									className="comment"
 									type="button"
-									onClick={() => jump(8)}
+									aria-current={annotation === author && player.time === 8}
+									onClick={() => jump(8, author)}
 								>
 									<span>{author[0]}</span>
 									<span>
