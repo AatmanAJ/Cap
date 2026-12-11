@@ -1,9 +1,7 @@
-import { buildEnv } from "@cap/env";
 import "./tailwind-base.css";
 import type { PropsWithChildren } from "react";
-import { DubAnalytics } from "@/components/referrals/DubAnalytics";
 import { formatStarCount, getGitHubStars } from "@/utils/github";
-import { DeferredMessengerWidget } from "../Layout/DeferredMessengerWidget";
+import { SiteServices } from "../Layout/SiteServices";
 import { Footer } from "./Footer";
 import { Navbar } from "./Navbar";
 
@@ -16,8 +14,7 @@ export default async function Layout(props: PropsWithChildren) {
 			<Navbar stars={stars} />
 			{props.children}
 			<Footer />
-			{buildEnv.NEXT_PUBLIC_IS_CAP === "true" && <DeferredMessengerWidget />}
-			{buildEnv.NEXT_PUBLIC_IS_CAP === "true" && <DubAnalytics />}
+			<SiteServices />
 		</>
 	);
 }

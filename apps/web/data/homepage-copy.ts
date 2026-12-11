@@ -137,6 +137,7 @@ export interface HomePageCopy {
 	testimonials: TestimonialsCopy;
 	pricing: PricingCopy;
 	faq: FaqCopy;
+	pricingFaq: FaqCopy;
 	readyToGetStarted: ReadyToGetStartedCopy;
 }
 
@@ -374,6 +375,31 @@ export const homepageCopy: HomePageCopy = {
 		},
 	},
 	faq: {
+		title: "Questions",
+		items: [
+			{
+				question: "Can I record without uploading?",
+				answer:
+					"Yes. Studio Mode saves the recording on your computer and opens it in the editor.",
+			},
+			{
+				question: "Can I take a screenshot instead?",
+				answer:
+					"Yes. Capture a display, window or area, then add an arrow, text, a shape or a blur.",
+			},
+			{
+				question: "Do viewers have to sign in?",
+				answer:
+					"Anyone with the link can watch an unprotected recording. Viewers sign in to comment or react.",
+			},
+			{
+				question: "What does open source mean here?",
+				answer:
+					"Cap uses the AGPLv3 licence. The cap-camera and scap crate families use the MIT licence.",
+			},
+		],
+	},
+	pricingFaq: {
 		title: "Questions? We've Got Answers.",
 		items: [
 			{

@@ -37,8 +37,8 @@ const PRICING_FAQ = [
 ];
 
 const faqItems = PRICING_FAQ.map((question) =>
-	homepageCopy.faq.items.find((item) => item.question === question),
-).filter((item): item is (typeof homepageCopy.faq.items)[number] =>
+	homepageCopy.pricingFaq.items.find((item) => item.question === question),
+).filter((item): item is (typeof homepageCopy.pricingFaq.items)[number] =>
 	Boolean(item),
 );
 

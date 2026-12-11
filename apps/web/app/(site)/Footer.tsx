@@ -132,6 +132,25 @@ const socialLinks: {
 	},
 ];
 
+export function SiteDirectory() {
+	return (
+		<details>
+			<summary>More links</summary>
+			<div className="menu">
+				{[
+					...Object.values(footerLinks).flat(),
+					...socialLinks,
+					{ label: "DPA", href: "/dpa" },
+				].map(({ label, href }) => (
+					<a key={label} href={href}>
+						{label}
+					</a>
+				))}
+			</div>
+		</details>
+	);
+}
+
 const ComplianceBadges = () => (
 	<div>
 		<div className="flex flex-wrap gap-2.5 items-center text-gray-10">
