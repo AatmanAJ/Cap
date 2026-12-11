@@ -312,63 +312,12 @@
 		font: 500 28px / 32px var(--display);
 		letter-spacing: -0.03em;
 	}
-	.comparison {
-		border-radius: 18px;
-		aspect-ratio: 1.86;
-		background: var(--worktop);
-		display: grid;
-		place-items: center;
-		position: relative;
-		overflow: hidden;
-	}
-	.comparison > div {
-		overflow: hidden;
-		position: absolute;
-		width: 100%;
-		height: 100%;
-	}
-	.comparison[data-edited="true"] {
-		background: #2157c5;
-	}
-	.comparison[data-edited="true"] > div {
-		width: 86%;
-		height: 77%;
-		border-radius: 13px;
-		box-shadow: 0 20px 34px -10px #0b21647a;
-	}
-	.comparison[data-edited="true"] .art {
-		transform: scale(1.54);
-		transform-origin: 33% 47%;
-	}
-	.mode-note {
-		position: absolute;
-		bottom: 3%;
-		font-size: 13px;
-		line-height: 18px;
-		letter-spacing: 0;
-		color: #fff;
-	}
-	.comparison[data-edited="false"] .mode-note {
-		color: var(--ink);
-	}
 	@media (prefers-reduced-motion: no-preference) {
 		.annotation {
 			animation: cap-annotate 0.55s ease-out;
 		}
 		.caption {
 			animation: cap-caption 0.28s ease-out;
-		}
-		.comparison,
-		.comparison > div,
-		.comparison .art {
-			transition:
-				width 0.45s,
-				height 0.45s,
-				transform 0.45s,
-				background-color 0.45s,
-				border-radius 0.45s,
-				box-shadow 0.45s;
-			transition-timing-function: cubic-bezier(0.18, 0.78, 0.28, 1);
 		}
 		.mode-choice button::before {
 			transition: transform 0.35s ease-out;
@@ -505,13 +454,6 @@
 		}
 		.mode-choice strong {
 			font-size: 20px;
-		}
-		.comparison {
-			aspect-ratio: 1.45;
-		}
-		.mode-note {
-			font-size: 11px;
-			bottom: 1%;
 		}
 		.caption {
 			font-size: 12px;

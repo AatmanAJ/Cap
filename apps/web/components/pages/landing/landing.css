@@ -296,13 +296,6 @@
 		margin-bottom: 20px;
 		line-height: 26px;
 	}
-	.feedback {
-		margin: 157px auto 138px;
-	}
-	.feedback .row {
-		align-items: end;
-		gap: 16px;
-	}
 	.share {
 		display: grid;
 		grid-template-columns: minmax(0, 824fr) minmax(0, 424fr);
@@ -458,40 +451,10 @@
 		font-size: 16px;
 		line-height: 22px;
 	}
-	.discussion h3 {
-		margin: 28px 0 16px;
-	}
-	.band {
-		background: var(--panel);
-		border-block: 1px solid var(--border);
-	}
-	.storage {
-		align-items: center;
-		min-height: 526px;
-		padding-block: 56px;
-	}
-	.storage > div:first-child {
-		max-width: 490px;
-	}
-	@media (min-width: 1181px) {
-		.storage > div:first-child {
-			padding-bottom: 76px;
-		}
-		.storage .answers > div {
-			padding-top: 14px;
-		}
-		&[data-theme="dark"] blockquote {
-			font-size: 46px;
-			line-height: 51px;
-			min-height: 216px;
-		}
-	}
-	.storage h2,
 	.questions h2,
 	.migration h2 {
 		margin-bottom: 24px;
 	}
-	.storage .actions,
 	.migration .guide {
 		margin-top: 24px;
 	}
@@ -506,19 +469,6 @@
 			sans-serif;
 		letter-spacing: -0.02em;
 		margin-bottom: 6px;
-	}
-	.migration {
-		padding: 120px 0 136px;
-		align-items: center;
-	}
-	.migration > div + div {
-		justify-self: end;
-		width: min(100%, 520px);
-	}
-	.importer {
-		background: var(--panel);
-		border-radius: 24px;
-		padding: 38px 18px 38px 26px;
 	}
 	.importer form {
 		border-radius: 18px;
@@ -576,19 +526,6 @@
 	.logos span:last-child {
 		mask-size: 120px;
 	}
-	.proof figure {
-		margin: 92px auto 0;
-		width: 83.125%;
-	}
-	blockquote {
-		font: 400 48px / 54px var(--serif);
-		letter-spacing: -0.015em;
-	}
-	figcaption {
-		color: var(--muted);
-		margin-top: 24px;
-		font-size: 18px;
-	}
 	.questions {
 		display: grid;
 		grid-template-columns: 34% 1fr;
@@ -597,10 +534,6 @@
 	.questions .answers > div {
 		min-height: 138px;
 		padding-top: 16px;
-	}
-	.download {
-		min-height: 206px;
-		gap: 24px;
 	}
 	.directory {
 		display: grid;
@@ -638,8 +571,7 @@
 		transform: translateX(-42%);
 	}
 	@media (prefers-reduced-motion: no-preference) {
-		&,
-		.band {
+		& {
 			transition:
 				background-color 160ms ease-out,
 				color 160ms ease-out;
@@ -679,16 +611,6 @@
 		.comment > span + span {
 			padding: 12px;
 		}
-		.discussion h3 {
-			font-size: 28px;
-			line-height: 32px;
-		}
-		.feedback .row {
-			display: block;
-		}
-		.feedback .row p {
-			margin-top: 16px;
-		}
 		.questions {
 			grid-template-columns: 30% 1fr;
 		}
@@ -698,9 +620,6 @@
 		.modes,
 		.pricing {
 			padding-top: 100px;
-		}
-		.feedback {
-			margin-block: 100px;
 		}
 	}
 	@media (max-width: 900px) {
@@ -741,10 +660,7 @@
 		}
 		.intro,
 		.share,
-		.storage,
-		.migration,
-		.questions,
-		.download {
+		.questions {
 			display: flex;
 			flex-direction: column;
 			align-items: stretch;
@@ -753,9 +669,6 @@
 		.intro {
 			margin: 20px 0 26px;
 			gap: 18px;
-		}
-		.intro h1 {
-			font-size: clamp(42px, 8vw, 64px);
 		}
 		.intro p {
 			max-width: 530px;
@@ -766,25 +679,12 @@
 		.tabs {
 			gap: 16px;
 		}
-		.panel {
-			min-height: 220px;
-		}
-		.discussion h3 {
-			margin: 22px 0 12px;
-		}
-		.answers > div,
 		.questions .answers > div {
 			min-height: 0;
 			padding-block: 24px;
 		}
 		.answers h3 {
 			font-size: 22px;
-		}
-		.migration {
-			padding: 84px 0;
-		}
-		.migration > div + div {
-			order: -1;
 		}
 		.logos {
 			display: grid;
@@ -802,19 +702,8 @@
 		.logos span:last-child {
 			mask-size: contain;
 		}
-		.proof figure {
-			margin-top: 56px;
-			width: 100%;
-		}
-		blockquote {
-			font-size: 40px;
-			line-height: 1.13;
-		}
 		.questions {
 			padding-block: 80px;
-		}
-		.download {
-			padding-block: 60px;
 		}
 		.directory {
 			grid-template-columns: repeat(3, 1fr);
@@ -880,9 +769,6 @@
 		.pricing {
 			padding-top: 72px;
 		}
-		.feedback {
-			margin-block: 72px;
-		}
 		.share {
 			margin-top: 28px;
 		}
@@ -906,9 +792,6 @@
 			font-size: 15px;
 			gap: 4px;
 		}
-		.importer {
-			padding: 16px 10px;
-		}
 		.importer form {
 			padding: 16px 12px;
 			font-size: 14px;
@@ -926,19 +809,6 @@
 		}
 		.logos span:nth-child(5) {
 			mask-size: 65%;
-		}
-		blockquote {
-			font-size: 34px;
-		}
-		.directory {
-			grid-template-columns: 1fr 1fr;
-		}
-		.legal > span {
-			width: 100%;
-		}
-		.legal .menu {
-			transform: none;
-			left: 0;
 		}
 	}
 	@media (max-width: 360px) {

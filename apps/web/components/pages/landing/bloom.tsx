@@ -149,7 +149,7 @@ function Selection({
 	const { left, top, width, height, edge, reverse, pressed, grab, release } =
 		frame;
 	const ink = reverse ? "#bae0ff" : "var(--selection)";
-	const guide = reverse ? "#ffacc3" : "#e33678";
+	const guide = reverse ? "#b5e7ff" : "var(--selection)";
 	const end = top + height;
 	const snapped = time >= (reverse ? 9.61 : 3.99);
 	const gap = reverse ? edge - 618 : 614 - edge;
@@ -177,7 +177,7 @@ function Selection({
 								y="-27"
 								width="28"
 								height="18"
-								fill="#cb205a"
+								fill="#1655c7"
 								rx="4"
 							/>
 							<text
@@ -283,9 +283,9 @@ function Board({
 					pathLength="1"
 					d="M527 269C491 280 462 254 462 216C463 173 501 149 535 162C568 175 564 243 535 262C508 280 485 269 475 260"
 					fill="none"
-					stroke="#ff5476"
+					stroke="#fff"
 					strokeLinecap="round"
-					strokeWidth="4"
+					strokeWidth="5"
 				/>
 			)}
 		</g>

@@ -2,10 +2,12 @@ import { ArrowUpRight, Check, Download, Menu } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { PRICING } from "../../../data/pricing";
 import { isLoomShareUrl } from "../../../lib/loom-import-href";
+import { LastFrame, LibraryExample, Storage } from "./examples";
 import { Editor, Modes, Share } from "./recording";
 import "./landing.css";
 import "./recording.css";
 import "./pricing.css";
+import "./story.css";
 
 const github = "https://github.com/CapSoftware/Cap";
 const directory = {
@@ -164,139 +166,114 @@ function Downloads({
 	);
 }
 
-function Storage() {
-	return (
-		<section className="band">
-			<div className="wrap columns storage">
-				<div>
-					<h2>
-						Where do your
-						<br /> recordings live?
-					</h2>
-					<p>
-						Cap is open source. Read the source on GitHub, including how
-						recordings are stored.
-					</p>
-					<div className="actions">
-						<a className="guide" href={github}>
-							View on GitHub <ArrowUpRight />
-						</a>
-						<a className="guide" href="/self-hosting">
-							Self-hosting guide <ArrowUpRight />
-						</a>
-					</div>
-				</div>
-				<div className="answers">
-					<div>
-						<h3>Local recording</h3>
-						<p>
-							Studio Mode saves the full-quality recording on your computer.
-						</p>
-					</div>
-					<div>
-						<h3>Cap Cloud or your bucket</h3>
-						<p>
-							Keep shared recordings on Cap’s cloud or use S3-compatible
-							storage.
-						</p>
-					</div>
-					<div>
-						<h3>Your own server</h3>
-						<p>
-							Run Cap yourself with Docker. The self-hosting guide covers setup.
-						</p>
-					</div>
-				</div>
-			</div>
-		</section>
-	);
-}
-
 function Migration({ importLoom, onImport }: Props) {
 	const [bulk, setBulk] = useState(false);
 	const [url, setUrl] = useState("");
 	const [pending, setPending] = useState(false);
 	return (
-		<section className="wrap columns migration">
-			<div className="importer">
-				<form
-					action={async (data) => {
-						setPending(true);
-						onImport();
-						try {
-							await importLoom(data);
-						} finally {
-							setPending(false);
-						}
-					}}
-				>
-					<div>
-						<button
-							type="button"
-							aria-pressed={!bulk}
-							onClick={() => setBulk(false)}
+		<section className="migration">
+			<div className="wrap columns">
+				<div>
+					<h2>Keep your Loom library.</h2>
+					<p>
+						Paste a link for one video, or import a CSV to bring them all into
+						Cap.
+					</p>
+					<div className="importer">
+						<form
+							action={async (data) => {
+								setPending(true);
+								onImport();
+								try {
+									await importLoom(data);
+								} finally {
+									setPending(false);
+								}
+							}}
 						>
-							Single Video
-						</button>
-						<button
-							type="button"
-							aria-pressed={bulk}
-							onClick={() => setBulk(true)}
-						>
-							Bulk Import
-						</button>
+							<div>
+								<button
+									type="button"
+									aria-pressed={!bulk}
+									onClick={() => setBulk(false)}
+								>
+									Single Video
+								</button>
+								<button
+									type="button"
+									aria-pressed={bulk}
+									onClick={() => setBulk(true)}
+								>
+									Bulk Import
+								</button>
+							</div>
+							{bulk ? (
+								<p>
+									Continue to Cap to upload a CSV of your Loom library.
+									<input type="hidden" name="mode" value="csv" />
+								</p>
+							) : (
+								<label>
+									Loom video URL
+									<input
+										type="url"
+										name="url"
+										value={url}
+										required
+										placeholder="https://www.loom.com/share/…"
+										onChange={(event) => {
+											const value = event.currentTarget.value;
+											setUrl(value);
+											event.currentTarget.setCustomValidity(
+												!value || isLoomShareUrl(value)
+													? ""
+													: "Enter a Loom share or embed link.",
+											);
+										}}
+									/>
+								</label>
+							)}
+							<div className="row">
+								<span>Import to My Caps</span>
+								<button className="solid" disabled={pending} type="submit">
+									{bulk ? "Continue to Cap" : "Import Loom"}
+								</button>
+							</div>
+						</form>
 					</div>
-					{bulk ? (
-						<p>
-							Continue to Cap to upload a CSV of your Loom library.
-							<input type="hidden" name="mode" value="csv" />
-						</p>
-					) : (
-						<label>
-							Loom video URL
-							<input
-								type="url"
-								name="url"
-								value={url}
-								required
-								placeholder="https://www.loom.com/share/…"
-								onChange={(event) => {
-									const value = event.currentTarget.value;
-									setUrl(value);
-									event.currentTarget.setCustomValidity(
-										!value || isLoomShareUrl(value)
-											? ""
-											: "Enter a Loom share or embed link.",
-									);
-								}}
-							/>
-						</label>
-					)}
-					<div className="row">
-						<span>Import to My Caps</span>
-						<button className="solid" disabled={pending} type="submit">
-							{bulk ? "Continue to Cap" : "Import Loom"}
-						</button>
-					</div>
-				</form>
-			</div>
-			<div>
-				<h2>Moving from Loom?</h2>
-				<p>
-					Bring a recording across with its Loom link, or import your library
-					from a CSV file. You can keep the videos you already made.
-				</p>
-				<a className="guide" href="/migrate-from-loom" onClick={onImport}>
-					Import from Loom <ArrowUpRight />
-				</a>
+					<a className="guide" href="/migrate-from-loom" onClick={onImport}>
+						How to move from Loom <ArrowUpRight />
+					</a>
+				</div>
+				<LibraryExample bulk={bulk} />
 			</div>
 		</section>
 	);
 }
 
 function Proof({ testimonial }: Props) {
+	const [opening, closing] = testimonial?.content.split(/\s+\u2014\s+/) ?? [];
 	return (
 		<section className="wrap proof" aria-label="Customers">
+			{testimonial && (
+				<figure>
+					<blockquote>
+						“{opening}
+						{closing && (
+							<>
+								… <span>{closing}</span>
+							</>
+						)}
+						”
+					</blockquote>
+					<figcaption>
+						<a href={testimonial.url}>
+							{testimonial.handle}
+							<ArrowUpRight size={17} />
+						</a>
+					</figcaption>
+				</figure>
+			)}
 			<div className="logos">
 				{["Tesla", "Microsoft", "Coinbase", "Dropbox", "IBM", "Berkeley"].map(
 					(name) => (
@@ -309,14 +286,6 @@ function Proof({ testimonial }: Props) {
 					),
 				)}
 			</div>
-			{testimonial && (
-				<figure>
-					<blockquote>“{testimonial.content}”</blockquote>
-					<figcaption>
-						<a href={testimonial.url}>{testimonial.handle}</a>
-					</figcaption>
-				</figure>
-			)}
 		</section>
 	);
 }
@@ -574,16 +543,21 @@ export function Landing(page: Props) {
 			<Header {...page} />
 			<div className="wrap">
 				<div className="intro">
-					<h1>Screen recording with automatic zoom.</h1>
+					<h1>
+						Show them <span>exactly</span>
+						<br /> what you mean.
+					</h1>
 					<div>
 						<p>
-							Cap is an open source screen recorder for Mac, Windows and Linux.
-							It zooms in where you click.
+							Cap records your screen and zooms in where you click. Send a link
+							they can reply to, right down to the second.
 						</p>
 						<Downloads page={page} source="home_header" />
 					</div>
 				</div>
-				<Editor onPlay={page.onPlay} />
+				<div className="stage">
+					<Editor onPlay={page.onPlay} />
+				</div>
 			</div>
 			{page.section?.("studio")}
 			<Modes />
@@ -610,10 +584,14 @@ export function Landing(page: Props) {
 				</div>
 			</section>
 			{page.section?.("final_cta")}
-			<section className="band">
-				<div className="wrap row download">
-					<h2>Cap for Mac, Windows and Linux</h2>
-					<Downloads page={page} source="home_final" />
+			<section className="closing">
+				<div className="wrap download">
+					<div>
+						<h2>Your turn.</h2>
+						<p>Open source screen recording for Mac, Windows and Linux.</p>
+						<Downloads page={page} source="home_final" />
+					</div>
+					<LastFrame />
 				</div>
 			</section>
 			<footer className="wrap">
