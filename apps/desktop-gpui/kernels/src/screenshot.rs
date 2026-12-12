@@ -466,21 +466,69 @@ fn resize_triangle(
         return copy_region(src, stride, (x0, y0, width, height));
     }
 
+    let mut out = vec![0u8; new_width as usize * new_height as usize * 4];
+    triangle_rows::<4>(
+        src,
+        stride,
+        (x0, y0, width, height),
+        (new_width, new_height),
+        &mut out,
+    );
+    out
+}
+
+pub fn resize_rgb_triangle(image: &image::RgbImage, width: u32, height: u32) -> image::RgbImage {
+    let (w, h) = image.dimensions();
+    let mut out = image::GenericImageView::buffer_with_dimensions(image, width, height);
+    if w != 0 && h != 0 && width != 0 && height != 0 {
+        triangle_rows::<3>(
+            image.as_raw(),
+            w as usize * 3,
+            (0, 0, w, h),
+            (width, height),
+            out.as_mut(),
+        );
+    }
+    out
+}
+
+fn triangle_rows<const CHANNELS: usize>(
+    src: &[u8],
+    stride: usize,
+    (x0, y0, width, height): (u32, u32, u32, u32),
+    (new_width, new_height): (u32, u32),
+    out: &mut [u8],
+) {
+    const { assert!(CHANNELS == 3 || CHANNELS == 4) }
     let vertical_weights = triangle_axis(height, new_height);
     let horizontal_weights = triangle_axis(width, new_width);
-    let row_bytes = width as usize * 4;
+    let row_bytes = width as usize * CHANNELS;
     let mut vertical = vec![0f32; row_bytes];
     let packed = (horizontal_weights.max_taps <= 3).then(|| pack_tap3(&horizontal_weights));
-    let out_row = new_width as usize * 4;
-    let mut out = vec![0u8; out_row * new_height as usize];
-    for out_y in 0..new_height as usize {
+    let sample = |row: &[f32], dst: &mut [u8]| {
+        if let Some(taps) = &packed {
+            sample_horizontal_tap3(row, dst, taps, width);
+        } else {
+            sample_horizontal_general(row, dst, &horizontal_weights);
+        }
+    };
+    let mut rgb_scratch = (CHANNELS == 3).then(|| {
+        (
+            vec![0f32; width as usize * 4],
+            vec![0u8; new_width as usize * 4],
+        )
+    });
+    for (out_y, dst) in out
+        .chunks_exact_mut(new_width as usize * CHANNELS)
+        .enumerate()
+    {
         let tap_count = vertical_weights.count[out_y] as usize;
         let weight_at = vertical_weights.offset[out_y];
         let src_y0 = vertical_weights.start[out_y];
         let weights = &vertical_weights.weights[weight_at..weight_at + tap_count];
         for (tap, &weight) in weights.iter().enumerate() {
             let src_y = src_y0 + tap as u32;
-            let start = (y0 + src_y) as usize * stride + x0 as usize * 4;
+            let start = (y0 + src_y) as usize * stride + x0 as usize * CHANNELS;
             accumulate_row(
                 &mut vertical,
                 &src[start..start + row_bytes],
@@ -488,14 +536,18 @@ fn resize_triangle(
                 tap == 0,
             );
         }
-        let dst = &mut out[out_y * out_row..(out_y + 1) * out_row];
-        if let Some(packed) = &packed {
-            sample_horizontal_tap3(&vertical, dst, packed, width);
+        if let Some((expanded, sampled)) = &mut rgb_scratch {
+            for (rgba, rgb) in expanded.chunks_exact_mut(4).zip(vertical.chunks_exact(3)) {
+                rgba[..3].copy_from_slice(rgb);
+            }
+            sample(expanded, sampled);
+            for (rgb, rgba) in dst.chunks_exact_mut(3).zip(sampled.chunks_exact(4)) {
+                rgb.copy_from_slice(&rgba[..3]);
+            }
         } else {
-            sample_horizontal_general(&vertical, dst, &horizontal_weights);
+            sample(&vertical, dst);
         }
     }
-    out
 }
 
 // Separate from resize setup so the SAXPY vectorizes on its own.
@@ -1614,6 +1666,45 @@ mod tests {
                 sum as f64 / actual.len() as f64
             }
         );
+    }
+
+    #[test]
+    fn rgb_triangle_matches_image_resize() {
+        let sizes = [
+            (0, 7),
+            (9, 0),
+            (1, 1),
+            (1, 17),
+            (19, 1),
+            (2, 3),
+            (3, 2),
+            (5, 7),
+            (7, 5),
+            (14, 15),
+            (31, 32),
+            (33, 9),
+            (255, 17),
+            (16, 257),
+        ];
+        for (width, height) in sizes {
+            let mut image = image::RgbImage::from_fn(width, height, |x, y| {
+                let n = (x + y * width) * 71;
+                image::Rgb([n as u8, (255 - n % 256) as u8, (n * 113 + 17) as u8])
+            });
+            image.set_rgb_primaries(image::metadata::CicpColorPrimaries::Rgb2020);
+            for (w, h) in sizes.into_iter().chain([(width, 13), (9, height)]) {
+                let expected =
+                    image::imageops::resize(&image, w, h, image::imageops::FilterType::Triangle);
+                let actual = resize_rgb_triangle(&image, w, h);
+                assert_eq!(actual.color_space(), expected.color_space());
+                assert_eq!(actual.dimensions(), expected.dimensions());
+                assert_eq!(
+                    actual.as_raw(),
+                    expected.as_raw(),
+                    "{width}x{height} to {w}x{h}"
+                );
+            }
+        }
     }
 
     #[test]

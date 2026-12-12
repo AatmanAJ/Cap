@@ -448,12 +448,7 @@ pub fn cover(image: &RgbImage, width: u32, height: u32) -> RgbImage {
     let scaled = if (scaled_w, scaled_h) == (source_w, source_h) {
         image.clone()
     } else {
-        image::imageops::resize(
-            image,
-            scaled_w,
-            scaled_h,
-            image::imageops::FilterType::Triangle,
-        )
+        cap_gpui_kernels::screenshot::resize_rgb_triangle(image, scaled_w, scaled_h)
     };
     let x = (scaled_w - width) / 2;
     let y = (scaled_h - height) / 2;
