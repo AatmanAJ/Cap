@@ -10,7 +10,7 @@ use std::{
 };
 
 use cap_editor::{
-    AudioRenderer, ExportAudioPreparation, ExportAudioRenderer, InputSounds,
+    AudioRenderer, ExportAudioError, ExportAudioPreparation, ExportAudioRenderer, InputSounds,
     audio_segment_from_decoded,
 };
 use cap_enc_ffmpeg::mp3::Mp3Encoder;
@@ -152,7 +152,8 @@ pub async fn export_audio(
 
     cap_editor::release_playback_audio_caches();
     let force_ffmpeg_decoder = !cfg!(target_os = "macos");
-    let mut source = if ExportAudioRenderer::eligible(&project, studio_meta) {
+    let stream_with_music = ExportAudioRenderer::eligible_with_music(&project, studio_meta);
+    let mut source = if stream_with_music || ExportAudioRenderer::eligible(&project, studio_meta) {
         let abort = Arc::new(AtomicBool::new(false));
         let recording = recording_meta.clone();
         let studio = studio_meta.clone();
@@ -173,14 +174,25 @@ pub async fn export_audio(
         let preparation = preparation
             .await
             .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| {
+                stream_error(error, stream_with_music && cancel.load(Ordering::Relaxed))
+            })?;
         let segments = segments.map_err(TrackExportError::Failed)?;
-        AudioSource::Streaming(Box::new(
-            preparation
-                .finish(&segments)
-                .map_err(|error| error.to_string())?
-                .with_input_sounds(InputSounds::for_segments(&project, &segments)),
-        ))
+        let mut renderer = preparation
+            .finish(&segments)
+            .map_err(|error| error.to_string())?;
+        if stream_with_music {
+            renderer = renderer.with_music(cap_editor::load_music_tracks_uncached(
+                &project,
+                &recording_meta.project_path,
+            ));
+        }
+        AudioSource::Streaming {
+            renderer: Box::new(
+                renderer.with_input_sounds(InputSounds::for_segments(&project, &segments)),
+            ),
+            with_music: stream_with_music,
+        }
     } else {
         let segments =
             cap_editor::create_segments(&recording_meta, studio_meta, force_ffmpeg_decoder)
@@ -274,7 +286,18 @@ pub async fn export_audio(
 
 enum AudioSource {
     Renderer(Box<AudioRenderer>),
-    Streaming(Box<ExportAudioRenderer>),
+    Streaming {
+        renderer: Box<ExportAudioRenderer>,
+        with_music: bool,
+    },
+}
+
+fn stream_error(error: ExportAudioError, with_music: bool) -> TrackExportError {
+    if with_music && error.is_cancelled() {
+        TrackExportError::Cancelled
+    } else {
+        TrackExportError::Failed(error.to_string())
+    }
 }
 
 impl AudioSource {
@@ -293,7 +316,10 @@ impl AudioSource {
                 }
                 None => Ok(0),
             },
-            Self::Streaming(renderer) => {
+            Self::Streaming {
+                renderer,
+                with_music,
+            } => {
                 let mut written = 0usize;
                 let mut sink_error = None;
                 let rendered = renderer
@@ -318,9 +344,7 @@ impl AudioSource {
                         Ok(())
                     })
                     .map_err(|error| {
-                        sink_error
-                            .take()
-                            .unwrap_or_else(|| TrackExportError::Failed(error.to_string()))
+                        sink_error.unwrap_or_else(|| stream_error(error, *with_music))
                     })?;
                 Ok(if rendered.is_some() { written } else { 0 })
             }
@@ -330,9 +354,12 @@ impl AudioSource {
     fn finish(&mut self) -> Result<(), TrackExportError> {
         match self {
             Self::Renderer(_) => Ok(()),
-            Self::Streaming(renderer) => renderer
+            Self::Streaming {
+                renderer,
+                with_music,
+            } => renderer
                 .validate_to_end()
-                .map_err(|error| TrackExportError::Failed(error.to_string())),
+                .map_err(|error| stream_error(error, *with_music)),
         }
     }
 }

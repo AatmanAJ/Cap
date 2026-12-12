@@ -1,3 +1,6 @@
+mod reader;
+
+use self::reader::TrackReader;
 use crate::{AudioRenderer, InputSounds, SegmentMedia};
 use cap_audio::{
     AudioData, AudioRendererTrack, AudioSampleSource, AudioStream, AudioStreamError, ChunkRead,
@@ -66,7 +69,7 @@ impl ExportAudioError {
         }
     }
 
-    fn is_cancelled(&self) -> bool {
+    pub fn is_cancelled(&self) -> bool {
         matches!(self, Self::Cancelled)
             || matches!(self, Self::Source { source, .. } if source.is_cancelled())
     }
@@ -302,7 +305,31 @@ impl ExportAudioRenderer {
                 })
                 .sum(),
         };
-        Self::eligible_sources(project, source_count)
+        project
+            .timeline
+            .as_ref()
+            .is_none_or(|timeline| timeline.audio_segments.is_empty())
+            && Self::eligible_sources(project, source_count)
+    }
+
+    pub fn eligible_with_music(project: &ProjectConfiguration, meta: &StudioRecordingMeta) -> bool {
+        let StudioRecordingMeta::MultipleSegments { inner } = meta else {
+            return false;
+        };
+        let ([segment], Some(timeline)) = (inner.segments.as_slice(), &project.timeline) else {
+            return false;
+        };
+        inner.audio_only
+            && !inner.blank
+            && segment.mic.is_some()
+            && segment.usable_system_audio().is_some()
+            && !timeline.audio_segments.is_empty()
+            && !timeline.segments.is_empty()
+            && timeline
+                .segments
+                .iter()
+                .all(|clip| clip.recording_clip == 0)
+            && Self::eligible_sources(project, 2)
     }
 
     fn eligible_sources(project: &ProjectConfiguration, source_count: usize) -> bool {
@@ -320,7 +347,7 @@ impl ExportAudioRenderer {
         let Some(timeline) = &project.timeline else {
             return true;
         };
-        if !timeline.audio_segments.is_empty() || timeline.has_invalid_fullscreen_holds() {
+        if timeline.has_invalid_fullscreen_holds() {
             return false;
         }
         let holds = timeline.hold_windows();
@@ -395,6 +422,18 @@ impl ExportAudioRenderer {
 
     pub fn with_input_sounds(mut self, input_sounds: Option<Arc<InputSounds>>) -> Self {
         self.renderer = self.renderer.with_input_sounds(input_sounds);
+        self
+    }
+
+    pub fn with_music(mut self, music: crate::MusicTracks) -> Self {
+        self.renderer = self.renderer.with_music(music);
+        if let [tracks] = self.sources.tracks.as_mut_slice()
+            && let [mic, system] = tracks.as_mut_slice()
+            && mic.mic
+            && !system.mic
+        {
+            system.source.enable_read_ahead(self.sources.abort.clone());
+        }
         self
     }
 
@@ -574,7 +613,7 @@ impl ExportAudioSources {
 }
 
 struct ExportAudioTrack {
-    source: AudioStream,
+    source: TrackReader,
     source_index: usize,
     path: PathBuf,
     mic: bool,
@@ -606,7 +645,7 @@ impl ExportAudioTrack {
                 source,
             })?;
         Ok(Self {
-            source,
+            source: TrackReader::new(source),
             source_index,
             path: path.to_path_buf(),
             mic,
@@ -954,7 +993,7 @@ mod tests {
         assert!(abort.load(Ordering::Relaxed));
     }
 
-    fn write_wav(path: &Path, frames: usize, channels: u16) {
+    pub(super) fn write_wav(path: &Path, frames: usize, channels: u16) {
         let data_size = frames as u32 * u32::from(channels) * 2;
         let mut bytes = Vec::new();
         bytes.extend_from_slice(b"RIFF");
@@ -2075,6 +2114,107 @@ mod tests {
     #[test]
     fn fullscreen_holds_match_full_renderer_without_retaining_whole_tracks() {
         assert_bounded_sink_variants(26..32, &[1, 7, 997, 4_096, 48_001]);
+    }
+
+    #[test]
+    fn streaming_added_tracks_requires_an_audio_only_recorded_pair() {
+        let directory = tempfile::tempdir().unwrap();
+        let recording = preparation_recording(directory.path());
+        let StudioRecordingMeta::MultipleSegments { inner } = recording.studio_meta().unwrap()
+        else {
+            unreachable!()
+        };
+        let mut inner = inner.clone();
+        let meta = |inner| StudioRecordingMeta::MultipleSegments { inner };
+        let mut project = project();
+        let timeline = project.timeline.as_mut().unwrap();
+        timeline.segments.truncate(1);
+        timeline.audio_segments = serde_json::from_value(serde_json::json!([
+            {"path": "speech.wav", "start": 0.1, "end": 0.2}
+        ]))
+        .unwrap();
+        inner.audio_only = true;
+        assert!(!ExportAudioRenderer::eligible_with_music(
+            &project,
+            &meta(inner.clone())
+        ));
+        inner.segments.truncate(1);
+        let pair = meta(inner.clone());
+        assert!(ExportAudioRenderer::eligible_with_music(&project, &pair));
+        assert!(!ExportAudioRenderer::eligible(&project, &pair));
+        let mut video = inner.clone();
+        video.audio_only = false;
+        assert!(!ExportAudioRenderer::eligible_with_music(
+            &project,
+            &meta(video)
+        ));
+        let mut mic = inner.clone();
+        mic.segments[0].system_audio = None;
+        assert!(!ExportAudioRenderer::eligible_with_music(
+            &project,
+            &meta(mic)
+        ));
+        inner.segments[0].mic = None;
+        assert!(!ExportAudioRenderer::eligible_with_music(
+            &project,
+            &meta(inner)
+        ));
+        project.timeline.as_mut().unwrap().audio_segments.clear();
+        assert!(!ExportAudioRenderer::eligible_with_music(&project, &pair));
+        assert!(ExportAudioRenderer::eligible(&project, &pair));
+    }
+
+    #[test]
+    fn added_tracks_match_preview_across_a_cut_and_partial_tail() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ["mic.wav", "system.wav", "added.wav"].map(|name| directory.path().join(name));
+        for (path, channels) in paths.iter().zip([1, 2, 1]) {
+            write_wav(path, 144_013, channels);
+        }
+        let data = paths
+            .iter()
+            .map(|path| Arc::new(AudioData::from_file(path).unwrap()))
+            .collect::<Vec<_>>();
+        let mut project = project();
+        let timeline = project.timeline.as_mut().unwrap();
+        timeline.segments = vec![segment(0, 0.01, 0.45), segment(0, 0.74, 1.241)];
+        timeline.audio_segments = serde_json::from_value(serde_json::json!([
+            {"path": "mic.wav", "start": 0.15, "end": 0.48, "fadeIn": 0.025},
+            {"path": "added.wav", "start": 0.41, "end": 1.02025,
+             "trimStart": 0.03, "fadeOut": 0.12, "volumeDb": -4.0}
+        ]))
+        .unwrap();
+        let music = crate::load_music_tracks_uncached(&project, directory.path());
+        assert_eq!(music.len(), 2);
+        let (full, mut streaming) = fixture(&paths, &data);
+        streaming.sources.tracks.truncate(1);
+        let mut reference = full.with_music(music.clone());
+        let mut streaming = streaming.with_music(music);
+        reference.set_playhead(0.0, &project);
+        let mut actual = Vec::new();
+        while let Some((_, expected)) = reference.render_frame_raw(1_600, &project) {
+            let start = actual.len();
+            streaming
+                .render_chunks(1_600, &project, |offset, samples| {
+                    assert_eq!(actual.len(), start + offset * 2);
+                    actual.extend_from_slice(samples);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(&actual[start..], expected);
+        }
+        assert_eq!(actual.len(), 48_972 * 2);
+        assert!(
+            actual[46_000 * 2..]
+                .iter()
+                .any(|sample| sample.abs() > 0.001)
+        );
+        streaming.validate_to_end().unwrap();
+        assert!(
+            streaming.sources.tracks[0]
+                .iter()
+                .all(|track| track.source.position() == 144_013)
+        );
     }
 
     #[test]

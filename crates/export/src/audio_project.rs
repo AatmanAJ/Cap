@@ -478,6 +478,96 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn short_voiceover_export_keeps_the_previous_file_on_cancel_or_late_decode_error() {
+        use crate::audio::{AudioExportFormat, export_audio};
+        use crate::tracks::TrackExportError;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        ffmpeg::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("Call.cap");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../video-decode/tests/fixtures/h264-no-reordering.mp4"),
+            project.join("display.mp4"),
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("recording-meta.json"),
+            r#"{"pretty_name":"Call","audioOnly":true,"segments":[{
+                "display":{"path":"display.mp4","fps":30},
+                "mic":{"path":"mic.wav"},
+                "system_audio":{"path":"system_audio.wav"}
+            }]}"#,
+        )
+        .unwrap();
+        let system = project.join("system_audio.wav");
+        write_tone_channels(&project.join("mic.wav"), 5.0, 1);
+        write_tone(&system, 5.0);
+        write_tone_channels(&project.join("voice.wav"), 0.2, 1);
+        let mut config = cap_project::ProjectConfiguration::for_new_project();
+        config.timeline = Some(
+            serde_json::from_value(serde_json::json!({
+                "segments": [{"recordingSegment": 0, "start": 0.0, "end": 0.15, "timescale": 1.0}],
+                "zoomSegments": [],
+                "audioSegments": [{"path": "voice.wav", "start": 0.05, "end": 0.25}]
+            }))
+            .unwrap(),
+        );
+        let output = dir.path().join("call.wav");
+        std::fs::write(&output, b"previous").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancelled = export_audio(
+            project.clone(),
+            Some(config.clone()),
+            AudioExportFormat::Wav,
+            output.clone(),
+            cancel.clone(),
+            |step| {
+                if step.done == step.total {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+        )
+        .await;
+        assert_eq!(cancelled.unwrap_err(), TrackExportError::Cancelled);
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous");
+
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(system)
+            .unwrap()
+            .set_len(44 + 196_608 * 4 + 3)
+            .unwrap();
+        let mut rendered = false;
+        let failed = export_audio(
+            project,
+            Some(config),
+            AudioExportFormat::Wav,
+            output.clone(),
+            Arc::new(AtomicBool::new(false)),
+            |step| rendered = step.done == step.total,
+        )
+        .await;
+        assert!(rendered);
+        assert!(
+            matches!(failed, Err(TrackExportError::Failed(message)) if message.contains("system_audio.wav"))
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous");
+        assert!(std::fs::read_dir(dir.path()).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".partial.")
+        }));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_project_from_audio_exports_mp3_and_wav_of_the_same_length() {
         let dir = tempfile::tempdir().unwrap();
         let mic = dir.path().join("mic.wav");
