@@ -1694,6 +1694,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// `[0, primary_start)` for backwards seeks.
 struct ProgressiveTimeline {
     samples: Box<[AtomicU32]>,
+    dual_mono: bool,
     /// First sample index of the initial render pass. Fixed at construction.
     primary_start: usize,
     /// Rendered watermark of `[primary_start, len)`. Stored with `Release`
@@ -1733,9 +1734,18 @@ struct RetainSlot {
 }
 
 impl ProgressiveTimeline {
+    fn output_len(&self) -> usize {
+        if self.dual_mono {
+            self.samples.len() * 2
+        } else {
+            self.samples.len()
+        }
+    }
+
     fn new(len: usize, primary_start: usize) -> Option<Self> {
         Some(Self {
             samples: Self::allocate_samples(len)?,
+            dual_mono: false,
             primary_start,
             primary_end: AtomicUsize::new(primary_start),
             wrap_end: AtomicUsize::new(0),
@@ -1780,7 +1790,7 @@ impl ProgressiveTimeline {
     /// Whether every sample in `[from, to)` is already rendered (or will
     /// never be written, so it reads as silence either way).
     fn covers(&self, from: usize, to: usize) -> bool {
-        let to = to.min(self.samples.len());
+        let to = to.min(self.output_len());
         if from >= to || self.complete.load(Ordering::Acquire) {
             return true;
         }
@@ -2696,10 +2706,27 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> ProgressiveAudioBuffer<T> {
         );
         let ready_at_index = start_index.saturating_add(Self::ready_window_samples(output_info));
 
-        let Some(timeline) = ProgressiveTimeline::new(estimated_output_samples, primary_start)
-        else {
+        let dual_mono = output_info.channels == 2
+            && output_info.sample_rate == AudioData::SAMPLE_RATE
+            && music.is_empty()
+            && input_sounds.is_none()
+            && project
+                .timeline
+                .as_ref()
+                .is_none_or(|timeline| timeline.segments.iter().all(|clip| clip.timescale == 1.0))
+            && segments
+                .iter()
+                .flat_map(|segment| &segment.tracks)
+                .all(|track| track.data.channels() == 1);
+        let storage_len = if dual_mono {
+            estimated_output_samples / 2
+        } else {
+            estimated_output_samples
+        };
+        let Some(mut timeline) = ProgressiveTimeline::new(storage_len, primary_start) else {
             return Err((segments, music, input_sounds));
         };
+        timeline.dual_mono = dual_mono;
         let timeline = Arc::new(timeline);
 
         info!(
@@ -2890,8 +2917,8 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> ProgressiveAudioBuffer<T> {
     #[cfg(feature = "test-hooks")]
     fn rendered(&self, samples: usize) -> Option<bool> {
         let timeline = &self.render.timeline;
-        let start = self.read_position.min(timeline.samples.len());
-        let end = (self.read_position + samples).min(timeline.samples.len());
+        let start = self.read_position.min(timeline.output_len());
+        let end = (self.read_position + samples).min(timeline.output_len());
         if start >= end || timeline.complete.load(Ordering::Acquire) {
             return Some(true);
         }
@@ -2916,7 +2943,7 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> ProgressiveAudioBuffer<T> {
 
     pub fn set_playhead(&mut self, playhead_secs: f64) {
         let sample_position = (playhead_secs * self.sample_rate as f64) as usize * self.channels;
-        self.read_position = sample_position.min(self.render.timeline.samples.len());
+        self.read_position = sample_position.min(self.render.timeline.output_len());
     }
 
     pub fn current_audible_playhead(&self, device_latency_secs: f64) -> f64 {
@@ -2936,18 +2963,21 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> ProgressiveAudioBuffer<T> {
     fn fill_with<U: Copy>(&mut self, buffer: &mut [U], silence: U, convert: impl Fn(f32) -> U) {
         let timeline = &self.render.timeline;
         let samples = &timeline.samples;
-        let available = samples.len().saturating_sub(self.read_position);
+        let output_len = timeline.output_len();
+        let available = output_len.saturating_sub(self.read_position);
         let to_copy = buffer.len().min(available);
 
         if to_copy > 0 {
-            let primary_start = timeline.primary_start;
-            let primary_end = timeline.primary_end.load(Ordering::Acquire);
-            let wrap_end = timeline.wrap_end.load(Ordering::Acquire);
+            let stored = |index| if timeline.dual_mono { index / 2 } else { index };
+            let primary_start = stored(timeline.primary_start);
+            let primary_end = stored(timeline.primary_end.load(Ordering::Acquire));
+            let wrap_end = stored(timeline.wrap_end.load(Ordering::Acquire));
+            let shift_from = stored(self.shift_from);
+            let shift = stored(self.shift);
 
-            for (i, slot) in buffer[..to_copy].iter_mut().enumerate() {
-                let mut idx = self.read_position + i;
-                if idx >= self.shift_from {
-                    idx += self.shift;
+            let read = |mut idx: usize| {
+                if idx >= shift_from {
+                    idx += shift;
                 }
                 let rendered = idx < samples.len()
                     && if idx >= primary_start {
@@ -2955,11 +2985,25 @@ impl<T: FromSampleBytes + cpal::FromSample<f32>> ProgressiveAudioBuffer<T> {
                     } else {
                         idx < wrap_end
                     };
-                *slot = if rendered {
+                if rendered {
                     convert(f32::from_bits(samples[idx].load(Ordering::Relaxed)))
                 } else {
                     silence
-                };
+                }
+            };
+            if timeline.dual_mono {
+                let (leading, pairs) = buffer[..to_copy].split_at_mut(self.read_position % 2);
+                if let Some(right) = leading.first_mut() {
+                    *right = read(self.read_position / 2);
+                }
+                let start = self.read_position.div_ceil(2);
+                for (i, pair) in pairs.chunks_mut(2).enumerate() {
+                    pair.fill(read(start + i));
+                }
+            } else {
+                for (i, slot) in buffer[..to_copy].iter_mut().enumerate() {
+                    *slot = read(self.read_position + i);
+                }
             }
             self.read_position += to_copy;
         }
@@ -3372,17 +3416,22 @@ impl<T: FromSampleBytes> StreamingAudioProducer<T> {
 fn store_progressive_samples(
     timeline: &ProgressiveTimeline,
     bytes: &[u8],
-    mut out_idx: usize,
+    out_idx: usize,
     limit: usize,
 ) -> usize {
-    for chunk in bytes.chunks_exact(f32::BYTE_SIZE) {
-        if out_idx >= limit {
-            break;
-        }
-        timeline.samples[out_idx].store(f32::from_bytes(chunk).to_bits(), Ordering::Relaxed);
-        out_idx += 1;
+    let end = limit.min(out_idx + bytes.len() / f32::BYTE_SIZE);
+    let stride = if timeline.dual_mono { 2 } else { 1 };
+    debug_assert!(out_idx.is_multiple_of(stride) && end.is_multiple_of(stride));
+    let slots = &timeline.samples[out_idx / stride..end / stride];
+    for (slot, frame) in slots
+        .iter()
+        .zip(bytes.chunks_exact(stride * f32::BYTE_SIZE))
+    {
+        let (sample, rest) = frame.split_at(f32::BYTE_SIZE);
+        debug_assert!(rest.is_empty() || rest == sample);
+        slot.store(f32::from_bytes(sample).to_bits(), Ordering::Relaxed);
     }
-    out_idx
+    end
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3416,7 +3465,7 @@ fn spawn_progressive_render(
 
             let total_source_samples = (duration_secs * AudioData::SAMPLE_RATE as f64) as usize;
             let pass1_source_start = (pass1_start_secs * AudioData::SAMPLE_RATE as f64) as usize;
-            let buffer_len = timeline.samples.len();
+            let buffer_len = timeline.output_len();
             let mut ready_sent = false;
             let send_ready = |sent: &mut bool| {
                 if !*sent {
@@ -3538,7 +3587,7 @@ fn spawn_progressive_render(
                 timeline.complete.store(true, Ordering::Release);
                 info!(
                     total_samples = buffer_len,
-                    memory_mb = (buffer_len * std::mem::size_of::<u32>()) / (1024 * 1024),
+                    memory_mb = progressive_buffer_bytes(timeline.samples.len()) / (1024 * 1024),
                     elapsed_ms = render_start.elapsed().as_millis() as u64,
                     "Progressive audio pre-render complete"
                 );
@@ -5655,6 +5704,40 @@ mod tests {
             let source = (secs * rate).round() as usize;
             assert_eq!(origin_shift(secs), Some(source - slot));
         }
+    }
+
+    #[test]
+    fn mono_playback_preserves_stereo_across_wrap_and_odd_reads() {
+        let mut fixture = ProgressiveFixture::new();
+        fixture.music.clear();
+        fixture.timeline().audio_segments.clear();
+        let samples = (0..8 * 48_000)
+            .map(|i| ((i % 997) as f32 - 498.0) / 512.0)
+            .collect();
+        fixture.segments[0].tracks = vec![AudioSegmentTrack::new(
+            Arc::new(AudioData::from_samples(samples, 1)),
+            gain,
+            stereo,
+            no_offset,
+        )];
+        let output = stereo_48k();
+        let start = 5.125;
+        let expected = fixture.reference(output, start);
+        let mut buffer = fixture.buffer(output, start);
+        let timeline = progressive_timeline(&buffer);
+        assert_eq!(timeline.samples.len() * 2, expected.len());
+        buffer.wait_until_fully_rendered();
+        assert!(timeline.covers(0, expected.len()));
+        let mut actual = vec![0.0; expected.len()];
+        buffer.set_playhead(0.0);
+        for chunk in actual.chunks_mut(1023) {
+            buffer.fill(chunk);
+        }
+        assert_bit_identical(&actual, &expected, "mono narration");
+        buffer.set_playhead(7.0);
+        buffer.fill(&mut actual[..2048]);
+        let at = 7 * 48_000 * 2;
+        assert_bit_identical(&actual[..2048], &expected[at..at + 2048], "late seek");
     }
 
     #[test]
