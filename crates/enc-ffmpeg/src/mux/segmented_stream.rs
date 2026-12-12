@@ -793,14 +793,21 @@ impl SegmentedVideoEncoder {
         config: SegmentedVideoEncoderConfig,
         timed_fragments: bool,
     ) -> Result<Self, InitError> {
-        Self::init_with_options(
+        let encoder = Self::init_with_options(
             base_path,
             video_config,
             config,
             timed_fragments,
             false,
             None,
-        )
+        )?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if !timed_fragments {
+            let mut encoder = encoder;
+            encoder.encoder.enable_screen_bands();
+            return Ok(encoder);
+        }
+        Ok(encoder)
     }
 
     /// Like [`Self::init_with_timed_fragments`], but muxing, segment

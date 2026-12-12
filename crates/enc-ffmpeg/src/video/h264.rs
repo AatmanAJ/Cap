@@ -22,6 +22,9 @@ use crate::video::retired_encoder;
 use crate::video::videotoolbox_hw::VideoToolboxHwFrames;
 use std::sync::Arc;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod screen_bands;
+
 fn is_420(format: ffmpeg::format::Pixel) -> bool {
     format
         .descriptor()
@@ -428,6 +431,8 @@ impl H264EncoderBuilder {
 
         Ok(H264Encoder {
             base: EncoderBase::new(stream_index),
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            screen_bands: None,
             encoder,
             converter,
             output_format,
@@ -472,6 +477,8 @@ impl H264EncoderBuilder {
         } = self.open_software(output_width, output_height)?;
         Ok(H264Encoder {
             base: EncoderBase::new(0),
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            screen_bands: None,
             encoder,
             converter,
             output_format,
@@ -1182,6 +1189,8 @@ fn open_on_a_vaapi_node(
 
 pub struct H264Encoder {
     base: EncoderBase,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    screen_bands: Option<Box<screen_bands::ScreenBands>>,
     encoder: encoder::Video,
     converter: Option<ffmpeg::software::scaling::Context>,
     output_format: format::Pixel,
@@ -1553,6 +1562,11 @@ impl H264Encoder {
         }
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn enable_screen_bands(&mut self) {
+        self.screen_bands = screen_bands::ScreenBands::new(self).map(Box::new);
+    }
+
     pub fn queue_frame(
         &mut self,
         frame: frame::Video,
@@ -1586,8 +1600,14 @@ impl H264Encoder {
         let frame_to_send = if let Some(converter) = &mut self.converter {
             let pts = frame.pts();
             let converted = self.converted_frame_pool.as_mut().unwrap();
-            super::convert_or_scale(&frame, converted, converter)
-                .map_err(QueueFrameError::Converter)?;
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            let conversion = match &mut self.screen_bands {
+                Some(bands) => bands.convert(frame, converted, converter),
+                None => super::convert_or_scale(&frame, converted, converter),
+            };
+            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+            let conversion = super::convert_or_scale(&frame, converted, converter);
+            conversion.map_err(QueueFrameError::Converter)?;
             converted.set_pts(pts);
             converted as &frame::Video
         } else {
