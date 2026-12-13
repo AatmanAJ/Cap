@@ -10,17 +10,19 @@ use std::{
     io::{BufWriter, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::Duration,
 };
 
-use cap_editor::{AudioRenderer, SegmentMedia, audio_segment_from_decoded};
+use cap_editor::{
+    AudioRenderer, ExportAudioError, ExportAudioRenderer, SegmentMedia, audio_segment_from_decoded,
+};
 use cap_enc_ffmpeg::{h264::H264Encoder, mp4::MP4File};
 use cap_media_info::VideoInfo;
-use cap_project::{ProjectConfiguration, RecordingMeta};
+use cap_project::{ProjectConfiguration, RecordingMeta, StudioRecordingMeta};
 use cap_rendering::{DecodedFrame, PixelFormat, ProjectRecordingsMeta, cpu_yuv::YuvMatrix};
 use ffmpeg::{format::Pixel, frame, software::scaling};
 
@@ -246,18 +248,19 @@ pub async fn export_tracks(
         .await?;
     }
 
-    for (kind, path) in staged.iter().filter(|(kind, _)| !kind.is_video()) {
-        export_audio_track(
-            &prepared,
-            *kind,
-            path,
-            settings.fps,
-            total_frames,
-            &cancel,
-            &mut reporter,
-        )
-        .await?;
-    }
+    let audio = staged
+        .iter()
+        .filter(|(kind, _)| !kind.is_video())
+        .collect::<Vec<_>>();
+    export_audio_tracks(
+        &prepared,
+        &audio,
+        settings.fps,
+        total_frames,
+        &cancel,
+        &mut reporter,
+    )
+    .await?;
 
     if cancel.load(Ordering::Relaxed) {
         return Err(TrackExportError::Cancelled);
@@ -377,6 +380,7 @@ pub fn total_frames(duration: f64, fps: u32) -> u32 {
 }
 
 struct Prepared {
+    streaming_audio: Option<RecordingMeta>,
     project: ProjectConfiguration,
     recordings: Arc<ProjectRecordingsMeta>,
     segments: Vec<SegmentMedia>,
@@ -485,12 +489,23 @@ async fn prepare(
         .studio_meta()
         .ok_or(TrackExportError::NotStudio)?;
 
+    let shortened_video = tracks.iter().any(|kind| kind.is_video())
+        && duration
+            < recordings
+                .segments
+                .iter()
+                .map(|segment| segment.display.duration)
+                .sum::<f64>();
+    let stream_audio = !shortened_video
+        && tracks.contains(&TrackKind::Microphone)
+        && tracks.contains(&TrackKind::SystemAudio)
+        && ExportAudioRenderer::eligible(&project, studio_meta);
     // Media Foundation hands out GPU textures that the track encoder cannot
     // read back; the FFmpeg decoders give CPU frames on every platform.
     let force_ffmpeg_decoder = force_ffmpeg_decoder || !cfg!(target_os = "macos");
     cap_editor::release_playback_audio_caches();
     let needs_audio = tracks.iter().any(|kind| !kind.is_video());
-    let segments = if needs_audio {
+    let segments = if needs_audio && !stream_audio {
         cap_editor::create_segments(&recording_meta, studio_meta, force_ffmpeg_decoder).await
     } else {
         cap_editor::create_segments_without_audio(
@@ -508,6 +523,7 @@ async fn prepare(
     }
 
     Ok(Prepared {
+        streaming_audio: stream_audio.then_some(recording_meta),
         project,
         recordings,
         segments,
@@ -1064,15 +1080,58 @@ pub fn track_audio_project(project: &ProjectConfiguration) -> ProjectConfigurati
     project
 }
 
-async fn export_audio_track<F: FnMut(TrackProgress)>(
+enum TrackAudio {
+    Decoded(Box<AudioRenderer>),
+    Streaming(Box<ExportAudioRenderer>),
+}
+
+fn stream_error(error: ExportAudioError) -> TrackExportError {
+    match error {
+        ExportAudioError::Cancelled => TrackExportError::Cancelled,
+        ExportAudioError::Source { source, .. } if source.is_cancelled() => {
+            TrackExportError::Cancelled
+        }
+        _ => TrackExportError::Failed(error.to_string()),
+    }
+}
+
+fn streaming_track(
+    recording: &RecordingMeta,
     prepared: &Prepared,
     kind: TrackKind,
-    path: &Path,
-    fps: u32,
-    total_frames: u32,
-    cancel: &AtomicBool,
-    reporter: &mut ProgressReporter<'_, F>,
-) -> Result<(), TrackExportError> {
+    cancel: &Arc<AtomicBool>,
+    abort: &Arc<AtomicBool>,
+) -> Result<TrackAudio, TrackExportError> {
+    let mut meta = recording
+        .studio_meta()
+        .ok_or(TrackExportError::NotStudio)?
+        .clone();
+    let StudioRecordingMeta::MultipleSegments { inner } = &mut meta else {
+        return Err(TrackExportError::Unavailable(TrackKind::SystemAudio));
+    };
+    for segment in &mut inner.segments {
+        if kind == TrackKind::Microphone {
+            segment.system_audio = None;
+        } else {
+            segment.mic = None;
+        }
+    }
+    let renderer = ExportAudioRenderer::open(
+        recording,
+        &meta,
+        &prepared.segments,
+        cancel.clone(),
+        abort.clone(),
+    )
+    .map_err(stream_error)?;
+    Ok(TrackAudio::Streaming(Box::new(renderer)))
+}
+
+async fn decoded_track(
+    prepared: &Prepared,
+    kind: TrackKind,
+    project: &ProjectConfiguration,
+) -> Result<TrackAudio, TrackExportError> {
     let mut audio_segments = Vec::with_capacity(prepared.segments.len());
     for segment in &prepared.segments {
         let loader = match kind {
@@ -1094,37 +1153,117 @@ async fn export_audio_track<F: FnMut(TrackProgress)>(
         ));
     }
 
-    let project = track_audio_project(&prepared.project);
     let mut renderer = AudioRenderer::new(audio_segments);
-    renderer.set_playhead(0.0, &project);
+    renderer.set_playhead(0.0, project);
+    Ok(TrackAudio::Decoded(Box::new(renderer)))
+}
 
-    run_blocking(|| {
-        let mut wav = WavWriter::create(path)?;
-        let sample_rate = u64::from(AudioRenderer::SAMPLE_RATE);
-        let fps = u64::from(fps);
-        let mut cursor = 0u64;
-        for frame_number in 0..u64::from(total_frames) {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(TrackExportError::Cancelled);
-            }
-            if let Some((pts, samples)) = audio_frame_budget(frame_number, sample_rate, fps, cursor)
-            {
-                cursor = pts as u64 + samples as u64;
-                let written = match renderer.render_frame_raw(samples, &project) {
-                    Some((count, data)) => {
-                        let count = count.min(samples).min(data.len() / 2);
-                        wav.write(&data[..count * 2])?;
-                        count
-                    }
-                    None => 0,
-                };
-                wav.write_silence(samples - written)?;
-            }
-            reporter.advance();
+async fn export_audio_tracks<F: FnMut(TrackProgress) + Send>(
+    prepared: &Prepared,
+    tracks: &[&(TrackKind, PathBuf)],
+    fps: u32,
+    total_frames: u32,
+    cancel: &Arc<AtomicBool>,
+    reporter: &mut ProgressReporter<'_, F>,
+) -> Result<(), TrackExportError> {
+    if tracks.is_empty() {
+        return Ok(());
+    }
+    let project = track_audio_project(&prepared.project);
+    if let (Some(recording), [first, second]) = (&prepared.streaming_audio, tracks) {
+        let abort = Arc::new(AtomicBool::new(false));
+        let progress = Mutex::new(reporter);
+        let export = |(kind, path): &(TrackKind, PathBuf)| {
+            streaming_track(recording, prepared, *kind, cancel, &abort)
+                .and_then(|source| {
+                    write_audio_track(source, path, &project, fps, total_frames, cancel, || {
+                        let mut reporter = progress.lock().unwrap();
+                        if !cancel.load(Ordering::Relaxed) && !abort.load(Ordering::Relaxed) {
+                            reporter.advance();
+                        }
+                    })
+                })
+                .inspect_err(|_| abort.store(true, Ordering::Relaxed))
+        };
+        return run_blocking(|| {
+            std::thread::scope(|scope| {
+                let worker = std::thread::Builder::new()
+                    .spawn_scoped(scope, || export(first))
+                    .map_err(|error| format!("Could not start audio export: {error}"))?;
+                let other = export(second);
+                let result = worker
+                    .join()
+                    .map_err(|_| TrackExportError::Failed("Audio export worker failed".into()))?;
+                if matches!(result, Err(TrackExportError::Cancelled)) {
+                    other.and(result)
+                } else {
+                    result.and(other)
+                }
+            })
+        });
+    }
+    for (kind, path) in tracks {
+        let source = decoded_track(prepared, *kind, &project).await?;
+        run_blocking(|| {
+            write_audio_track(source, path, &project, fps, total_frames, cancel, || {
+                reporter.advance()
+            })
+        })?;
+    }
+    Ok(())
+}
+
+fn write_audio_track(
+    mut source: TrackAudio,
+    path: &Path,
+    project: &ProjectConfiguration,
+    fps: u32,
+    total_frames: u32,
+    cancel: &AtomicBool,
+    mut advance: impl FnMut(),
+) -> Result<(), TrackExportError> {
+    let mut wav = WavWriter::create(path)?;
+    let sample_rate = u64::from(AudioRenderer::SAMPLE_RATE);
+    let fps = u64::from(fps);
+    let mut cursor = 0u64;
+    for frame_number in 0..u64::from(total_frames) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(TrackExportError::Cancelled);
         }
-        wav.finish()?;
-        Ok(())
-    })
+        if let Some((pts, samples)) = audio_frame_budget(frame_number, sample_rate, fps, cursor) {
+            cursor = pts as u64 + samples as u64;
+            let written = match &mut source {
+                TrackAudio::Decoded(renderer) => {
+                    match renderer.render_frame_raw(samples, project) {
+                        Some((count, data)) => {
+                            let count = count.min(samples).min(data.len() / 2);
+                            wav.write(&data[..count * 2])?;
+                            count
+                        }
+                        None => 0,
+                    }
+                }
+                TrackAudio::Streaming(renderer) => renderer
+                    .render_chunks(samples, project, |_, data| {
+                        wav.write(data).map_err(ExportAudioError::Sink)
+                    })
+                    .map_err(stream_error)?
+                    .unwrap_or(0),
+            };
+            wav.write_silence(samples - written)?;
+        }
+        if frame_number + 1 < u64::from(total_frames) {
+            advance();
+        }
+    }
+    if let TrackAudio::Streaming(renderer) = &mut source {
+        renderer.validate_to_end().map_err(stream_error)?;
+    }
+    wav.finish()?;
+    if total_frames > 0 {
+        advance();
+    }
+    Ok(())
 }
 
 /// Runs CPU-bound work without stalling the async workers that the video
