@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -91,6 +92,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import so.cap.kit.CapApiError
 import so.cap.kit.CapDetail
+import so.cap.kit.CapEditState
 import so.cap.kit.CapFormat
 import so.cap.kit.CapSummary
 import so.cap.kit.SafeUrl
@@ -117,7 +119,7 @@ fun CapDetailScreen(
     player: CapPlayer?,
     session: SessionModel,
     onBack: () -> Unit,
-    onEdit: (CapSummary) -> Unit,
+    onEdit: (CapEditState) -> Unit,
     onAnalytics: (CapSummary) -> Unit,
 ) {
     LaunchedEffect(model) { model.load() }
@@ -202,6 +204,18 @@ fun CapDetailScreen(
                     }
             }
         }
+    }
+    if (model.showsEditingProRequired) {
+        AlertDialog(
+            onDismissRequest = { model.showsEditingProRequired = false },
+            title = { Text(stringResource(R.string.editor_pro_title)) },
+            text = { Text(stringResource(R.string.editor_pro_message)) },
+            confirmButton = {
+                TextButton(onClick = { model.showsEditingProRequired = false }) {
+                    Text(stringResource(R.string.action_ok))
+                }
+            },
+        )
     }
 }
 

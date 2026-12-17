@@ -46,6 +46,8 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import kotlinx.serialization.Serializable
+import so.cap.kit.CapEditState
+import so.cap.kit.CapId
 import so.cap.kit.ShareTarget
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionModel
@@ -55,6 +57,8 @@ import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.ToastHost
 import so.cap.mobile.features.cap.CapDetailModels
 import so.cap.mobile.features.cap.CapDetailScreen
+import so.cap.mobile.features.edit.EditorOutcome
+import so.cap.mobile.features.edit.EditorScreen
 import so.cap.mobile.features.home.AddAction
 import so.cap.mobile.features.home.FolderScreen
 import so.cap.mobile.features.home.HomeScreen
@@ -77,7 +81,13 @@ sealed interface Route : NavKey {
 
     @Serializable data class Folder(val id: String, val name: String, val spaceId: String?) : Route
 
-    @Serializable data class CapEdit(val id: String, val title: String) : Route
+    @Serializable
+    data class Edit(
+        val id: String,
+        val title: String,
+        val duration: Double,
+        val hasEdits: Boolean,
+    ) : Route
 
     @Serializable data class CapAnalytics(val id: String, val title: String) : Route
 
@@ -112,16 +122,21 @@ fun MainShell(
     LaunchedEffect(capModels, capsStack) {
         snapshotFlow { capsStack.filterIsInstance<Route.Cap>() }.collect(capModels::keep)
     }
+    LaunchedEffect(capModels, capsStack) {
+        snapshotFlow { capsStack.filterIsInstance<Route.Edit>().map { it.id } }
+            .collect(capModels::keepEditors)
+    }
 
     var linkSheetOpen by rememberSaveable { mutableStateOf(false) }
     var loomSheetOpen by rememberSaveable { mutableStateOf(false) }
     val top = backStack.lastOrNull()
-    val darkBars = CapTheme.isDark
+    val editing = top is Route.Edit
+    val darkBars = CapTheme.isDark || editing
     SystemBarIcons(
         darkStatusBar = darkBars || (top is Route.Cap && !recorderOpen),
         darkNavigationBar = darkBars,
     )
-    val deferShare = recorderOpen || loomSheetOpen || session.folderDraft != null
+    val deferShare = editing || recorderOpen || loomSheetOpen || session.folderDraft != null
     LaunchedEffect(shareLink, deferShare) {
         val link = shareLink ?: return@LaunchedEffect
         linkSheetOpen = false
@@ -209,6 +224,7 @@ fun MainShell(
             modifier = if (recorderOpen) Modifier.clearAndSetSemantics {} else Modifier,
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
+                if (backStack.lastOrNull() is Route.Edit) return@Scaffold
                 NavigationBar {
                     TabItem(AppTab.Caps, selected = tab == AppTab.Caps) { tab = AppTab.Caps }
                     NavigationBarItem(
@@ -276,22 +292,64 @@ fun MainShell(
                             )
                         }
                         entry<Route.Cap> { route ->
+                            val model = capModels.model(route, session)
                             CapDetailScreen(
-                                model = capModels.model(route, session),
+                                model = model,
                                 player = capModels.player(route),
                                 session = session,
                                 onBack = { capsStack.removeLastOrNull() },
-                                onEdit = { cap -> capsStack.add(Route.CapEdit(cap.id, cap.title)) },
+                                onEdit = { state ->
+                                    if (capsStack.lastOrNull() == route) {
+                                        capsStack.add(
+                                            Route.Edit(
+                                                route.id,
+                                                model.detail?.cap?.title.orEmpty(),
+                                                state.duration,
+                                                state.hasEdits,
+                                            )
+                                        )
+                                    }
+                                },
                                 onAnalytics = { cap ->
                                     capsStack.add(Route.CapAnalytics(cap.id, cap.title))
                                 },
                             )
                         }
-                        entry<Route.CapEdit> { route ->
-                            BackPlaceholder(
-                                title = stringResource(R.string.cap_action_edit),
-                                body = route.title,
-                                onBack = { capsStack.removeLastOrNull() },
+                        entry<Route.Edit> { route ->
+                            val id = checkNotNull(CapId.parse(route.id))
+                            val state =
+                                CapEditState(
+                                    CapEditState.Status.AVAILABLE,
+                                    route.duration,
+                                    route.hasEdits,
+                                )
+                            EditorScreen(
+                                model = capModels.editor(id, route.title, state),
+                                preview = capModels.editorPreview(id),
+                                onFinished = { outcome ->
+                                    capsStack.remove(route)
+                                    val cap =
+                                        capsStack.filterIsInstance<Route.Cap>().lastOrNull {
+                                            it.id == route.id
+                                        }
+                                    when (outcome) {
+                                        EditorOutcome.Cancelled -> {}
+                                        EditorOutcome.Saved -> {
+                                            session.toasts.show(
+                                                "Saving your edit. Your Cap updates in a moment.",
+                                                R.drawable.ic_content_cut,
+                                            )
+                                            cap?.let(capModels::newVersion)
+                                        }
+                                        EditorOutcome.Restored -> {
+                                            session.toasts.show(
+                                                "Restoring the original. Your Cap updates in a moment.",
+                                                R.drawable.ic_history,
+                                            )
+                                            cap?.let(capModels::newVersion)
+                                        }
+                                    }
+                                },
                             )
                         }
                         entry<Route.CapAnalytics> { route ->

@@ -73,6 +73,12 @@ class FixtureRelay(private val fixture: String) : Closeable {
 
     @Volatile var extraReplies: Map<String, Int> = emptyMap()
 
+    @Volatile var editDuration: Double? = null
+
+    @Volatile var editHold: Hold? = null
+
+    @Volatile var refusesMedia = false
+
     @Volatile var listsFolders = true
 
     @Volatile var emptyFirstPage = false
@@ -172,6 +178,17 @@ class FixtureRelay(private val fixture: String) : Closeable {
         if (refused != null && method == "PATCH" && target.endsWith("/sharing")) {
             refused.await()
             return Reply(500, "application/json", "{}".toByteArray())
+        }
+        if (refusesMedia && target.startsWith("/media/")) {
+            return Reply(500, "text/plain", ByteArray(0))
+        }
+        val edits = editDuration
+        if (edits != null && target.matches(Regex("/api/mobile/caps/[^/]+/edit(/restore)?"))) {
+            if (method == "POST") editHold?.await()
+            val answer =
+                if (method == "GET") """{"status":"available","duration":$edits,"hasEdits":false}"""
+                else """{"success":true}"""
+            return Reply(200, "application/json", answer.toByteArray())
         }
         if (method == "POST" && target == "/api/mobile/folders") folderHold?.await()
         if (method == "POST" && target.endsWith("/comments")) {
@@ -340,6 +357,7 @@ class FixtureRelay(private val fixture: String) : Closeable {
         folderHold?.release()
         commentHold?.release()
         passwordHold?.release()
+        editHold?.release()
         socket.close()
     }
 }
