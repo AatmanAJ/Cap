@@ -75,6 +75,7 @@ import so.cap.kit.BackgroundSource
 import so.cap.kit.CameraConfiguration
 import so.cap.kit.CameraShape
 import so.cap.kit.Studio
+import so.cap.kit.ZoomCause
 import so.cap.kit.ZoomSegment
 import so.cap.mobile.R
 import so.cap.mobile.designsystem.CapColorSwatch
@@ -605,7 +606,7 @@ private fun tickValue(x: Float, width: Int, range: ClosedFloatingPointRange<Floa
 }
 
 @Composable
-fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
+fun ZoomPanel(model: StudioEditorModel, onSuggest: () -> Unit, modifier: Modifier = Modifier) {
     val project = model.project
     val selectedIndex =
         model.selectedZoom?.takeIf {
@@ -613,11 +614,18 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                 project.zoomSegments.getOrNull(it)?.contains(model.outputTime) == true
         }
     val selected = selectedIndex?.let { project.zoomSegments[it] }
-
+    val analysis = model.analysis
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (project.zoomSegments.isNotEmpty()) {
             val zooms = project.zoomSegments
-            val (one, many) = R.string.zoom_count_manual_one to R.string.zoom_count_manual
+            val (one, many) =
+                when {
+                    !zooms.all { it.suggested } ->
+                        R.string.zoom_count_manual_one to R.string.zoom_count_manual
+                    zooms.all { it.cause == ZoomCause.TAP } ->
+                        R.string.zoom_count_suggestions_one to R.string.zoom_count_suggestions
+                    else -> R.string.zoom_count_found_one to R.string.zoom_count_found
+                }
             Text(
                 stringResource(
                     R.string.studio_zoom_summary,
@@ -629,12 +637,51 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(vertical = 4.dp),
             )
         }
-        if (project.zoomSegments.isEmpty())
-            Text(
-                stringResource(R.string.zoom_empty_hint),
-                color = Color.White,
-                style = CapType.bodyText,
+        when {
+            analysis is StudioEditorModel.ZoomAnalysis.Running -> {
+                EditorMessage(
+                    stringResource(R.string.zoom_analysing, (analysis.progress * 100).toInt())
+                )
+                EditorProgress(analysis.progress, Modifier.testTag("studio-zoom-analysis"))
+                EditorAction(
+                    stringResource(R.string.zoom_stop),
+                    model::stopSuggesting,
+                    Modifier.fillMaxWidth().testTag("studio-zoom-stop"),
+                    foreground = CapTheme.colors.link,
+                )
+            }
+            analysis is StudioEditorModel.ZoomAnalysis.Failed ->
+                EditorMessage(
+                    stringResource(R.string.zoom_failed_title),
+                    stringResource(R.string.zoom_analysis_failed),
+                )
+            project.zoomSegments.isEmpty() -> {
+                if (analysis is StudioEditorModel.ZoomAnalysis.Finished && analysis.found == 0) {
+                    EditorMessage(
+                        stringResource(R.string.zoom_none_title),
+                        stringResource(R.string.zoom_none_found),
+                    )
+                } else
+                    EditorMessage(
+                        stringResource(R.string.zoom_suggest),
+                        stringResource(R.string.zoom_find_detail),
+                    )
+            }
+        }
+        if (project.zoomSegments.isEmpty() && analysis !is StudioEditorModel.ZoomAnalysis.Running) {
+            EditorAction(
+                stringResource(
+                    when (analysis) {
+                        is StudioEditorModel.ZoomAnalysis.Failed -> R.string.editor_retry
+                        is StudioEditorModel.ZoomAnalysis.Finished -> R.string.zoom_find_again
+                        else -> R.string.zoom_suggest
+                    }
+                ),
+                onSuggest,
+                Modifier.fillMaxWidth().testTag("studio-zoom-suggest"),
+                background = CapTheme.colors.action,
             )
+        }
         project.zoomSegments.forEachIndexed { index, zoom ->
             ZoomRow(
                 zoom = zoom,
@@ -644,6 +691,11 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                     if (model.isPlaying) model.pause()
                     model.seek(zoom.start)
                     model.selectZoom(index)
+                },
+                onKeep = {
+                    if (model.isPlaying) model.pause()
+                    model.selectZoom(index)
+                    model.keepZoom()
                 },
                 onRemove = {
                     if (model.isPlaying) model.pause()
@@ -660,6 +712,8 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(vertical = 4.dp),
             )
         }
+        if (project.zoomSegments.isEmpty() && analysis is StudioEditorModel.ZoomAnalysis.Running)
+            return@Column
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -680,6 +734,28 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
                 foreground = CapTheme.colors.link,
                 modifier = Modifier.testTag("studio-zoom-add"),
             )
+            val suggestions = project.zoomSegments.count { it.suggested }
+            if (suggestions > 1) {
+                EditorAction(
+                    stringResource(
+                        if (suggestions == 2) R.string.zoom_keep_both else R.string.zoom_keep_all
+                    ),
+                    model::keepAllZooms,
+                    Modifier.testTag("studio-zoom-keep-all"),
+                    background = CapTheme.colors.action,
+                )
+            } else if (
+                project.zoomSegments.isNotEmpty() &&
+                    suggestions == 0 &&
+                    analysis !is StudioEditorModel.ZoomAnalysis.Running
+            ) {
+                EditorAction(
+                    stringResource(R.string.zoom_suggest),
+                    onSuggest,
+                    Modifier.testTag("studio-zoom-suggest"),
+                    background = CapTheme.colors.action,
+                )
+            }
         }
         if (selected == null) return@Column
         PanelTickSlider(
@@ -697,6 +773,18 @@ fun ZoomPanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
         )
     }
 }
+
+@Composable
+private fun zoomLabel(zoom: ZoomSegment): String =
+    stringResource(
+        when (zoom.cause) {
+            ZoomCause.TAP -> R.string.zoom_tap_label
+            ZoomCause.ACTIVITY -> R.string.zoom_activity_label
+            null ->
+                if (zoom.suggested) R.string.zoom_suggested_label else R.string.zoom_manual_label
+        },
+        zoomPlace(zoom),
+    )
 
 @Composable
 internal fun zoomPlace(zoom: ZoomSegment): String {
@@ -728,10 +816,11 @@ private fun ZoomRow(
     selected: Boolean,
     onMoveFocus: (Double, Double) -> Unit,
     onSelect: () -> Unit,
+    onKeep: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val time = so.cap.kit.CapFormat.timestamp(zoom.start)
-    val label = stringResource(R.string.zoom_manual_label, zoomPlace(zoom))
+    val label = zoomLabel(zoom)
     val factor = String.format(Locale.ROOT, "%.1f×", zoom.amount)
     val moves =
         if (selected) {
@@ -781,10 +870,18 @@ private fun ZoomRow(
                     style = CapType.secondary.monospacedDigit(),
                 )
             }
-
+            if (zoom.suggested) {
+                val keep = stringResource(R.string.zoom_keep_suggestion, time)
+                EditorAction(
+                    stringResource(R.string.zoom_keep),
+                    onKeep,
+                    Modifier.semantics { contentDescription = keep },
+                    foreground = CapTheme.colors.link,
+                )
+            }
             EditorIcon(
                 R.drawable.ic_delete,
-                stringResource(R.string.zoom_delete, time),
+                stringResource(R.string.zoom_use_switch, time),
                 true,
                 onRemove,
             )

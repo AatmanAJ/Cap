@@ -260,6 +260,7 @@ class StudioRecordingService : Service() {
                     resources.configuration.densityDpi,
                     screenFormat.fps,
                     writer.inputSurface,
+                    repeatsStillFrames = true,
                 ) {
                     main.post { stop(ScreenRecordingStop.FAILED) }
                 }

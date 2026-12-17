@@ -58,6 +58,7 @@ import so.cap.mobile.designsystem.monospacedDigit
 fun StudioEditorScreen(
     model: StudioEditorModel,
     onClose: () -> Unit,
+    onSuggestZooms: () -> Unit,
     onExport: () -> Unit,
     export: StudioExportModel,
     exportContent: @Composable (Modifier) -> Unit,
@@ -194,7 +195,7 @@ fun StudioEditorScreen(
                                 .padding(horizontal = 20.dp, vertical = 8.dp)
                                 .testTag("studio-panel")
                         ) {
-                            StudioPanel(model, tool)
+                            StudioPanel(model, tool, onSuggestZooms)
                         }
                     model.activeClip != null -> ClipActions(model)
                     else -> RootToolRow(model)
@@ -355,6 +356,15 @@ private fun RootToolRow(model: StudioEditorModel) {
             label = toolLabel(tool),
             icon = toolIcon(tool),
             tag = "studio-tool-" + tool.name.lowercase(Locale.ROOT),
+            badge =
+                model.project.zoomSegments
+                    .count { it.suggested || it.cause != null }
+                    .takeIf {
+                        tool == StudioEditorModel.Tool.ZOOM &&
+                            it > 0 &&
+                            model.project.zoomsSuggested
+                    }
+                    ?.toString(),
         ) {
             model.choose(tool)
         }
@@ -431,7 +441,11 @@ private fun ClipActions(model: StudioEditorModel) {
 }
 
 @Composable
-private fun StudioPanel(model: StudioEditorModel, tool: StudioEditorModel.Tool) {
+private fun StudioPanel(
+    model: StudioEditorModel,
+    tool: StudioEditorModel.Tool,
+    onSuggestZooms: () -> Unit,
+) {
     CapPanelScaffold(title = toolLabel(tool), onDone = model::closePanel) {
         val project = model.project
         when (tool) {
@@ -454,7 +468,7 @@ private fun StudioPanel(model: StudioEditorModel, tool: StudioEditorModel.Tool) 
                     onAdjusted = model::finishAdjusting,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            StudioEditorModel.Tool.ZOOM -> ZoomPanel(model, Modifier.fillMaxWidth())
+            StudioEditorModel.Tool.ZOOM -> ZoomPanel(model, onSuggestZooms, Modifier.fillMaxWidth())
         }
     }
 }

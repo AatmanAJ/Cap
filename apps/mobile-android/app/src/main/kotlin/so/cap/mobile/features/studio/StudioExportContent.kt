@@ -147,7 +147,12 @@ fun StudioExportContent(
                         tag = "export-quality",
                         id = { it.name.lowercase(Locale.ROOT) },
                     )
-
+                    if (exports.offersMotionBlur)
+                        PanelSwitchRow(
+                            stringResource(R.string.export_motion_blur),
+                            exports.motionBlur,
+                            exports::blur,
+                        )
                     Text(
                         stringResource(R.string.export_summary),
                         Modifier.padding(vertical = 10.dp),
