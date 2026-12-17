@@ -44,7 +44,7 @@
         <item quantity="one">This device supports up to %1$d frame per second at this quality.</item>
         <item quantity="other">This device supports up to %1$d frames per second at this quality.</item>
     </plurals>
-    <string name="recording_defaults_camera">Studio</string>
+    <string name="recording_defaults_camera">Screen and Studio</string>
 
     <string name="organisation_title">Organisation</string>
     <string name="organisation_choose">Choose a workspace</string>

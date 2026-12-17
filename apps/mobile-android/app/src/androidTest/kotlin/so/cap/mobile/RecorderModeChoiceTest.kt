@@ -2,6 +2,7 @@ package so.cap.mobile
 
 import android.Manifest
 import android.content.Intent
+import android.os.Build
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -72,6 +73,38 @@ class RecorderModeChoiceTest {
         compose.onNode(hasText("Use screen")).performScrollTo().performClick()
 
         compose.waitUntil(UI_TIMEOUT) { savedInstantMode() == "SCREEN" }
+    }
+
+    @Test
+    fun allowingTheCameraInScreenModeMakesItAvailableForCameraRecordings() {
+        app.preselectCameraSource()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            automation.grantRuntimePermission(
+                app.packageName,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+        }
+        app.deniedRuntimePermissions = setOf(RuntimeAppPermission.Camera)
+        launch()
+        compose.onNode(hasText("Not now")).performClick()
+        compose.onNode(hasText("Use screen")).performScrollTo().performClick()
+        compose.onNode(hasContentDescription("Camera is off. Tap to turn it on")).performClick()
+        app.deniedRuntimePermissions = emptySet()
+        compose.onNode(hasText("Allow camera")).performClick()
+        compose.waitUntil(UI_TIMEOUT) {
+            compose
+                .onAllNodes(hasContentDescription("Camera preview. Tap to turn the camera off"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+
+        compose.onNode(hasText("Source")).performClick()
+        compose.onNode(hasText("Camera") and hasTestTag("source-CAMERA")).performClick()
+
+        compose.onNode(hasText("Cap needs your camera")).assertDoesNotExist()
+        compose.onNode(hasContentDescription("Camera preview")).assertExists()
     }
 
     @Test

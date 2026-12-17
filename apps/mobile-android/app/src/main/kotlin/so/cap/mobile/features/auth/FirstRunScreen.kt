@@ -1,5 +1,6 @@
 package so.cap.mobile.features.auth
 
+import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,9 +47,11 @@ import so.cap.mobile.designsystem.CapPrimaryButton
 import so.cap.mobile.designsystem.CapTextAction
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
+import so.cap.mobile.features.permissions.PermissionContextSheet
 import so.cap.mobile.features.permissions.RuntimeAppPermission
 import so.cap.mobile.features.permissions.RuntimePermissionPrimeSheet
 import so.cap.mobile.features.permissions.granted
+import so.cap.mobile.features.permissions.openOverlaySettings
 import so.cap.mobile.features.permissions.rememberRuntimePermissionRequester
 
 @Composable
@@ -55,11 +60,13 @@ fun FirstRunScreen(preferences: FirstRunPreferences, onContinue: () -> Unit) {
     val requester = rememberRuntimePermissionRequester(preferences)
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
+    var explainOverlay by rememberSaveable { mutableStateOf(false) }
     val priming = requester.prime
     val runtimeStates =
         remember(refresh, priming != null) {
             RuntimeAppPermission.entries.associateWith { it.granted(context) }
         }
+    val overlayGranted = remember(refresh, explainOverlay) { Settings.canDrawOverlays(context) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = CapTheme.colors.canvas) {
         EntryPage(
@@ -99,13 +106,21 @@ fun FirstRunScreen(preferences: FirstRunPreferences, onContinue: () -> Unit) {
                     requester.ask(RuntimeAppPermission.Notifications) {}
                 }
                 PermissionRow(
+                    R.drawable.ic_entry_overlay,
+                    stringResource(R.string.first_run_overlay),
+                    stringResource(R.string.first_run_overlay_detail),
+                    overlayGranted,
+                ) {
+                    explainOverlay = true
+                }
+                PermissionRow(
                     R.drawable.ic_entry_capture,
                     stringResource(R.string.first_run_screen_capture),
                     stringResource(R.string.first_run_screen_capture_detail),
                 )
             },
             actions = {
-                if (priming == null) {
+                if (priming == null && !explainOverlay) {
                     CapPrimaryButton(
                         stringResource(R.string.sign_in_continue),
                         onContinue,
@@ -121,6 +136,19 @@ fun FirstRunScreen(preferences: FirstRunPreferences, onContinue: () -> Unit) {
         )
     }
     RuntimePermissionPrimeSheet(requester)
+    if (explainOverlay) {
+        PermissionContextSheet(
+            title = stringResource(R.string.first_run_overlay_title),
+            detail = stringResource(R.string.first_run_overlay_message),
+            action = stringResource(R.string.permission_open_settings),
+            onAllow = {
+                explainOverlay = false
+                openOverlaySettings(context)
+            },
+            onNotNow = { explainOverlay = false },
+            onDismiss = { explainOverlay = false },
+        )
+    }
 }
 
 @Composable

@@ -69,7 +69,7 @@ class FirstRunTest {
 
         compose.onNode(hasText("Choose what to allow.")).assertIsDisplayed()
         compose.onNode(hasText("You can change these later in Settings.")).assertIsDisplayed()
-        compose.onNode(hasText("Show over other apps")).assertDoesNotExist()
+        compose.onNode(hasText("Show over other apps")).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Microphone")).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Camera")).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Notifications")).performScrollTo().assertIsDisplayed()
@@ -138,6 +138,19 @@ class FirstRunTest {
         compose.onNode(hasText("Close")).performClick()
         compose.onNode(hasText("Microphone is blocked")).assertDoesNotExist()
         compose.onNode(settings).assertIsEnabled()
+        assertFalse(app.services.firstRun.completed())
+    }
+
+    @Test
+    fun overlaySettingsAreExplainedBeforeLeavingCap() {
+        showPermissionCentre()
+        val allow = hasContentDescription("Allow Show over other apps")
+        compose.onNode(allow).performScrollTo().performClick()
+        compose.onNode(hasText("Keep Cap on top?")).assertIsDisplayed()
+        compose.onNode(hasText("Open Settings")).assertIsEnabled()
+        compose.onNode(hasText("Not now")).performClick()
+        compose.onNode(hasText("Keep Cap on top?")).assertDoesNotExist()
+        compose.onNode(allow).assertIsEnabled()
         assertFalse(app.services.firstRun.completed())
     }
 }

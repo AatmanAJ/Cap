@@ -1,5 +1,9 @@
 package so.cap.mobile.features.record
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -60,9 +65,12 @@ import kotlin.time.Duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import so.cap.kit.DeepLink
+import so.cap.kit.OverlayPermissionFlow
+import so.cap.kit.OverlayStep
 import so.cap.kit.RecorderLaunchMode
 import so.cap.media.CameraCapture.Facing
 import so.cap.media.VideoEncoderCapabilities
@@ -96,6 +104,12 @@ import so.cap.mobile.services.ScreenshotService
 import so.cap.mobile.services.ScreenshotState
 import so.cap.mobile.services.StudioRecordingService
 import so.cap.mobile.services.StudioRecordingState
+
+private val OverlayFlowSaver =
+    Saver<OverlayPermissionFlow?, BooleanArray>(
+        save = { flow -> flow?.let { booleanArrayOf(it.declined, it.inSettings) } },
+        restore = { OverlayPermissionFlow(declined = it[0], inSettings = it[1]) },
+    )
 
 private fun instantSource(saved: String?): RecordMode =
     if (saved == RecordMode.CAMERA.name) RecordMode.CAMERA else RecordMode.SCREEN
@@ -182,6 +196,18 @@ internal fun RecordScreen(
     }
     var studioCamera by rememberSaveable { mutableStateOf(defaults.cameraOn) }
     var studioMicrophone by rememberSaveable { mutableStateOf(defaults.microphoneOn) }
+    var screenCamera by rememberSaveable {
+        mutableStateOf(defaults.cameraOn && RuntimeAppPermission.Camera.granted(context))
+    }
+    var withOverlay by rememberSaveable { mutableStateOf(false) }
+    var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var overlayFlow by
+        rememberSaveable(stateSaver = OverlayFlowSaver) {
+            mutableStateOf<OverlayPermissionFlow?>(null)
+        }
+    var overlayFor by rememberSaveable { mutableStateOf<CaptureMode?>(null) }
+    var overlayInSettings by rememberSaveable { mutableStateOf(false) }
+    var overlaySheet by rememberSaveable { mutableStateOf(false) }
     val studio by StudioRecordingService.current.collectAsState()
     var cameraGranted by remember { mutableStateOf(RuntimeAppPermission.Camera.granted(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -201,6 +227,7 @@ internal fun RecordScreen(
                     granted,
                     studioCamera,
                     studioMicrophone,
+                    overlay = withOverlay,
                     quality = defaults.quality,
                     framesPerSecond = defaults.framesPerSecond,
                     countdownSeconds = defaults.countdownSeconds,
@@ -246,6 +273,8 @@ internal fun RecordScreen(
                     context,
                     granted,
                     model.screenMicrophone,
+                    camera = screenCamera,
+                    overlay = withOverlay,
                     folderId = folderId,
                     quality = defaults.quality,
                     framesPerSecond = defaults.framesPerSecond,
@@ -258,19 +287,99 @@ internal fun RecordScreen(
             captureStarting = false
         }
     }
+    fun proceed(step: OverlayStep) {
+        when (step) {
+            OverlayStep.Explain -> overlaySheet = true
+            OverlayStep.OpenSettings -> {
+                overlaySheet = false
+                overlayInSettings = true
+                coordinator.pendingOverlayMode = overlayFor
+                try {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    overlayFlow?.returned(false)?.let(::proceed)
+                }
+            }
+            is OverlayStep.Record -> {
+                overlaySheet = false
+                overlayInSettings = false
+                coordinator.pendingOverlayMode = null
+                overlayFlow = null
+                overlayGranted = Settings.canDrawOverlays(context)
+                withOverlay = step.overlay
+                when (overlayFor) {
+                    CaptureMode.INSTANT -> consent.launch(Unit)
+                    CaptureMode.STUDIO -> studioConsent.launch(Unit)
+                    else -> Unit
+                }
+                overlayFor = null
+            }
+        }
+    }
+    val askForOverlay: (CaptureMode?) -> Unit = { mode ->
+        scope.launch {
+            val flow =
+                OverlayPermissionFlow(declined = mode != null && capture.overlayDeclined.first())
+            overlayFlow = flow
+            overlayFor = mode
+            proceed(flow.start(Settings.canDrawOverlays(context)))
+        }
+    }
+    LaunchedEffect(coordinator.pendingOverlayMode) {
+        val pending = coordinator.pendingOverlayMode ?: return@LaunchedEffect
+        if (overlayFor == null) overlayFor = pending
+        if (overlayFlow == null)
+            overlayFlow = OverlayPermissionFlow(declined = false, inSettings = true)
+        overlayInSettings = true
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        overlayGranted = Settings.canDrawOverlays(context)
+        if (!overlayInSettings) return@LifecycleEventEffect
+        val flow = overlayFlow ?: OverlayPermissionFlow(declined = false, inSettings = true)
+        overlayFlow = flow
+        flow.returned(overlayGranted)?.let { step ->
+            if (overlayGranted) capture.setOverlayDeclined(false)
+            proceed(step)
+        }
+    }
+    if (overlaySheet) {
+        OverlaySheet(
+            studio = overlayFor == CaptureMode.STUDIO,
+            onAllow = { overlayFlow?.allow()?.let(::proceed) },
+            onNotNow = {
+                capture.setOverlayDeclined(true)
+                overlayFlow?.notNow()?.let(::proceed)
+            },
+            onDismiss = {
+                overlaySheet = false
+                overlayFlow = null
+                overlayFor = null
+            },
+        )
+    }
     val permissions = rememberRuntimePermissionRequester(firstRun)
     LaunchedEffect(model) {
         model.screenCommands.collect { command ->
             when (command) {
                 ScreenCommand.AskConsent ->
                     permissions.ask(RuntimeAppPermission.Notifications) { outcome ->
-                        if (outcome != PermissionOutcome.Cancelled) consent.launch(Unit)
+                        if (outcome != PermissionOutcome.Cancelled)
+                            askForOverlay(CaptureMode.INSTANT)
                     }
                 ScreenCommand.Stop -> ScreenRecordingService.stop(context)
             }
         }
     }
     LaunchedEffect(model) { ScreenRecordingService.current.collect(model::screenChanged) }
+    val screenCountdown = (model.screen as? ScreenRecordingState.Counting)?.recordingAt
+    val studioCountdown = (studio as? StudioRecordingState.Counting)?.recordingAt
+    val serviceCountdown = screenCountdown ?: studioCountdown
+    val serviceCountdownRemaining = serviceCountdownSeconds(serviceCountdown)
     val countingDown =
         countdown.remaining != null ||
             model.screen is ScreenRecordingState.Counting ||
@@ -340,7 +449,7 @@ internal fun RecordScreen(
     val screenshot by ScreenshotService.current.collectAsState()
     val screenshotConsent =
         rememberLauncherForActivityResult(ScreenCaptureConsent()) { granted ->
-            if (granted != null && captureMode == CaptureMode.SCREENSHOT) {
+            if (granted != null) {
                 ScreenshotService.start(
                     context,
                     granted,
@@ -372,16 +481,16 @@ internal fun RecordScreen(
                 }
             }
         }
-    val recording = model.isRecording || studio is StudioRecordingState.Recording
+    val recording = model.isRecording
     val recorderDark =
         CapTheme.isDark ||
             countingDown ||
             model.isRecording ||
             model.screen is ScreenRecordingState.Recording ||
             studio is StudioRecordingState.Recording
-    DisposableEffect(model.isRecording) {
+    DisposableEffect(recording) {
         val insets = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        if (model.isRecording) {
+        if (recording) {
             insets?.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insets?.hide(WindowInsetsCompat.Type.systemBars())
@@ -412,19 +521,31 @@ internal fun RecordScreen(
         }
     }
     val startScreenRecording = {
+        val askCamera: () -> Unit = {
+            if (screenCamera && !RuntimeAppPermission.Camera.granted(context)) {
+                permissions.ask(RuntimeAppPermission.Camera) { outcome ->
+                    if (outcome != PermissionOutcome.Cancelled) {
+                        if (!RuntimeAppPermission.Camera.granted(context)) screenCamera = false
+                        model.recordScreen()
+                    }
+                }
+            } else {
+                model.recordScreen()
+            }
+        }
         if (model.screenMicrophone && !model.hasMicrophone) {
             permissions.ask(RuntimeAppPermission.Microphone) { outcome ->
                 model.updateMicrophonePermission(RuntimeAppPermission.Microphone.granted(context))
-                if (outcome != PermissionOutcome.Cancelled) model.recordScreen()
+                if (outcome != PermissionOutcome.Cancelled) askCamera()
             }
         } else {
-            model.recordScreen()
+            askCamera()
         }
     }
     val startStudioCapture = {
         val begin: () -> Unit = {
             if (studio is StudioRecordingState.Recording) StudioRecordingService.stop(context)
-            else studioConsent.launch(Unit)
+            else askForOverlay(CaptureMode.STUDIO)
         }
         val askCamera: () -> Unit = {
             if (studioCamera && !RuntimeAppPermission.Camera.granted(context)) {
@@ -473,6 +594,19 @@ internal fun RecordScreen(
         } else {
             permissions.ask(RuntimeAppPermission.Microphone) { outcome ->
                 if (outcome == PermissionOutcome.Granted) studioMicrophone = true
+            }
+        }
+    }
+    val toggleScreenCamera = {
+        cameraGranted = RuntimeAppPermission.Camera.granted(context)
+        if (screenCamera && cameraGranted) {
+            screenCamera = false
+        } else if (cameraGranted) {
+            screenCamera = true
+        } else {
+            permissions.ask(RuntimeAppPermission.Camera) { outcome ->
+                cameraGranted = RuntimeAppPermission.Camera.granted(context)
+                if (outcome == PermissionOutcome.Granted) screenCamera = true
             }
         }
     }
@@ -618,6 +752,12 @@ internal fun RecordScreen(
                         )
                     },
                 ),
+                OverlayControls(
+                    screenCamera = screenCamera && cameraGranted,
+                    overlayOff = !overlayGranted,
+                    onToggleScreenCamera = toggleScreenCamera,
+                    onTurnOnOverlay = { askForOverlay(null) },
+                ),
                 close,
                 onOpenSettings,
                 onOpenLibrary,
@@ -680,6 +820,13 @@ internal fun RecordScreen(
     }
 }
 
+private class OverlayControls(
+    val screenCamera: Boolean,
+    val overlayOff: Boolean,
+    val onToggleScreenCamera: () -> Unit,
+    val onTurnOnOverlay: () -> Unit,
+)
+
 private class StudioControls(
     val state: StudioRecordingState,
     val camera: Boolean,
@@ -709,6 +856,7 @@ private fun Controls(
     onCaptureMode: (CaptureMode) -> Unit,
     studio: StudioControls,
     screenshot: ScreenshotControls,
+    overlay: OverlayControls,
     onConfirmCameraDiscard: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLibrary: () -> Unit,
@@ -866,6 +1014,7 @@ private fun Controls(
     val cameraOn =
         when {
             captureMode == CaptureMode.STUDIO -> studio.camera
+            screenMode -> overlay.screenCamera
             cameraMode -> phase != RecordPhase.CameraDenied
             else -> false
         }
@@ -1006,6 +1155,13 @@ private fun Controls(
                 if (model.hasMicrophone) model.toggleScreenMicrophone() else askForMicrophone()
         }
     }
+    val camera: () -> Unit = {
+        when {
+            captureMode == CaptureMode.STUDIO -> studio.onToggleCamera()
+            cameraMode -> Unit
+            else -> overlay.onToggleScreenCamera()
+        }
+    }
     RecorderHome(
         modes = modeItems,
         mode = captureMode.name,
@@ -1036,12 +1192,12 @@ private fun Controls(
         clock = clock,
         microphoneOn = microphoneOn,
         cameraOn = cameraOn,
-        cameraVisible = cameraMode || (captureMode == CaptureMode.STUDIO && open),
+        cameraVisible = cameraMode || ((screenMode || captureMode == CaptureMode.STUDIO) && open),
         cameraInteractive =
             when (captureMode) {
                 CaptureMode.STUDIO -> studio.state !is StudioRecordingState.Recording
                 CaptureMode.SCREENSHOT -> false
-                CaptureMode.INSTANT -> false
+                CaptureMode.INSTANT -> screenMode
             },
         readoutWarning = readoutWarning,
         accessoryVisible = open || (cameraMode && model.isRecording),
@@ -1069,7 +1225,7 @@ private fun Controls(
             if (cameraMode && model.isRecording) onConfirmCameraDiscard else null,
         onPause = pause,
         onMicrophone = microphone,
-        onCamera = studio.onToggleCamera,
+        onCamera = camera,
         onLibrary = onOpenLibrary,
         onSettings = onOpenSettings,
         uploadRecovery = uploadRecovery,
@@ -1079,7 +1235,7 @@ private fun Controls(
         cameraPreview =
             when {
                 cameraMode -> cameraPreview
-                captureMode == CaptureMode.STUDIO -> livePreview
+                screenMode || captureMode == CaptureMode.STUDIO -> livePreview
                 else -> null
             },
         dialAccessory =
@@ -1105,6 +1261,22 @@ private fun Controls(
                     onCancelCountdown()
                     capture.setInstantMode(mode.name)
                     model.choose(mode)
+                }
+                if (screenMode && overlay.overlayOff) {
+                    RecorderRow(
+                        stringResource(R.string.overlay_off),
+                        modifier =
+                            Modifier.clip(RoundedCornerShape(12.dp))
+                                .clickable(role = Role.Button, onClick = overlay.onTurnOnOverlay),
+                        color = CapTheme.colors.link,
+                        leading = {
+                            RecorderIcon(R.drawable.ic_picture_in_picture_alt, CapTheme.colors.link)
+                        },
+                        trailing = {
+                            RecorderIcon(R.drawable.ic_cap_chevron_right, CapTheme.colors.link)
+                        },
+                    )
+                    RecorderDivider()
                 }
             }
         },

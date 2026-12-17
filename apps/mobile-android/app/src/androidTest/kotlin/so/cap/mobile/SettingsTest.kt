@@ -394,13 +394,13 @@ class SettingsTest {
     }
 
     @Test
-    fun theCameraDefaultIsScopedToStudioRecordings() {
+    fun theCameraDefaultIsScopedToScreenAndStudioRecordings() {
         launch()
         compose.onNode(hasContentDescription("Account and settings")).performClick()
         row("Recording defaults").scrollToAndClick()
 
         compose
-            .onNode(hasText("Camera") and hasText("Studio") and isToggleable())
+            .onNode(hasText("Camera") and hasText("Screen and Studio") and isToggleable())
             .performScrollTo()
             .assertIsDisplayed()
     }

@@ -360,6 +360,10 @@
     <string name="first_run_microphone_detail">Record your voice.</string>
     <string name="first_run_notifications">Notifications</string>
     <string name="first_run_notifications_detail">Recording and upload alerts.</string>
+    <string name="first_run_overlay">Show over other apps</string>
+    <string name="first_run_overlay_detail">Keep controls in reach.</string>
+    <string name="first_run_overlay_title">Keep Cap on top?</string>
+    <string name="first_run_overlay_message">Allow Cap to show controls over other apps. Otherwise, use the recording notification to stop.</string>
     <string name="first_run_screen_capture">Screen capture</string>
     <string name="first_run_screen_capture_detail">Android will ask you.</string>
     <string name="first_run_settings">Settings</string>
