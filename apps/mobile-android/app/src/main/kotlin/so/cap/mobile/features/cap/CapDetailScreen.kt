@@ -108,6 +108,7 @@ import so.cap.mobile.designsystem.monospacedDigit
 import so.cap.mobile.designsystem.openInBrowser
 import so.cap.mobile.features.cap.CapDetailModel.Content
 import so.cap.mobile.features.cap.CapDetailModel.Section
+import so.cap.mobile.features.home.LocalCapSelection
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -120,6 +121,7 @@ fun CapDetailScreen(
     onAnalytics: (CapSummary) -> Unit,
 ) {
     LaunchedEffect(model) { model.load() }
+    val isPaneRoot = LocalCapSelection.current?.selected == model.id.rawValue
     var composerFocused by
         remember(model, model.content is Content.Loaded) { mutableStateOf(false) }
     val hideToolbar =
@@ -136,11 +138,13 @@ fun CapDetailScreen(
             if (hideToolbar)
                 Spacer(
                     Modifier.fillMaxWidth()
-                        .background(CapTheme.colors.viewer)
+                        .background(
+                            if (isPaneRoot) CapTheme.colors.canvas else CapTheme.colors.viewer
+                        )
                         .windowInsetsTopHeight(WindowInsets.safeDrawing)
                 )
             else
-                DetailTopBar(onBack) {
+                DetailTopBar(onBack, showBack = !isPaneRoot) {
                     (model.content as? Content.Loaded)?.let {
                         CapMoreActions(
                             model,
@@ -170,6 +174,7 @@ fun CapDetailScreen(
                         composerFocused = composerFocused,
                         onComposerFocusChange = { composerFocused = it },
                         hideToolbar = hideToolbar,
+                        inLibraryPane = LocalCapSelection.current != null,
                     )
                 Content.Locked -> PasswordGate(model)
                 Content.Restricted ->
@@ -219,21 +224,31 @@ fun CapDetailScreen(
 @Composable
 private fun DetailTopBar(
     onBack: () -> Unit,
+    showBack: Boolean,
     actions: @Composable () -> Unit = {},
 ) {
     CapTopBar(
         modifier =
             Modifier.fillMaxWidth()
-                .background(CapTheme.colors.viewer)
+                .background(if (showBack) CapTheme.colors.viewer else CapTheme.colors.canvas)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                 .background(CapTheme.colors.viewer),
         navigation = {
-            CapIconButton(
-                R.drawable.ic_arrow_back,
-                stringResource(R.string.navigate_back),
-                onClick = onBack,
-                tint = Color.White,
-            )
+            if (showBack) {
+                CapIconButton(
+                    R.drawable.ic_arrow_back,
+                    stringResource(R.string.navigate_back),
+                    onClick = onBack,
+                    tint = Color.White,
+                )
+            } else {
+                CapIconButton(
+                    R.drawable.ic_close,
+                    stringResource(R.string.viewer_close_detail),
+                    onClick = onBack,
+                    tint = Color.White,
+                )
+            }
         },
         actions = { actions() },
     )

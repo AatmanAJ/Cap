@@ -1,5 +1,7 @@
 package so.cap.mobile
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
@@ -129,9 +131,7 @@ class LibraryTest {
             sessions = ViewModelProvider(it)[SessionHolder::class.java]
             keyboard = KeyboardSettled(it)
         }
-        compose.registerIdlingResource(loaded)
         compose.registerIdlingResource(keyboard)
-        compose.waitForIdle()
         scenario.onActivity { activity ->
             val toasts = sessions.session?.toasts ?: return@onActivity
             activity.lifecycleScope.launch {
@@ -139,6 +139,8 @@ class LibraryTest {
             }
         }
         compose.onNode(hasContentDescription("Open the library")).performClick()
+        compose.registerIdlingResource(loaded)
+        compose.waitForIdle()
     }
 
     private fun await(signal: () -> Boolean) {
@@ -665,6 +667,52 @@ class LibraryTest {
         await { cap.content is CapDetailModel.Content.Loaded }
         compose.onNode(hasText("Walkthrough: the new Cap 0.6.2 editor")).assertIsDisplayed()
         compose.onNode(hasContentDescription("Back")).performClick()
+        chip("My Caps").assertIsDisplayed()
+    }
+
+    @Test
+    fun pastingATimedReplyOpensThePlayerAndBackReturnsToTheFolder() {
+        launch()
+        compose.onNode(hasContentDescription("Launch folder, 4 Caps")).performClick()
+        heading("Launch").assertIsDisplayed()
+        openFromTheAddMenu("Open a Cap link")
+        lateinit var models: CapDetailModels
+        scenario.onActivity {
+            models = ViewModelProvider(it)[CapDetailModels::class.java]
+            it.getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(
+                    ClipData.newPlainText("Cap", "https://cap.so/s/cap_stress?t=8&reply=r2")
+                )
+        }
+        compose.onNode(hasText("Paste")).performClick()
+        val route = Route.Cap("cap_stress", startTime = 8.0, commentId = "r2")
+        await { (models.player(route)?.currentTime ?: 0.0) >= 8.0 }
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        heading("Launch").assertIsDisplayed()
+    }
+
+    @Test
+    fun aTimedIntentReplacesTheOpenLinkSheetWithoutSubmittingItsDraft() {
+        launch()
+        openFromTheAddMenu("Open a Cap link")
+        field().performTextReplacement("cap_stress")
+        lateinit var models: CapDetailModels
+        scenario.onActivity {
+            models = ViewModelProvider(it)[CapDetailModels::class.java]
+            it.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("cap://s/cap_stress?t=8"),
+                    it,
+                    MainActivity::class.java,
+                )
+            )
+        }
+        val route = Route.Cap("cap_stress", startTime = 8.0)
+        await { (models.player(route)?.currentTime ?: 0.0) >= 8.0 }
+        compose.onNode(hasText("Paste")).assertDoesNotExist()
+        assertTrue(models.player(Route.Cap("cap_stress")) == null)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         chip("My Caps").assertIsDisplayed()
     }
 

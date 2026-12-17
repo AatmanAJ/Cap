@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -89,7 +90,8 @@ internal fun LibraryContent(
 ) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     val search = query
-    BackHandler(enabled = search != null) { query = null }
+    val selection = LocalCapSelection.current
+    BackHandler(enabled = search != null && selection?.selected == null) { query = null }
     LifecycleStartEffect(library) {
         library.loadIfNeeded(resumingSearch = query != null)
         onStopOrDispose { library.pausePolling() }
@@ -143,7 +145,8 @@ internal fun LibraryContent(
                 cap = cap,
                 onConfirm = {
                     pendingDeleteId = null
-                    session.delete(cap)
+                    val deletion = session.delete(cap)
+                    if (deletion != null) selection?.trackDeletion(cap.id, deletion)
                 },
                 onDismiss = { pendingDeleteId = null },
             )
@@ -189,7 +192,7 @@ internal fun LibraryContent(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("library"),
                     state = listState,
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
@@ -284,7 +287,11 @@ internal fun LibraryContent(
                             CapRow(
                                 cap = cap,
                                 userId = session.credentials.userId,
-                                onClick = { onOpenCap(id) },
+                                isSelected = selection?.selected == cap.id,
+                                onClick = {
+                                    if (selection == null) onOpenCap(id)
+                                    else selection.select(cap.id)
+                                },
                                 onAction = { action ->
                                     when (action) {
                                         CapAction.CopyLink ->
@@ -436,7 +443,12 @@ private fun LibraryHeader(
         }
     }
     if (folder == null) {
-        ScopeBar(session = session, compact = compact, trailing = sort)
+        ScopeBar(
+            session = session,
+            compact = compact,
+            inPane = LocalCapSelection.current != null,
+            trailing = sort,
+        )
     } else {
         Column(Modifier.fillMaxWidth().padding(horizontal = CapTheme.compactMargin)) {
             if (!compact) {

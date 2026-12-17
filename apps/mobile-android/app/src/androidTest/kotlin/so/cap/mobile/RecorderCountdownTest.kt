@@ -4,13 +4,10 @@ import android.Manifest
 import android.content.Intent
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -38,6 +35,7 @@ class RecorderCountdownTest {
 
     @Before
     fun openTheRecorder() {
+        app.preselectCameraSource()
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         automation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
         automation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
@@ -64,11 +62,6 @@ class RecorderCountdownTest {
 
     @Test
     fun theHiddenAccountAndLibraryEntriesCannotLeaveACountdown() {
-        compose.waitUntil(UI_TIMEOUT) {
-            compose.onAllNodes(hasText("Source")).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNode(hasText("Source")).performScrollTo().performClick()
-        compose.onNode(hasTestTag("source-CAMERA")).performClick()
         compose.waitUntil(UI_TIMEOUT) {
             compose.onAllNodes(shutter).fetchSemanticsNodes().isNotEmpty()
         }

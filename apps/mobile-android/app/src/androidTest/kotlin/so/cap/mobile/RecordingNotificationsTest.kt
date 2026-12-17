@@ -12,7 +12,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -51,6 +50,7 @@ class RecordingNotificationsTest {
     @Before
     fun openTheRecorderWithoutNotifications() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        app.preselectCameraSource()
         val automation = instrumentation.uiAutomation
         automation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
         automation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
@@ -118,11 +118,6 @@ class RecordingNotificationsTest {
 
     @Test
     fun closingTheRecorderAfterARecordingAsksForNotifications() {
-        compose.waitUntil(UI_TIMEOUT) {
-            compose.onAllNodes(hasText("Source")).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNode(hasText("Source")).performScrollTo().performClick()
-        compose.onNode(hasTestTag("source-CAMERA")).performClick()
         val start = hasContentDescription("Start recording") and isEnabled()
         compose.waitUntil(UI_TIMEOUT) {
             compose.onAllNodes(start).fetchSemanticsNodes().isNotEmpty()

@@ -16,7 +16,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -51,6 +50,7 @@ class RecorderTest {
 
     @Before
     fun openTheRecorder() {
+        app.preselectCameraSource()
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         automation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
         automation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
@@ -69,11 +69,6 @@ class RecorderTest {
                         "0f3a5c2e-6b4d-4a7f-9e1c-2d3b4a5c6d7e:user_richie",
                     )
             )
-        compose.waitUntil(5_000) {
-            compose.onAllNodes(hasText("Source")).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNode(hasText("Source")).performScrollTo().performClick()
-        compose.onNode(hasTestTag("source-CAMERA")).performClick()
         awaitCamera()
     }
 

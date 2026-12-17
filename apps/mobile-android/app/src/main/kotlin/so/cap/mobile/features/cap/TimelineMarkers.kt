@@ -89,6 +89,7 @@ private fun MarkerBadge(
         modifier
             .size(BADGE_SIZE.dp)
             .clickable(
+                onClickLabel = stringResource(R.string.marker_hint),
                 role = Role.Button,
                 onClick = onClick,
             )

@@ -54,11 +54,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.time.Duration
 import kotlinx.coroutines.delay
+import so.cap.kit.DeepLink
+import so.cap.kit.RecorderLaunchMode
 import so.cap.media.CameraCapture.Facing
 import so.cap.media.VideoEncoderCapabilities
 import so.cap.mobile.R
+import so.cap.mobile.app.CapturePreferences
+import so.cap.mobile.app.CaptureSelection
 import so.cap.mobile.app.FirstRunPreferences
 import so.cap.mobile.app.RecentRecording
+import so.cap.mobile.app.RecorderSurfaceCenter
 import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.RecordingDefaults
 import so.cap.mobile.app.SessionModel
@@ -71,17 +76,60 @@ import so.cap.mobile.features.permissions.RuntimeAppPermission
 import so.cap.mobile.features.permissions.RuntimePermissionPrimeSheet
 import so.cap.mobile.features.permissions.granted
 import so.cap.mobile.features.permissions.rememberRuntimePermissionRequester
+import so.cap.mobile.services.RecorderSurfaceAvailability
 import so.cap.mobile.services.ScreenCaptureConsent
 import so.cap.mobile.services.ScreenRecordingService
 import so.cap.mobile.services.ScreenRecordingState
 
+private fun instantSource(saved: String?): RecordMode =
+    if (saved == RecordMode.CAMERA.name) RecordMode.CAMERA else RecordMode.SCREEN
+
+internal class RecorderLaunchRequests {
+    class Request(val link: DeepLink.OpenRecorder) {
+        var selection: CaptureSelection? = null
+    }
+
+    var pending by mutableStateOf<Request?>(null)
+        private set
+
+    private var awaitingCamera: Request? = null
+
+    fun offer(link: DeepLink.OpenRecorder) {
+        pending = Request(link)
+    }
+
+    fun consume(request: Request) {
+        if (pending === request) pending = null
+    }
+
+    fun awaitCamera(request: Request) {
+        if (awaitingCamera == null && pending === request) awaitingCamera = request
+    }
+
+    fun cameraResult(outcome: PermissionOutcome) {
+        val request = awaitingCamera ?: return
+        awaitingCamera = null
+        if (outcome != PermissionOutcome.Granted) consume(request)
+    }
+
+    fun takeCameraStart(request: Request, phase: RecordPhase): Boolean {
+        if (pending !== request) return false
+        if (phase != RecordPhase.Ready && phase !is RecordPhase.Unavailable) return false
+        consume(request)
+        return phase == RecordPhase.Ready
+    }
+}
+
 @Composable
-fun RecordScreen(
+internal fun RecordScreen(
     session: SessionModel,
     coordinator: RecordingCoordinator,
     folderId: String?,
     settings: SettingsPreferences,
     firstRun: FirstRunPreferences,
+    launches: RecorderLaunchRequests?,
+    capture: CapturePreferences,
+    surfaces: RecorderSurfaceCenter,
     onOpenSettings: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenCap: (String) -> Unit,
@@ -90,18 +138,18 @@ fun RecordScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val loadedDefaults by
-        produceState<RecordingDefaults?>(null) {
-            value = settings.recordingDefaults()
+    val initial by
+        produceState<Pair<RecordingDefaults, CaptureSelection>?>(null, settings, capture) {
+            value = settings.recordingDefaults() to capture.selection()
         }
-    val defaults = loadedDefaults ?: return
+    val (defaults, selection) = initial ?: return
     val countdown = remember(scope) { RecordingCountdown(scope) }
     val cancelCountdown: () -> Unit = {
         countdown.cancel()
         ScreenRecordingService.cancelCountdown(context)
     }
     val model =
-        remember(defaults) {
+        remember(defaults, selection) {
             RecordModel(
                     session,
                     coordinator.recordings,
@@ -113,7 +161,8 @@ fun RecordScreen(
                     initialScreen = ScreenRecordingService.current.value,
                 )
                 .apply {
-                    if (screen == ScreenRecordingState.Idle) choose(RecordMode.SCREEN)
+                    if (screen == ScreenRecordingState.Idle)
+                        choose(instantSource(selection.instantMode))
                 }
         }
     val recorder = remember {
@@ -159,27 +208,36 @@ fun RecordScreen(
             RuntimeAppPermission.Microphone.granted(context),
         )
     }
+    val askForCamera = {
+        cameraPrimeShown = true
+        permissions.ask(RuntimeAppPermission.Camera) { outcome ->
+            launches?.cameraResult(outcome)
+            refreshPermissions()
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { refreshPermissions() }
     LaunchedEffect(model) { refreshPermissions() }
     LaunchedEffect(model.phase, model.mode) {
         if (
             model.mode == RecordMode.CAMERA &&
                 model.phase == RecordPhase.CameraDenied &&
+                launches?.pending?.link?.start != true &&
                 !cameraPrimeShown &&
                 permissions.prime == null
         ) {
-            cameraPrimeShown = true
-            permissions.ask(RuntimeAppPermission.Camera) { refreshPermissions() }
+            askForCamera()
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         countdown.cancel()
         model.pause()
     }
+    LaunchedEffect(model.phase) { surfaces.publishCamera(model.phase) }
     DisposableEffect(model) {
         coordinator.isRecorderVisible = true
         onDispose {
             coordinator.isRecorderVisible = false
+            surfaces.publishCamera(null)
             model.teardown()
             recorder.release()
         }
@@ -238,6 +296,63 @@ fun RecordScreen(
         }
     }
 
+    val request = launches?.pending
+    LaunchedEffect(
+        request,
+        permissions.prime?.permission,
+        model.phase,
+        model.mode,
+        model.screen,
+        countdown.remaining,
+    ) {
+        if (launches == null || request == null) return@LaunchedEffect
+        val handled = launches::consume
+        val saved = request.selection ?: capture.selection().also { request.selection = it }
+        if (launches.pending !== request) return@LaunchedEffect
+        val requested =
+            request.link.mode ?: recorderLaunchMode(saved.mode) ?: RecorderLaunchMode.INSTANT
+        val target = RecorderSurfaceAvailability.supported(requested)
+        capture.setMode(target.name)
+        val captureStarting =
+            countdown.remaining != null || model.screen is ScreenRecordingState.Counting
+        if (!request.link.start || surfaces.state.value.active != null || captureStarting) {
+            handled(request)
+            return@LaunchedEffect
+        }
+        when (target) {
+            RecorderLaunchMode.INSTANT -> {
+                val recordMode = instantSource(saved.instantMode)
+                if (model.mode != recordMode) {
+                    model.choose(recordMode)
+                    return@LaunchedEffect
+                }
+                when (recordMode) {
+                    RecordMode.CAMERA -> {
+                        if (model.phase == RecordPhase.CameraDenied) {
+                            val prime = permissions.prime
+                            if (prime != null && prime.permission != RuntimeAppPermission.Camera)
+                                return@LaunchedEffect
+                            launches.awaitCamera(request)
+                            if (prime == null) askForCamera()
+                        } else if (
+                            permissions.prime == null &&
+                                launches.takeCameraStart(request, model.phase)
+                        ) {
+                            startCameraRecording()
+                        }
+                    }
+                    RecordMode.SCREEN ->
+                        if (model.screen == ScreenRecordingState.Idle) {
+                            startScreenRecording()
+                            handled(request)
+                        }
+                }
+            }
+            RecorderLaunchMode.STUDIO,
+            RecorderLaunchMode.SCREENSHOT -> handled(request)
+        }
+    }
+
     CapTheme(darkTheme = recorderDark) {
         if (confirmingDiscard) {
             AlertDialog(
@@ -283,7 +398,9 @@ fun RecordScreen(
                 cancelCountdown,
                 startCameraRecording,
                 startScreenRecording,
+                capture,
                 permissions,
+                askForCamera,
                 refreshPermissions,
                 uploadRecovery =
                     if (
@@ -334,7 +451,9 @@ private fun Controls(
     onCancelCountdown: () -> Unit,
     startCameraRecording: () -> Unit,
     startScreenRecording: () -> Unit,
+    capture: CapturePreferences,
     permissions: so.cap.mobile.features.permissions.RuntimePermissionRequester,
+    askForCamera: () -> Unit,
     refreshPermissions: () -> Unit,
     uploadRecovery: (@Composable () -> Unit)?,
     cameraPreview: (@Composable (Modifier) -> Unit)?,
@@ -511,14 +630,14 @@ private fun Controls(
                         title = stringResource(R.string.recorder_camera_denied_title),
                         message = stringResource(R.string.recorder_camera_denied_message),
                         primary =
-                            RecorderNoticeAction(stringResource(R.string.permission_camera_allow)) {
-                                permissions.ask(RuntimeAppPermission.Camera) {
-                                    refreshPermissions()
-                                }
-                            },
+                            RecorderNoticeAction(
+                                stringResource(R.string.permission_camera_allow),
+                                askForCamera,
+                            ),
                         secondary =
                             RecorderNoticeAction(stringResource(R.string.recorder_use_screen)) {
                                 onCancelCountdown()
+                                capture.setInstantMode(RecordMode.SCREEN.name)
                                 model.choose(RecordMode.SCREEN)
                             },
                     )
@@ -611,6 +730,7 @@ private fun Controls(
         source = {
             RecordingSource(model.mode) { mode ->
                 onCancelCountdown()
+                capture.setInstantMode(mode.name)
                 model.choose(mode)
             }
         },
