@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -68,7 +70,7 @@ class RecorderFolderTest {
         compose.onNode(hasContentDescription("Launch folder, 4 Caps")).performClick()
         compose.onNode(hasContentDescription("Add")).performClick()
         compose.onNode(hasText("Record")).performClick()
-        awaitShutter()
+        awaitCameraShutter()
 
         compose.onNode(shutter).performClick()
         compose.waitUntil(UI_TIMEOUT) { relay.bodies.containsKey(CREATE) }
@@ -90,13 +92,22 @@ class RecorderFolderTest {
         compose.onNode(hasContentDescription("Open the library")).performClick()
         compose.onNode(hasContentDescription("Launch folder, 4 Caps")).assertIsDisplayed()
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        awaitShutter()
+        awaitCameraShutter()
 
         compose.onNode(shutter).performClick()
         compose.waitUntil(UI_TIMEOUT) { relay.bodies.containsKey(CREATE) }
 
         val created = checkNotNull(relay.bodies[CREATE])
         assertFalse(created, "folderId" in created)
+    }
+
+    private fun awaitCameraShutter() {
+        compose.waitUntil(UI_TIMEOUT) {
+            compose.onAllNodes(hasText("Source")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasText("Source")).performScrollTo().performClick()
+        compose.onNode(hasTestTag("source-CAMERA")).performClick()
+        awaitShutter()
     }
 
     private fun awaitShutter() {

@@ -32,6 +32,7 @@ data class RecentRecording(
     val capId: String? = null,
     val shareUrl: String? = null,
     val linkCopied: Boolean = false,
+    val screen: Boolean = false,
     val durationSeconds: Double? = null,
     val createdAt: Instant? = null,
     val title: String? = null,
@@ -43,6 +44,7 @@ class RecordingCoordinator(
     private val scope: CoroutineScope,
     private val clipboard: (String) -> Unit,
     private val startUploads: () -> Unit,
+    private val stopScreenRecording: (jobId: String, message: String) -> Unit,
 ) : RecordingUploadFeed {
     var session: SessionModel? = null
         set(value) {
@@ -90,13 +92,23 @@ class RecordingCoordinator(
         scope.launch { recordings.feed.collect(::handle) }
     }
 
-    fun cameraRecordingStopped(jobId: String) {
+    fun cameraRecordingStopped(jobId: String) = recordingStopped(jobId, screen = false)
+
+    fun screenRecordingStopped(jobId: String) = recordingStopped(jobId, screen = true)
+
+    fun screenRecordingTooShort() {
+        session
+            ?.toasts
+            ?.show("Recording was too short", R.drawable.ic_radio_button_checked, Toast.Style.Info)
+    }
+
+    private fun recordingStopped(jobId: String, screen: Boolean) {
         val link = links.remove(jobId)
         val completion = completions.remove(jobId)
         val job = recordings.job(jobId)
         if (job?.phase == RecordingJob.Phase.FAILED) {
             if (job.userId != session?.credentials?.userId) return
-            insert(job.failedItem())
+            insert(job.failedItem().copy(screen = screen))
             afterJobId = jobId
             refreshFailures()
             return
@@ -108,6 +120,7 @@ class RecordingCoordinator(
                 link?.first,
                 link?.second,
                 durationSeconds = job?.durationSeconds ?: completion?.durationSeconds,
+                screen = screen,
                 createdAt = job?.createdAt,
                 title = job?.title,
             )
@@ -131,8 +144,8 @@ class RecordingCoordinator(
 
     fun copyLink(item: RecentRecording) {
         val shareUrl = item.shareUrl ?: return
-        clipboard(shareUrl)
         recent = recent.map { it.copy(linkCopied = it.jobId == item.jobId) }
+        clipboard(shareUrl)
     }
 
     fun dismiss(item: RecentRecording) {
@@ -199,6 +212,7 @@ class RecordingCoordinator(
             capId = capId,
             shareUrl = shareUrl,
             linkCopied = previous?.linkCopied == true,
+            screen = previous?.screen == true,
             durationSeconds = durationSeconds ?: recordedDuration,
             createdAt = createdAt,
             title = title,
@@ -264,6 +278,8 @@ class RecordingCoordinator(
                 refreshFailures()
                 publish(event.job, LivePhase.Failed, event.message)
                 activeModel?.uploadFailed(event.job.id)
+                val capturing = RecordingUploads.isActive(event.job.id)
+                if (capturing) stopScreenRecording(event.job.id, event.message)
                 if (!isRecorderVisible) {
                     session?.toasts?.show(event.message, R.drawable.ic_warning, Toast.Style.Error)
                 }

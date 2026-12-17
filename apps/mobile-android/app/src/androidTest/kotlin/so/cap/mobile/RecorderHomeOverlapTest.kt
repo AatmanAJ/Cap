@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -112,6 +113,16 @@ class RecorderHomeOverlapTest {
             assertFalse("failed recordings overlaps $tag", failure.intersects(bounds(tag)))
         }
         compose.onNodeWithTag("recorder-shutter").assertIsDisplayed()
+        assertEveryTextNodeIsFullyDrawn()
+    }
+
+    @Test
+    fun cameraActionsAreVisibleBeforeScrollingOnAShortWindowAtDoubleText() {
+        notice = cameraNotice.copy(message = "The camera records you, not your screen.")
+        showRecorderHome(width = 320, height = 600, fontScale = 2f, darkTheme = true)
+        compose.onNode(hasText("Allow camera")).assertIsDisplayed().assertIsEnabled()
+        compose.onNode(hasText("Use screen")).assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("recorder-shutter").assertDoesNotExist()
         assertEveryTextNodeIsFullyDrawn()
     }
 

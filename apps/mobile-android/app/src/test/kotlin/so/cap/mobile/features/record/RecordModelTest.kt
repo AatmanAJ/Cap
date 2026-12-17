@@ -42,6 +42,7 @@ import so.cap.mobile.app.RecordingDefaults
 import so.cap.mobile.app.Reply
 import so.cap.mobile.app.Samples
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.services.ScreenRecordingState
 
 class RecordModelTest {
     @get:Rule val folder = TemporaryFolder()
@@ -118,6 +119,7 @@ class RecordModelTest {
                 clock.scope,
                 clipboard = {},
                 startUploads = { uploadsStarted++ },
+                stopScreenRecording = { _, _ -> },
             )
         coordinator.session = session
         val model =
@@ -316,12 +318,12 @@ class RecordModelTest {
         world.model.prepare(cameraGranted = true, microphoneGranted = false)
 
         assertFalse(world.model.hasMicrophone)
-        assertTrue(world.model.microphoneOn)
+        assertTrue(world.model.screenMicrophone)
 
         world.model.updateMicrophonePermission(true)
 
         assertTrue(world.model.hasMicrophone)
-        assertTrue(world.model.microphoneOn)
+        assertTrue(world.model.screenMicrophone)
     }
 
     @Test
@@ -339,9 +341,9 @@ class RecordModelTest {
             world.session.toasts.current.value?.message,
         )
         world.model.toggleRecordingPause()
-        world.model.toggleMicrophone()
+        world.model.toggleScreenMicrophone()
         world.model.toggleRecordingPause()
-        world.model.toggleMicrophone()
+        world.model.toggleScreenMicrophone()
         assertNull(world.model.cameraMicrophoneOn)
         assertTrue(commands.none { it is RecorderCommand.SetMicrophone })
 
@@ -360,14 +362,14 @@ class RecordModelTest {
         assertEquals(false, world.model.cameraMicrophoneOn)
 
         world.model.microphoneStartFailed(job.id)
-        world.model.toggleMicrophone()
+        world.model.toggleScreenMicrophone()
 
         assertNull(world.model.cameraMicrophoneOn)
         assertTrue(commands.none { it is RecorderCommand.SetMicrophone })
         world.model.discard()
         runBlocking { world.model.record() }
         assertEquals(false, world.model.cameraMicrophoneOn)
-        world.model.toggleMicrophone()
+        world.model.toggleScreenMicrophone()
         assertEquals(true, world.model.cameraMicrophoneOn)
         assertEquals(RecorderCommand.SetMicrophone(true), commands.last())
     }
@@ -377,12 +379,12 @@ class RecordModelTest {
         val world = world()
         world.record()
 
-        world.model.toggleMicrophone()
-        assertFalse(world.model.microphoneOn)
+        world.model.toggleScreenMicrophone()
+        assertFalse(world.model.screenMicrophone)
         assertEquals(RecorderCommand.SetMicrophone(false), commands.last())
 
-        world.model.toggleMicrophone()
-        assertTrue(world.model.microphoneOn)
+        world.model.toggleScreenMicrophone()
+        assertTrue(world.model.screenMicrophone)
         assertEquals(RecorderCommand.SetMicrophone(true), commands.last())
     }
 
@@ -424,8 +426,31 @@ class RecordModelTest {
 
         assertTrue(job.hasAudio)
         assertFalse(start.microphoneOn)
-        world.model.toggleMicrophone()
+        world.model.toggleScreenMicrophone()
         assertEquals(RecorderCommand.SetMicrophone(true), commands.last())
+    }
+
+    @Test
+    fun theMicrophoneSwitchOverridesASilentDefault() {
+        val world = world(defaults = RecordingDefaults(microphoneOn = false))
+        world.ready()
+        world.model.toggleScreenMicrophone()
+        runBlocking { world.model.record() }
+
+        val job = (commands.last() as RecorderCommand.Start).job
+        assertTrue(job.hasAudio)
+    }
+
+    @Test
+    fun theMicrophoneSwitchOverridesAnEnabledDefault() {
+        val world = world(defaults = RecordingDefaults(microphoneOn = true))
+        world.ready()
+        world.model.toggleScreenMicrophone()
+        runBlocking { world.model.record() }
+
+        val start = commands.last() as RecorderCommand.Start
+        assertTrue(start.job.hasAudio)
+        assertFalse(start.microphoneOn)
     }
 
     @Test
@@ -765,6 +790,99 @@ class RecordModelTest {
             "The camera's video couldn't be encoded.",
             world.session.toasts.current.value?.message,
         )
+    }
+
+    @Test
+    fun choosingScreenClosesTheCameraAndRecordingAsksForConsent() {
+        val world = world()
+        world.ready()
+        val screen = mutableListOf<ScreenCommand>()
+        clock.scope.launch { world.model.screenCommands.collect { screen += it } }
+        world.model.choose(RecordMode.SCREEN)
+
+        assertEquals(RecordMode.SCREEN, world.model.mode)
+        assertEquals(RecorderCommand.Close, commands.last())
+        assertTrue(world.model.screenMicrophone)
+        world.model.stopScreen()
+        world.model.recordScreen()
+        assertEquals(listOf<ScreenCommand>(ScreenCommand.AskConsent), screen)
+    }
+
+    @Test
+    fun whileTheScreenIsRecordedTheModeStaysAndRecordStops() {
+        val world = world()
+        world.ready()
+        val screen = mutableListOf<ScreenCommand>()
+        clock.scope.launch { world.model.screenCommands.collect { screen += it } }
+        world.model.choose(RecordMode.SCREEN)
+        world.model.screenChanged(ScreenRecordingState.Recording(startedAt = 0))
+
+        world.model.choose(RecordMode.CAMERA)
+        world.model.recordScreen()
+        world.model.toggleScreenMicrophone()
+        assertEquals(RecordMode.SCREEN, world.model.mode)
+        assertTrue(world.model.screenMicrophone)
+        world.model.stopScreen()
+        assertEquals(listOf<ScreenCommand>(ScreenCommand.Stop), screen)
+
+        world.model.screenChanged(ScreenRecordingState.Idle)
+        world.model.choose(RecordMode.CAMERA)
+        assertEquals(RecorderCommand.Open(Facing.FRONT), commands.last())
+    }
+
+    @Test
+    fun theModeCanChangeWhileTheScreenCountdownIsCancelling() {
+        val world = world()
+        world.ready()
+        world.model.choose(RecordMode.SCREEN)
+        world.model.screenChanged(ScreenRecordingState.Counting(recordingAt = 3_000))
+
+        world.model.choose(RecordMode.CAMERA)
+
+        assertEquals(RecordMode.CAMERA, world.model.mode)
+        assertEquals(RecorderCommand.Open(Facing.FRONT), commands.last())
+    }
+
+    @Test
+    fun aLateDisconnectAfterSwitchingToScreenDoesNotOfferCameraRetry() {
+        val world = world()
+        world.model.prepare(cameraGranted = true, microphoneGranted = true)
+        world.model.choose(RecordMode.SCREEN)
+        world.model.cameraInterrupted()
+
+        assertEquals(RecordMode.SCREEN, world.model.mode)
+        assertEquals(RecordPhase.Preparing, world.model.phase)
+        assertEquals(listOf(RecorderCommand.Open(Facing.FRONT), RecorderCommand.Close), commands)
+    }
+
+    @Test
+    fun inScreenModeTheCameraStaysClosedWhenTheRecorderReturns() {
+        val world = world()
+        world.ready()
+        world.model.choose(RecordMode.SCREEN)
+        world.model.pause()
+        world.model.prepare(cameraGranted = true, microphoneGranted = true)
+
+        assertEquals(1, commands.count { it == RecorderCommand.Open(Facing.FRONT) })
+        world.model.cameraRunning(Facing.FRONT)
+        assertEquals(RecordPhase.Preparing, world.model.phase)
+    }
+
+    @Test
+    fun theScreenMicrophoneFollowsThePermissionAndCanBeTurnedOff() {
+        val world = world()
+        world.model.prepare(cameraGranted = true, microphoneGranted = false)
+        world.model.choose(RecordMode.SCREEN)
+        assertTrue(world.model.screenMicrophone)
+
+        world.model.pause()
+        world.model.prepare(cameraGranted = true, microphoneGranted = true)
+        assertTrue(world.model.screenMicrophone)
+        world.model.toggleScreenMicrophone()
+        assertFalse(world.model.screenMicrophone)
+        world.model.pause()
+        world.model.prepare(cameraGranted = true, microphoneGranted = true)
+        assertFalse(world.model.screenMicrophone)
     }
 
     @Test

@@ -7,6 +7,8 @@
     <string name="record_starts_in">Recording starts in</string>
     <string name="record_preview_label">Preview</string>
     <string name="record_from_camera">Record camera</string>
+    <string name="record_from_screen">Record screen</string>
+    <string name="record_source">Source</string>
     <string name="record_pause_short">Pause</string>
     <string name="record_resume_short">Resume</string>
     <string name="record_stop_short">Stop</string>

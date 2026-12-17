@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +74,8 @@ import so.cap.mobile.features.settings.ProfileScreen
 import so.cap.mobile.features.settings.RecordingDefaultsScreen
 import so.cap.mobile.features.settings.SettingsDestination
 import so.cap.mobile.features.settings.SettingsScreen
+import so.cap.mobile.services.ScreenRecordingService
+import so.cap.mobile.services.ScreenRecordingState
 
 @Serializable
 sealed interface Route : NavKey {
@@ -137,7 +140,11 @@ fun MainShell(
     var linkSheetOpen by rememberSaveable { mutableStateOf(false) }
     var loomSheetOpen by rememberSaveable { mutableStateOf(false) }
     val waitingForInput = loomSheetOpen || session.folderDraft != null
-    val capturing = recordings.activeModel?.isRecording == true
+    val screen by ScreenRecordingService.current.collectAsState()
+    val capturing =
+        recordings.activeModel?.isRecording == true ||
+            screen is ScreenRecordingState.Counting ||
+            screen is ScreenRecordingState.Recording
     val darkBars =
         CapTheme.isDark ||
             editing ||
