@@ -64,6 +64,9 @@ fun StudioEditorScreen(
     export: StudioExportModel,
     exportContent: @Composable (Modifier) -> Unit,
     camera: (@Composable (Modifier) -> Unit)?,
+    overlay: (@Composable (Modifier) -> Unit)?,
+    captions: @Composable (Modifier) -> Unit,
+    cleanup: @Composable (Modifier) -> Unit,
     onRetrySave: (() -> Unit)? = null,
     screen: @Composable (Modifier) -> Unit,
 ) {
@@ -129,6 +132,7 @@ fun StudioEditorScreen(
                             !expanded &&
                             (model.tool == null || model.tool == StudioEditorModel.Tool.CAMERA),
                     camera = camera,
+                    overlay = overlay,
                     screen = screen,
                     modifier =
                         Modifier.weight(1f)
@@ -196,7 +200,7 @@ fun StudioEditorScreen(
                                 .padding(horizontal = 20.dp, vertical = 8.dp)
                                 .testTag("studio-panel")
                         ) {
-                            StudioPanel(model, tool, onSuggestZooms)
+                            StudioPanel(model, tool, onSuggestZooms, captions, cleanup)
                         }
                     model.activeClip != null -> ClipActions(model)
                     else -> RootToolRow(model)
@@ -212,6 +216,7 @@ private fun PreviewFrame(
     expanded: Boolean,
     cameraMovable: Boolean,
     camera: (@Composable (Modifier) -> Unit)?,
+    overlay: (@Composable (Modifier) -> Unit)?,
     screen: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -238,6 +243,7 @@ private fun PreviewFrame(
             } else null,
         highlightCamera = !expanded && model.tool == StudioEditorModel.Tool.CAMERA,
         camera = camera,
+        overlay = overlay,
         insets = model.insets,
         screen = screen,
     )
@@ -345,9 +351,11 @@ private fun RootToolRow(model: StudioEditorModel) {
         listOf(
             StudioEditorModel.Tool.ZOOM,
             StudioEditorModel.Tool.CAMERA,
+            StudioEditorModel.Tool.CAPTIONS,
             StudioEditorModel.Tool.BACKGROUND,
             StudioEditorModel.Tool.FRAME,
             StudioEditorModel.Tool.REFRAME,
+            StudioEditorModel.Tool.CLEANUP,
         )
     val clips =
         EditorTool(
@@ -358,7 +366,7 @@ private fun RootToolRow(model: StudioEditorModel) {
             if (model.isPlaying) model.pause()
             model.select(model.timeline.locate(model.outputTime)?.index)
         }
-    val items = tools.map { tool ->
+    val items = tools.associateWith { tool ->
         EditorTool(
             label = toolLabel(tool),
             icon = toolIcon(tool),
@@ -376,12 +384,35 @@ private fun RootToolRow(model: StudioEditorModel) {
             model.choose(tool)
         }
     }
-    EditorTools(
-        listOf(clips) + items,
-        maximumColumns = 4,
-        height = 68.dp,
-        modifier = Modifier.testTag("studio-tool-row"),
-    )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth <= 360.dp || LocalDensity.current.fontScale > 1.3f) {
+            CompactEditorTools(
+                primary =
+                    listOf(
+                        clips,
+                        items.getValue(StudioEditorModel.Tool.ZOOM),
+                        items.getValue(StudioEditorModel.Tool.CAMERA),
+                        items.getValue(StudioEditorModel.Tool.CAPTIONS),
+                        items.getValue(StudioEditorModel.Tool.FRAME),
+                    ),
+                secondary =
+                    listOf(
+                        items.getValue(StudioEditorModel.Tool.BACKGROUND),
+                        items.getValue(StudioEditorModel.Tool.REFRAME),
+                        items.getValue(StudioEditorModel.Tool.CLEANUP),
+                    ),
+                columns = 3,
+                tag = "studio",
+            )
+        } else {
+            EditorTools(
+                listOf(clips) + items.values,
+                maximumColumns = 4,
+                height = 68.dp,
+                modifier = Modifier.testTag("studio-tool-row"),
+            )
+        }
+    }
 }
 
 @Composable
@@ -452,7 +483,13 @@ private fun StudioPanel(
     model: StudioEditorModel,
     tool: StudioEditorModel.Tool,
     onSuggestZooms: () -> Unit,
+    captions: @Composable (Modifier) -> Unit,
+    cleanup: @Composable (Modifier) -> Unit,
 ) {
+    if (tool == StudioEditorModel.Tool.CLEANUP) {
+        cleanup(Modifier.fillMaxWidth())
+        return
+    }
     CapPanelScaffold(title = toolLabel(tool), onDone = model::closePanel) {
         val project = model.shown
         when (tool) {
@@ -493,6 +530,8 @@ private fun StudioPanel(
                     modifier = Modifier.fillMaxWidth(),
                 )
             StudioEditorModel.Tool.REFRAME -> ReframePanel(model, Modifier.fillMaxWidth())
+            StudioEditorModel.Tool.CAPTIONS -> captions(Modifier.fillMaxWidth())
+            StudioEditorModel.Tool.CLEANUP -> Unit
         }
     }
 }
@@ -505,6 +544,8 @@ private fun toolLabel(tool: StudioEditorModel.Tool): String =
         StudioEditorModel.Tool.ZOOM -> stringResource(R.string.studio_tool_zoom)
         StudioEditorModel.Tool.FRAME -> stringResource(R.string.studio_tool_frame)
         StudioEditorModel.Tool.REFRAME -> stringResource(R.string.studio_tool_reframe)
+        StudioEditorModel.Tool.CAPTIONS -> stringResource(R.string.studio_tool_captions)
+        StudioEditorModel.Tool.CLEANUP -> stringResource(R.string.studio_tool_cleanup)
     }
 
 @DrawableRes
@@ -515,4 +556,6 @@ private fun toolIcon(tool: StudioEditorModel.Tool): Int =
         StudioEditorModel.Tool.ZOOM -> R.drawable.ic_studio_zoom
         StudioEditorModel.Tool.FRAME -> R.drawable.ic_studio_frame
         StudioEditorModel.Tool.REFRAME -> R.drawable.ic_studio_reframe
+        StudioEditorModel.Tool.CAPTIONS -> R.drawable.ic_studio_captions
+        StudioEditorModel.Tool.CLEANUP -> R.drawable.ic_studio_cleanup
     }

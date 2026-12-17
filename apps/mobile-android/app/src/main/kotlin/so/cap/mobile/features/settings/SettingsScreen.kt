@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -48,6 +49,7 @@ enum class SettingsDestination {
     Organization,
     OrganizationSettings,
     Notifications,
+    Captions,
     RecordingDefaults,
     Analytics,
     DeleteAccount,
@@ -64,6 +66,7 @@ fun SettingsScreen(
     onClose: () -> Unit,
     onOpenFolders: () -> Unit,
     onImportLoom: () -> Unit,
+    extraSections: @Composable ColumnScope.() -> Unit = {},
 ) {
     if (signingOut) {
         BackHandler {}
@@ -127,6 +130,7 @@ fun SettingsScreen(
         SettingsLink(stringResource(R.string.settings_notifications), R.drawable.ic_settings_bell) {
             onOpen(SettingsDestination.Notifications)
         }
+        extraSections()
         SettingsLabel(stringResource(R.string.settings_appearance))
         SettingsChoices(
             options = Appearance.entries,

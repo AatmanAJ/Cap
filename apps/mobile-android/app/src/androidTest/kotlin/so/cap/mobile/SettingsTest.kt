@@ -340,6 +340,24 @@ class SettingsTest {
     }
 
     @Test
+    fun theCaptionsWiFiOnlySwitchControlsMobileDataDownloads() {
+        launch()
+        compose.onNode(hasContentDescription("Account and settings")).performClick()
+
+        row("Captions").scrollToAndClick()
+        val data = hasText("Use mobile data") and isToggleable()
+        compose.waitUntil(10_000) { compose.onAllNodes(data).fetchSemanticsNodes().isNotEmpty() }
+        val mobileData = compose.onNode(data)
+        mobileData.performScrollTo().assertIsOff()
+        assertFalse(runBlocking { app.services.speechModels.preferences.mobileData.first() })
+        mobileData.performClick()
+        await { runBlocking { app.services.speechModels.preferences.mobileData.first() } }
+        mobileData.assertIsOn().performClick()
+        await { runBlocking { !app.services.speechModels.preferences.mobileData.first() } }
+        mobileData.assertIsOff()
+    }
+
+    @Test
     fun recordingDefaultsCanBeChangedAndStayAfterARelaunch() {
         launch()
         compose.onNode(hasContentDescription("Account and settings")).performClick()

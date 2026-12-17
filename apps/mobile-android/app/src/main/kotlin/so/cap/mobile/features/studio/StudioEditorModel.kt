@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import so.cap.kit.Cut
 import so.cap.kit.EditTimeline
 import so.cap.kit.InsetSpan
 import so.cap.kit.SocialAspect
@@ -37,6 +38,8 @@ class StudioEditorModel(
         ZOOM,
         FRAME,
         REFRAME,
+        CAPTIONS,
+        CLEANUP,
     }
 
     sealed interface ZoomAnalysis {
@@ -80,6 +83,8 @@ class StudioEditorModel(
 
     override var outputTime by mutableDoubleStateOf(0.0)
         private set
+
+    private var stopAt: Double? = null
 
     override var isPlaying by mutableStateOf(false)
         private set
@@ -234,6 +239,14 @@ class StudioEditorModel(
         change(project.deletingZoom(index))
     }
 
+    fun applyCuts(cuts: List<Cut>) {
+        val next = project.cutting(cuts.map { it.range })
+        if (next == project) return
+        selectedClip = null
+        selectedZoom = null
+        change(next)
+    }
+
     fun focusZoom(x: Double, y: Double) {
         val index = selectedZoom ?: return
         val zoom = project.zoomSegments.getOrNull(index) ?: return
@@ -258,6 +271,7 @@ class StudioEditorModel(
     override fun played(output: Double) {
         if (isScrubbing || isTrimming) return
         outputTime = output.coerceIn(0.0, timeline.outputDuration)
+        stopAt?.let { if (outputTime >= it) pause() }
     }
 
     override fun ended() {
@@ -270,14 +284,23 @@ class StudioEditorModel(
             pause()
             return
         }
+        stopAt = null
         if (outputTime >= timeline.outputDuration - END_SLACK) seek(0.0)
         playback?.play()
         isPlaying = true
     }
 
     fun pause() {
+        stopAt = null
         playback?.pause()
         isPlaying = false
+    }
+
+    fun playSource(start: Double, end: Double) {
+        seekSource(start)
+        stopAt = timeline.outputTime(end)
+        playback?.play()
+        isPlaying = true
     }
 
     fun seek(output: Double) {

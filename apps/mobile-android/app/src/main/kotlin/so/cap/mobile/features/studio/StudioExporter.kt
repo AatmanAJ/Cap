@@ -87,6 +87,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import so.cap.kit.BackgroundSource
 import so.cap.kit.CameraShape
+import so.cap.kit.CaptionTrack
 import so.cap.kit.DeviceFrames
 import so.cap.kit.InsetSpan
 import so.cap.kit.Rgb
@@ -136,6 +137,7 @@ fun startStudioExport(
     camera: File?,
     quality: ExportQuality,
     motionBlur: Boolean,
+    captions: CaptionTrack?,
     out: File,
     scope: CoroutineScope,
     onProgress: (Float) -> Unit,
@@ -146,6 +148,12 @@ fun startStudioExport(
     val output = StudioSize(width.toDouble(), height.toDouble())
     val frame = StudioLayout.frame(project, output)
     val cameraRect = frame.camera.takeIf { camera != null && project.showsCamera }
+    val captionTiming =
+        captions
+            ?.takeIf { it.pages.isNotEmpty() }
+            ?.let {
+                CaptionTiming(it, project, composited = cameraRect != null)
+            }
     val hold =
         camera
             ?.takeIf { cameraRect != null }
@@ -172,6 +180,26 @@ fun startStudioExport(
                 if (sequences.size > 1) {
                     setVideoCompositorSettings(CameraPlacement(project, output, cameraRect, holdMs))
                 }
+                if (captions != null && captionTiming != null) {
+                    setEffects(
+                        Effects(
+                            emptyList(),
+                            listOf(
+                                captionTiming,
+                                OverlayEffect(
+                                    listOf<TextureOverlay>(
+                                        CaptionOverlay(
+                                            captions,
+                                            project.captions.style,
+                                            width,
+                                            height,
+                                        )
+                                    )
+                                ),
+                            ),
+                        )
+                    )
+                }
             }
             .build()
     }
@@ -185,6 +213,7 @@ fun startStudioExport(
     fun transformer(preferSoftwareDecoders: Boolean): Transformer {
         val audio = editFrames?.let { StudioAudioEnd(context, it) }
         val muxer = DefaultMuxer.Factory()
+        if (captionTiming != null) muxer.setVideoDurationUs(captionTiming.durationUs)
         return Transformer.Builder(context)
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)

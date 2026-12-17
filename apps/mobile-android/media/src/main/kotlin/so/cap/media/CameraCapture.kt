@@ -20,10 +20,10 @@ import java.util.concurrent.Executor
 class CameraCapture(
     context: Context,
     private val renderer: GlFrameRenderer,
-    private val onEvent: (Event) -> Unit,
     private val targetWidth: Int = CameraChoice.WIDTH,
     private val targetHeight: Int = CameraChoice.HEIGHT,
     private val targetFrameRate: Int = CameraChoice.FRAME_RATE,
+    private val onEvent: (Event) -> Unit,
 ) {
     enum class Facing {
         FRONT,
