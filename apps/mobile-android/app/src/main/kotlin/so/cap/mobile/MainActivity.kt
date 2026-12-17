@@ -41,6 +41,8 @@ import so.cap.kit.AuthCallback
 import so.cap.mobile.app.AppModel
 import so.cap.mobile.app.AppVersion
 import so.cap.mobile.app.Phase
+import so.cap.mobile.app.SessionHolder
+import so.cap.mobile.app.SessionModel
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.LocalCapEnvironment
 import so.cap.mobile.designsystem.LocalImageLoader
@@ -71,6 +73,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val sessions: SessionHolder by viewModels {
+        viewModelFactory {
+            initializer {
+                val services = services
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+                SessionHolder(model.phase, scope) { credentials, sessionScope ->
+                    SessionModel(services.api, services.cache, credentials, sessionScope)
+                }
+            }
+        }
+    }
+
     private var browserClosed = false
 
     private val authTab =
@@ -95,7 +109,9 @@ class MainActivity : ComponentActivity() {
                 LocalImageLoader provides services.images,
                 LocalCapEnvironment provides services.environment,
             ) {
-                CapTheme { Root(model, services.version, services.firstRun, ::signInWith) }
+                CapTheme {
+                    Root(model, sessions, services.version, services.firstRun, ::signInWith)
+                }
             }
         }
     }
@@ -164,6 +180,7 @@ internal fun SystemBarIcons(
 @Composable
 private fun Root(
     model: AppModel,
+    sessions: SessionHolder,
     version: AppVersion,
     firstRun: so.cap.mobile.app.FirstRunPreferences,
     onProvider: (String) -> Unit,
@@ -188,15 +205,20 @@ private fun Root(
                         mutableStateOf(firstRun.completed())
                     }
                 if (firstRunComplete) {
-                    MainShell(
-                        settings = {
-                            SettingsScreen(
-                                version,
-                                model.isSigningOut,
-                                onSignOut = { model.signOut() },
+                    sessions.session
+                        ?.takeIf { it.credentials == current.credentials }
+                        ?.let { session ->
+                            MainShell(
+                                session = session,
+                                settings = {
+                                    SettingsScreen(
+                                        version,
+                                        model.isSigningOut,
+                                        onSignOut = { model.signOut() },
+                                    )
+                                },
                             )
                         }
-                    )
                 } else {
                     SystemBarIcons()
                     FirstRunScreen(firstRun) {
