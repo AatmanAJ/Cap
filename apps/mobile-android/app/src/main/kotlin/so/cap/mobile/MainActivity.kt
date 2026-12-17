@@ -49,6 +49,7 @@ import so.cap.mobile.app.AppModel
 import so.cap.mobile.app.AppVersion
 import so.cap.mobile.app.Appearance
 import so.cap.mobile.app.Phase
+import so.cap.mobile.app.RecordingCoordinator
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.UploadCenter
@@ -146,6 +147,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             RecordingUploadWorker.enqueueIfUnfinished(applicationContext, services.recordingUploads)
         }
+        services.recordingCoordinator.start()
         setContent {
             CompositionLocalProvider(
                 LocalImageLoader provides services.images,
@@ -170,6 +172,7 @@ class MainActivity : ComponentActivity() {
                             sessions,
                             capModels,
                             services.uploadCenter,
+                            services.recordingCoordinator,
                             services.version,
                             services.settings,
                             services.firstRun,
@@ -254,6 +257,7 @@ private fun Root(
     sessions: SessionHolder,
     capModels: CapDetailModels,
     uploads: UploadCenter,
+    recordings: RecordingCoordinator,
     version: AppVersion,
     settings: so.cap.mobile.app.SettingsPreferences,
     firstRun: so.cap.mobile.app.FirstRunPreferences,
@@ -286,10 +290,12 @@ private fun Root(
                                 session = session,
                                 capModels = capModels,
                                 uploads = uploads,
+                                recordings = recordings,
                                 shareLink = model.pendingShareLink,
                                 onShareLinkOpened = { model.pendingShareLink = null },
                                 version = version,
                                 settings = settings,
+                                firstRun = firstRun,
                                 signingOut = model.isSigningOut,
                                 onSignOut = { model.signOut() },
                             )

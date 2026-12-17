@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import so.cap.kit.CapFormat
 import so.cap.mobile.BuildConfig
 import so.cap.mobile.R
 import so.cap.mobile.app.AppVersion
@@ -40,6 +41,7 @@ import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.LocalCapEnvironment
 import so.cap.mobile.designsystem.openInAppBrowser
 import so.cap.mobile.features.permissions.openAppSettings
+import so.cap.mobile.features.record.RecordModel
 
 enum class SettingsDestination {
     Profile,
@@ -249,7 +251,13 @@ private fun PlanSection(session: SessionModel) {
                 stringResource(
                     if (upgraded) R.string.settings_plan_pro else R.string.settings_plan_free
                 ),
-            detail = stringResource(R.string.settings_dashboard),
+            detail =
+                if (upgraded) stringResource(R.string.settings_dashboard)
+                else
+                    stringResource(
+                        R.string.settings_free_detail,
+                        CapFormat.timestamp(RecordModel.FREE_LIMIT.inWholeSeconds.toDouble()),
+                    ),
             icon = R.drawable.ic_person,
             external = true,
         ) {

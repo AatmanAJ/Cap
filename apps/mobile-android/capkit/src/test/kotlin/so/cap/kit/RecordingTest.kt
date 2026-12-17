@@ -14,14 +14,18 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -447,8 +451,13 @@ class RecordingUploadTest {
     }
 
     private suspend fun RecordingUploads.awaitJob(id: String, reached: (RecordingJob) -> Boolean) {
-        if (job(id)?.let(reached) == true) return
-        events.first { job(id)?.let(reached) == true }
+        coroutineScope {
+            val seen =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    events.first { job(id)?.let(reached) == true }
+                }
+            if (job(id)?.let(reached) == true) seen.cancel() else seen.await()
+        }
     }
 
     private suspend fun RecordingUploads.awaitUploaded(id: String, bytes: Long) =
@@ -522,6 +531,12 @@ class RecordingUploadTest {
         world().use { world ->
             val uploads = world.uploads(backgroundScope)
             val recording = recording(hasAudio = false)
+            val progress = Channel<Long>(Channel.UNLIMITED)
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                uploads.events.collect {
+                    if (it is RecordingUploadEvent.Progress) progress.send(it.uploaded)
+                }
+            }
             uploads.begin(recording)
             val segments = (0..2).map(::video)
             for (segment in segments) write(uploads, recording.id, segment)
@@ -540,8 +555,7 @@ class RecordingUploadTest {
             }
             var uploaded = 0L
             while (uploaded < 96) {
-                val event = uploads.events.first { it is RecordingUploadEvent.Progress }
-                uploaded = (event as RecordingUploadEvent.Progress).uploaded
+                uploaded = progress.receive()
                 checkInvariant()
             }
             delay(5.seconds)
@@ -938,6 +952,26 @@ class RecordingUploadTest {
     }
 
     @Test
+    fun tryingAgainAfterAMissingSegmentUploadsItOnceTheFileIsBack() = runTest {
+        world().use { world ->
+            val uploads = world.uploads(backgroundScope)
+            val recording = recording(hasAudio = false)
+            uploads.begin(recording)
+            uploads.add(video(0), recording.id)
+            uploads.events.first { it is RecordingUploadEvent.Failed }
+
+            File(uploads.directory(recording.id), video(0).fileName).writeBytes(ByteArray(32) { 7 })
+            uploads.retry(recording.id)
+            assertEquals(
+                listOf(RecordedSegment.State.PENDING),
+                uploads.job(recording.id)?.segments?.map { it.state },
+            )
+            uploads.awaitUploaded(recording.id, 32)
+            assertEquals(1, world.storage.requests.size)
+        }
+    }
+
+    @Test
     fun discardingWhileTheCapIsBeingCreatedDeletesIt() = runTest {
         world().use { world ->
             val arrived = CompletableDeferred<Unit>()
@@ -1081,6 +1115,27 @@ class RecordingUploadTest {
     }
 
     @Test
+    fun theWaitForUnfinishedJobsEndsWhileSomethingElseCollectsTheEvents() = runTest {
+        world().use { world ->
+            val uploads = world.uploads(backgroundScope, userId = null)
+            val recording = recording(hasAudio = true)
+            uploads.begin(recording)
+            val saved = uploads.job(recording.id)
+            val collected = mutableListOf<RecordingUploadEvent>()
+            backgroundScope.launch { uploads.events.collect { collected += it } }
+            val waiting = async { uploads.awaitNoUnfinishedJobs() }
+            testScheduler.advanceUntilIdle()
+            assertFalse(waiting.isCompleted)
+
+            uploads.discard(recording.id)
+            waiting.await()
+
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(RecordingUploadEvent.Discarded(checkNotNull(saved))), collected)
+        }
+    }
+
+    @Test
     fun aCrashedRecordingWithNothingSavedIsDiscardedWithItsCap() = runTest {
         world().use { world ->
             val recording = recording(hasAudio = false)
@@ -1220,6 +1275,56 @@ class RecordingUploadTest {
             assertEquals(4.0, saved?.durationSeconds)
             assertTrue(world.api.requests.isEmpty())
             assertTrue(world.storage.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun aFailedUploadKeepsTheWritersFinalSegmentsForRetryAfterRelaunch() = runTest {
+        world().use { world ->
+            val failed =
+                recording(hasAudio = false)
+                    .copy(phase = RecordingJob.Phase.FAILED, failure = "Upload failed")
+            world.save(failed)
+            val uploads = world.uploads(backgroundScope)
+            RecordingUploads.markActive(failed.id, true)
+            try {
+                write(uploads, failed.id, video(0))
+                write(uploads, failed.id, video(1))
+                uploads.finish(failed.id, 2.0)
+                uploads.add(video(2), failed.id)
+                uploads.finish(failed.id, 4.0)
+            } finally {
+                RecordingUploads.markActive(failed.id, false)
+            }
+
+            val restored = world.uploads(backgroundScope)
+            restored.resumeAll()
+            val job = checkNotNull(restored.job(failed.id))
+            assertEquals(listOf(video(0), video(1)), job.segments)
+            assertEquals(2.0, job.durationSeconds)
+            assertEquals(RecordingJob.Phase.FAILED, job.phase)
+            assertTrue(world.api.requests.isEmpty())
+            restored.retry(job.id)
+            restored.events.first { it is RecordingUploadEvent.Completed }
+            assertEquals(2, world.storage.requests.size)
+            assertEquals(1, world.completed.size)
+        }
+    }
+
+    @Test
+    fun aDifferentAccountCannotRetryOrDiscardAFailedUpload() = runTest {
+        world().use { world ->
+            val failed =
+                recording(hasAudio = false)
+                    .copy(phase = RecordingJob.Phase.FAILED, failure = "Upload failed")
+            world.save(failed)
+            val uploads = world.uploads(backgroundScope, userId = "other")
+            val original = checkNotNull(world.savedJob(failed.id))
+            uploads.retry(failed.id)
+            assertEquals(original, uploads.job(failed.id))
+            uploads.dismissFailed(failed.id)
+            assertEquals(original, world.savedJob(failed.id))
+            assertTrue(world.api.requests.isEmpty())
         }
     }
 

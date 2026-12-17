@@ -2,6 +2,7 @@ package so.cap.mobile.features.home
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -28,7 +29,7 @@ fun FolderScreen(
     onAdd: (AddAction) -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
         color = CapTheme.colors.canvas,
         contentColor = CapTheme.colors.onCanvas,
     ) {

@@ -3,6 +3,7 @@ package so.cap.mobile.features.home
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ fun HomeScreen(
     onOpenFolder: (Folder, LibraryScope) -> Unit,
     onOpenCap: (CapId) -> Unit,
     onAdd: (AddAction) -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
     val add: (AddAction) -> Unit = { action ->
         if (action == AddAction.NewFolder) session.beginFolder() else onAdd(action)
@@ -42,7 +44,7 @@ fun HomeScreen(
         )
     }
     Surface(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
         color = CapTheme.colors.canvas,
         contentColor = CapTheme.colors.onCanvas,
     ) {
@@ -56,11 +58,12 @@ fun HomeScreen(
                     onOpenFolder = { onOpenFolder(it, libraryKey.scope) },
                     onOpenCap = onOpenCap,
                     onAdd = add,
+                    onClose = onClose,
                 )
             }
         } else {
             Column {
-                LibraryToolbar(title = stringResource(R.string.library_title))
+                LibraryToolbar(title = stringResource(R.string.library_title), onBack = onClose)
                 LibraryBootstrap(session)
             }
         }

@@ -25,9 +25,10 @@
     <string name="settings_try_again">Try again</string>
     <string name="settings_signing_out">Signing out</string>
     <string name="settings_stay">Stay signed in</string>
-    <string name="settings_sign_out_detail">You\'ll need to sign in again to open your library.</string>
+    <string name="settings_sign_out_detail">You\'ll need to sign in again to open your library. Recordings saved only on this device will be removed.</string>
     <string name="settings_plan_unavailable">Unavailable</string>
     <string name="settings_plan_error">Couldn\'t check your plan.</string>
+    <string name="settings_free_detail">Open dashboard · Instant recording limit %1$s</string>
     <string name="settings_folders">New folder</string>
     <string name="settings_folders_action">create a folder in your library</string>
     <string name="settings_import_loom">Import from Loom</string>
@@ -37,6 +38,11 @@
     <string name="recording_defaults_countdown_label">Countdown</string>
     <string name="recording_defaults_start">Start recordings with</string>
     <string name="recording_defaults_resolution">%1$dp</string>
+    <string name="recording_defaults_unavailable">Some resolutions aren\'t available on this device.</string>
+    <plurals name="recording_defaults_frame_rate_limit">
+        <item quantity="one">This device supports up to %1$d frame per second at this quality.</item>
+        <item quantity="other">This device supports up to %1$d frames per second at this quality.</item>
+    </plurals>
 
     <string name="organisation_title">Organisation</string>
     <string name="organisation_choose">Choose a workspace</string>

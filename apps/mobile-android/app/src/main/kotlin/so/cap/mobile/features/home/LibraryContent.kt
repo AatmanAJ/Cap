@@ -85,6 +85,7 @@ internal fun LibraryContent(
     onAdd: (AddAction) -> Unit,
     modifier: Modifier = Modifier,
     folder: LibraryFolder? = null,
+    onClose: (() -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     val search = query
@@ -163,7 +164,7 @@ internal fun LibraryContent(
             } else {
                 LibraryToolbar(
                     title = folder?.let { if (compact) it.name else scopeName },
-                    onBack = folder?.onBack,
+                    onBack = folder?.onBack ?: onClose,
                     inFolder = folder != null,
                     onSearch = { query = "" },
                 ) {
