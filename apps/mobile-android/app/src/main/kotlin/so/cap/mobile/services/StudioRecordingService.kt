@@ -10,12 +10,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.view.Display
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import java.io.File
@@ -90,6 +93,9 @@ class StudioRecordingService : Service() {
         val audio: ScreenAudio?,
         val camera: CameraTrack?,
         val stops: ScreenRecordingStops,
+        val statusBar: AppStatusBar,
+        var insets: List<MeasuredInsets>,
+        var pauses: List<CapturePause> = emptyList(),
     )
 
     private val services
@@ -121,6 +127,37 @@ class StudioRecordingService : Service() {
             override fun onReceive(context: Context, intent: Intent) =
                 stop(ScreenRecordingStop.LOCKED)
         }
+
+    private val rotations =
+        object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+
+            override fun onDisplayRemoved(displayId: Int) = Unit
+
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) remeasure()
+            }
+        }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        remeasure()
+    }
+
+    private fun remeasure() {
+        val current = recording ?: return
+        val next = measureInsets(current.statusBar) ?: return
+        current.insets = ScreenInsetsProbe.recording(current.insets, next)
+        saveProgress()
+    }
+
+    private fun measureInsets(statusBar: AppStatusBar): MeasuredInsets? {
+        val display =
+            getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+                ?: return null
+        val insets = ScreenInsetsProbe.measure(this, statusBar) ?: return null
+        return MeasuredInsets(CaptureClock.nowUs(), ScreenInsetsProbe.displayState(display), insets)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -276,6 +313,11 @@ class StudioRecordingService : Service() {
         val camera =
             if (withCamera) startCamera(projects.cameraSegments(id), cameraFormat) else null
         val stops = ScreenRecordingStops(scope, ScreenRecordingStops.FREE_LIMIT, onStop = ::finish)
+        val statusBar =
+            AppStatusBar(
+                intent.getIntExtra(EXTRA_STATUS_BAR, 0),
+                intent.getBooleanExtra(EXTRA_STATUS_BAR_TURNED, false),
+            )
         val audio = startScreenAudio(started, writer, microphone, audioGranted)
         microphoneOn.value = audio?.microphone?.on
         val begun =
@@ -295,11 +337,14 @@ class StudioRecordingService : Service() {
                 audio,
                 camera,
                 stops,
+                statusBar,
+                listOfNotNull(measureInsets(statusBar)),
             )
         recording = begun
         StudioAssembly.recording(id)
         live = id
         saveProgress()
+        getSystemService(DisplayManager::class.java).registerDisplayListener(rotations, main)
         ContextCompat.registerReceiver(
             this,
             screenOff,
@@ -380,11 +425,14 @@ class StudioRecordingService : Service() {
         val nowUs = CaptureClock.nowUs()
         if (clock.isPaused) {
             clock.resume(now)
+            current.pauses =
+                current.pauses.map { if (it.endUs == null) it.copy(endUs = nowUs) else it }
             current.writer.resume(nowUs)
             current.camera?.writer?.resume(nowUs)
             current.stops.resume()
         } else {
             clock.pause(now)
+            current.pauses = current.pauses + CapturePause(nowUs)
             current.writer.pause(nowUs)
             current.camera?.writer?.pause(nowUs)
             current.stops.pause()
@@ -622,6 +670,7 @@ class StudioRecordingService : Service() {
                         } else {
                             0.0
                         },
+                    insets = ScreenInsetsProbe.spans(current.insets, screenOrigin, current.pauses),
                     cameraDuration = cameraDuration,
                 ),
         )
@@ -663,6 +712,7 @@ class StudioRecordingService : Service() {
     }
 
     private fun end() {
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(rotations)
         live?.let(StudioAssembly::recorded)
         live = null
         releaseProjection()
@@ -705,6 +755,7 @@ class StudioRecordingService : Service() {
             consent: Intent,
             camera: Boolean,
             microphone: Boolean,
+            statusBar: AppStatusBar,
             overlay: Boolean,
             quality: Int,
             framesPerSecond: Int,
@@ -717,6 +768,8 @@ class StudioRecordingService : Service() {
                     .putExtra(EXTRA_CONSENT, consent)
                     .putExtra(EXTRA_CAMERA, camera)
                     .putExtra(EXTRA_MICROPHONE, microphone)
+                    .putExtra(EXTRA_STATUS_BAR, statusBar.height)
+                    .putExtra(EXTRA_STATUS_BAR_TURNED, statusBar.turned)
                     .putExtra(EXTRA_OVERLAY, overlay)
                     .putExtra(EXTRA_QUALITY, quality)
                     .putExtra(EXTRA_FPS, framesPerSecond)

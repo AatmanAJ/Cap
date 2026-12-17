@@ -46,6 +46,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import so.cap.kit.CapFormat
+import so.cap.kit.StatusBars
 import so.cap.kit.StudioZoom
 import so.cap.mobile.R
 import so.cap.mobile.designsystem.CapMotion
@@ -220,9 +221,12 @@ private fun PreviewFrame(
         model.selectedZoom
             ?.let { project.zoomSegments.getOrNull(it) }
             ?.takeIf { zooming && !model.isPlaying && it.contains(model.outputTime) }
+    val previewBar = LocalStatusBarPreview.current.value
     StudioStage(
-        project = project,
-        zoom = if (selectedZoom == null) model.zoom else StudioZoom.NONE,
+        project =
+            if (previewBar) project.copy(background = project.background.withCleanStatusBar())
+            else project,
+        zoom = if (selectedZoom == null && !previewBar) model.zoom else StudioZoom.NONE,
         modifier = modifier,
         focus = selectedZoom,
         onTapScreen = if (selectedZoom != null) model::focusZoom else null,
@@ -234,6 +238,7 @@ private fun PreviewFrame(
             } else null,
         highlightCamera = !expanded && model.tool == StudioEditorModel.Tool.CAMERA,
         camera = camera,
+        insets = model.insets,
         screen = screen,
     )
 }
@@ -341,6 +346,7 @@ private fun RootToolRow(model: StudioEditorModel) {
             StudioEditorModel.Tool.ZOOM,
             StudioEditorModel.Tool.CAMERA,
             StudioEditorModel.Tool.BACKGROUND,
+            StudioEditorModel.Tool.FRAME,
         )
     val clips =
         EditorTool(
@@ -469,6 +475,22 @@ private fun StudioPanel(
                     modifier = Modifier.fillMaxWidth(),
                 )
             StudioEditorModel.Tool.ZOOM -> ZoomPanel(model, onSuggestZooms, Modifier.fillMaxWidth())
+            StudioEditorModel.Tool.FRAME ->
+                FramePanel(
+                    device = project.background.device,
+                    needsConfirmation =
+                        project.recording.insets.any { it.insets.statusBarMayBeAbsent },
+                    statusBarKnown =
+                        model.insets?.let {
+                            StatusBars.geometry(it.insets, project.recording.screen)
+                        } != null,
+                    onChange = {
+                        model.change(
+                            project.copy(background = project.background.copy(device = it))
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
         }
     }
 }
@@ -479,6 +501,7 @@ private fun toolLabel(tool: StudioEditorModel.Tool): String =
         StudioEditorModel.Tool.BACKGROUND -> stringResource(R.string.studio_tool_background)
         StudioEditorModel.Tool.CAMERA -> stringResource(R.string.studio_tool_camera)
         StudioEditorModel.Tool.ZOOM -> stringResource(R.string.studio_tool_zoom)
+        StudioEditorModel.Tool.FRAME -> stringResource(R.string.studio_tool_frame)
     }
 
 @DrawableRes
@@ -487,4 +510,5 @@ private fun toolIcon(tool: StudioEditorModel.Tool): Int =
         StudioEditorModel.Tool.BACKGROUND -> R.drawable.ic_studio_background
         StudioEditorModel.Tool.CAMERA -> R.drawable.ic_studio_camera
         StudioEditorModel.Tool.ZOOM -> R.drawable.ic_studio_zoom
+        StudioEditorModel.Tool.FRAME -> R.drawable.ic_studio_frame
     }

@@ -15,6 +15,7 @@
     <string name="studio_tool_background">Background</string>
     <string name="studio_tool_camera">Camera</string>
     <string name="studio_tool_zoom">Auto-zoom</string>
+    <string name="studio_tool_frame">Frame</string>
     <string name="studio_split_at">Split at %1$s</string>
     <string name="studio_delete_clip">Delete clip</string>
     <string name="studio_time_total">/ %1$s</string>
@@ -24,6 +25,18 @@
     <string name="background_padding">Padding</string>
     <string name="background_rounding">Rounding</string>
     <string name="background_shadow">Shadow</string>
+    <string name="device_finish_light">Light</string>
+    <string name="device_finish_dark">Dark</string>
+    <string name="device_punch_hole">Camera hole</string>
+    <string name="device_status_bar">Clean status bar</string>
+    <string name="device_status_bar_detail">9:41, full signal, full battery.</string>
+    <string name="device_status_bar_question">Replace the status bar?</string>
+    <string name="device_status_bar_warning">App-only captures have no system status bar. Check the preview: the new bar can cover part of the app.</string>
+    <string name="device_status_bar_apply">Apply status bar</string>
+    <string name="frame_none">None</string>
+    <string name="frame_phone">Phone</string>
+    <string name="frame_thin_line">Line</string>
+    <string name="device_status_bar_unknown">Status bar size unavailable.</string>
     <string name="background_aspect">Aspect ratio</string>
     <string name="aspect_auto">Auto</string>
     <string name="aspect_wide">Wide</string>
@@ -128,6 +141,7 @@
     <string name="zoom_none_title">No zooms found</string>
     <string name="zoom_find_again">Find zooms again</string>
     <string name="zoom_find_detail">Look for taps and activity in your recording on this device.</string>
+    <string name="device_finish">Finish</string>
     <string name="editor_more">More</string>
     <string name="editor_more_tools">More tools</string>
 </resources>

@@ -65,4 +65,6 @@
     <string name="screenshot_preparing">Preparing image</string>
     <string name="screenshot_back_to_editor">Back to editor</string>
     <string name="screenshot_text_size">Size</string>
+    <string name="screenshot_device_frame">Device frame</string>
+    <string name="screenshot_bar_unavailable">No captured status bar is visible in this image.</string>
 </resources>

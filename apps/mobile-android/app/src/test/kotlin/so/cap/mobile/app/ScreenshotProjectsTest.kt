@@ -45,7 +45,7 @@ class ScreenshotProjectsTest {
         projects.removeAll()
 
         assertThrows(IOException::class.java) {
-            projects.create(10, 10, session) { it.write(0) }
+            projects.create(10, 10, session = session) { it.write(0) }
         }
         assertEquals(emptyList<String>(), root.list().orEmpty().toList())
     }

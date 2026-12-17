@@ -74,6 +74,8 @@ import so.cap.kit.BackgroundConfiguration
 import so.cap.kit.BackgroundSource
 import so.cap.kit.CameraConfiguration
 import so.cap.kit.CameraShape
+import so.cap.kit.DeviceFinish
+import so.cap.kit.DeviceStyle
 import so.cap.kit.Studio
 import so.cap.kit.ZoomCause
 import so.cap.kit.ZoomSegment
@@ -603,6 +605,82 @@ private fun tickValue(x: Float, width: Int, range: ClosedFloatingPointRange<Floa
     if (width <= 0) return range.start.toDouble()
     val fraction = (x / width).coerceIn(0f, 1f)
     return (range.start + (range.endInclusive - range.start) * fraction).toDouble()
+}
+
+private enum class FrameOption(@StringRes val label: Int) {
+    None(R.string.frame_none),
+    Phone(R.string.frame_phone),
+    Line(R.string.frame_thin_line),
+}
+
+private fun DeviceStyle.option(): FrameOption =
+    when {
+        frame -> FrameOption.Phone
+        line -> FrameOption.Line
+        else -> FrameOption.None
+    }
+
+@Composable
+fun FramePanel(
+    device: DeviceStyle,
+    statusBarKnown: Boolean,
+    needsConfirmation: Boolean,
+    onChange: (DeviceStyle) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        PanelTextChoices(
+            options = FrameOption.entries.map { it to stringResource(it.label) },
+            selected = device.option(),
+            onSelect = { option ->
+                onChange(
+                    device.copy(
+                        frame = option == FrameOption.Phone,
+                        line = option == FrameOption.Line,
+                    )
+                )
+            },
+            tag = "studio-frame-kind",
+        )
+        if (device.frame) {
+            EditorPicker(
+                title = stringResource(R.string.device_finish),
+                options =
+                    DeviceFinish.entries.map {
+                        it to
+                            stringResource(
+                                when (it) {
+                                    DeviceFinish.LIGHT -> R.string.device_finish_light
+                                    DeviceFinish.DARK -> R.string.device_finish_dark
+                                }
+                            )
+                    },
+                selected = device.finish,
+                onSelect = { onChange(device.copy(finish = it)) },
+                tag = "studio-frame-finish",
+            )
+            PanelSwitchRow(
+                title = stringResource(R.string.device_punch_hole),
+                checked = device.punchHole,
+                onChange = { onChange(device.copy(punchHole = it)) },
+                modifier = Modifier.testTag("studio-frame-hole-row"),
+            )
+        }
+        CleanStatusBarRow(
+            checked = device.cleanStatusBar,
+            needsConfirmation = needsConfirmation,
+            enabled = statusBarKnown,
+            onChange = { onChange(device.copy(cleanStatusBar = it)) },
+            modifier = Modifier.testTag("studio-frame-status-row"),
+        )
+        if (!statusBarKnown) {
+            Text(
+                text = stringResource(R.string.device_status_bar_unknown),
+                color = CapTheme.colors.textSecondary,
+                style = CapType.metadata,
+            )
+        }
+    }
 }
 
 @Composable

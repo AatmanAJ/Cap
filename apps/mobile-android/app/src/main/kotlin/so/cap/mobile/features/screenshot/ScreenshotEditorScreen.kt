@@ -82,11 +82,13 @@ import so.cap.mobile.features.studio.EditorTool
 import so.cap.mobile.features.studio.EditorTools
 import so.cap.mobile.features.studio.EditorTray
 import so.cap.mobile.features.studio.EditorWorkspace
+import so.cap.mobile.features.studio.LocalStatusBarPreview
 import so.cap.mobile.features.studio.PanelTextChoices
 import so.cap.mobile.features.studio.PanelTickSlider
 import so.cap.mobile.features.studio.Wallpaper
 import so.cap.mobile.features.studio.drawDesignWallpaperSwatch
 import so.cap.mobile.features.studio.gradientBrush
+import so.cap.mobile.features.studio.withCleanStatusBar
 
 private val ROOT_TOOLS =
     listOf(
@@ -250,7 +252,11 @@ private fun ScreenshotCanvas(
     gesturesEnabled: Boolean,
 ) {
     val text = rememberTextMeasurer()
-    val project = model.shown
+    val shown = model.shown
+    val project =
+        if (LocalStatusBarPreview.current.value)
+            shown.copy(background = shown.background.withCleanStatusBar())
+        else shown
     val wallpaper =
         (project.background.source as? BackgroundSource.Wallpaper)?.let { source ->
             Wallpaper.of(source.id)?.let { ImageBitmap.imageResource(it.image) }
@@ -610,11 +616,7 @@ private fun StylePanel(model: ScreenshotEditorModel) {
                 }
             )
         }
-    CapPanelScaffold(
-        title = stringResource(R.string.screenshot_tool_style),
-        onDone = model::closePanel,
-        doneLabel = stringResource(R.string.screenshot_done),
-    ) {
+    ScreenshotStyleOptions(model) {
         PanelTextChoices(
             options = StyleSource.entries.map { it to stringResource(it.label) },
             selected = browsing,
