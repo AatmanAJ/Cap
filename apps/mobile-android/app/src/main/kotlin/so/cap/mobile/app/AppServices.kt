@@ -33,6 +33,7 @@ import so.cap.mobile.features.cap.PlaybackService
 import so.cap.mobile.services.RecorderWidgetProvider
 import so.cap.mobile.services.RecordingUploadWorker
 import so.cap.mobile.services.ScreenRecordingService
+import so.cap.mobile.services.ScreenshotService
 import so.cap.mobile.services.StudioRecordingService
 import so.cap.mobile.services.UploadWorker
 
@@ -88,6 +89,12 @@ class AppServices(
         StudioProjects(
             context.noBackupFilesDir.resolve("studio"),
             context.cacheDir.resolve("exports"),
+        )
+
+    val screenshotProjects =
+        ScreenshotProjects(
+            context.noBackupFilesDir.resolve("screenshots"),
+            context.cacheDir.resolve("exports/screenshots"),
         )
 
     val recordingUploads: RecordingUploads by lazy {
@@ -150,6 +157,7 @@ class AppServices(
     suspend fun removeLocalData() {
         withTimeoutOrNull(DISCARD_TIMEOUT) { ScreenRecordingService.discard(context) }
         withTimeoutOrNull(DISCARD_TIMEOUT) { StudioRecordingService.discard(context) }
+        withTimeoutOrNull(DISCARD_TIMEOUT) { ScreenshotService.discard(context) }
         cache.removeAll()
         workManager.cancelAllWorkByTag(UploadWorker.TAG)
         withContext(Dispatchers.IO) {
@@ -158,6 +166,7 @@ class AppServices(
             } catch (_: IOException) {}
             recordingUploads.discardAll()
             studioProjects.removeAll()
+            screenshotProjects.removeAll()
             images.memoryCache?.clear()
             imageCache.clear()
         }

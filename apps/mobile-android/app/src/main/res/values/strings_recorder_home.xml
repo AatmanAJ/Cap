@@ -9,6 +9,8 @@
     <string name="record_from_camera">Record camera</string>
     <string name="record_from_screen">Record screen</string>
     <string name="record_source">Source</string>
+    <string name="record_delay">Delay</string>
+    <string name="record_dimensions">%1$d × %2$d px</string>
     <string name="record_pause_short">Pause</string>
     <string name="record_resume_short">Resume</string>
     <string name="record_resume_edit">Resume edit</string>

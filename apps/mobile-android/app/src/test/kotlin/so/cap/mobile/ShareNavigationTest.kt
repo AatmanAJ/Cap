@@ -102,6 +102,7 @@ class ShareNavigationTest {
             listOf(
                 Route.Edit("demo", "Demo", 20.0, false),
                 Route.Studio("local"),
+                Route.Screenshot("shot"),
             )) {
             val stack = mutableListOf<NavKey>(Route.Main, Route.Caps, Route.Cap("demo"), editor)
             val before = stack.toList()

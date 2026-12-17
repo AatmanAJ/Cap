@@ -476,10 +476,7 @@ private fun ModeTab(
             )
             .clip(shape)
             .selectable(selected, enabled = item.enabled, role = Role.Tab) { onSelect(item) }
-            .semantics {
-                contentDescription = item.title
-                if (!item.enabled) stateDescription = "Coming soon"
-            },
+            .semantics { contentDescription = item.title },
         contentAlignment = Alignment.Center,
     ) {
         Text(
