@@ -4,7 +4,7 @@ Native Android app for Cap, written in Kotlin and Jetpack Compose. So far it hol
 
 ## Layout
 
-- `capkit/` is a plain Kotlin module on the JVM with no Android imports, the counterpart of the Foundation-only CapKit Swift package. It holds the server environment and its URL rules, the share-link, deep-link and sign-in callback parsers, the JSON models with their lenient decoding, the error model, the API client with every mobile endpoint, the text formatting helpers, and UploadEngine (request building and sending for S3 POST, PUT and Drive resumable targets). It has no UI. It stores two things, each under a directory the app hands it: the snapshot cache, JSON files with one directory per user, and PendingUploads, the file-upload records that survive relaunch.
+- `capkit/` is a plain Kotlin module on the JVM with no Android imports, the counterpart of the Foundation-only CapKit Swift package. It holds the server environment and its URL rules, the share-link, deep-link and sign-in callback parsers, the JSON models with their lenient decoding, the error model, the API client with every mobile endpoint, the text formatting helpers, UploadEngine (request building and sending for S3 POST, PUT and Drive resumable targets), and the recording job with its upload state machine (`Recording.kt`, `RecordingUploads.kt`), which uploads a recording's segments while it records and finishes a recording the app was killed in. It has no UI. It stores three things, each under a directory the app hands it: the snapshot cache, JSON files with one directory per user; PendingUploads, the file-upload records that survive relaunch; and each recording's `job.json` beside its segments.
 - `app/` is the Android application, `so.cap.mobile`. With no saved session it opens on the sign-in screen, under `features/auth/`: an emailed code, or Google through the browser, which returns to the app at `cap://auth`. With one it opens on the tab shell: Caps and Analytics pages, which are placeholders for now, a Settings page under `features/settings/` that so far holds the version and Sign out, and a Record action that opens a placeholder full-screen page. `designsystem/` holds the theme and the shared components, and `app/src/debug` adds a gallery activity that shows every one of them.
 - `gradle/libs.versions.toml` is the one place versions are pinned. The Gradle wrapper is checked in with its distribution checksum.
 
@@ -22,13 +22,19 @@ export ANDROID_HOME=$HOME/Library/Android/sdk
 Run the checks from this directory. This is also what CI runs, apart from the debug build:
 
 ```sh
-./gradlew spotlessCheck :capkit:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+./gradlew spotlessCheck :capkit:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :media:testDebugUnitTest :media:lintDebug
+```
+
+The `media` module's instrumented tests drive real encoders, so they need a running emulator or a connected device:
+
+```sh
+./gradlew :media:connectedDebugAndroidTest
 ```
 
 - `:app:testDebugUnitTest` runs the app's JVM unit tests: the toast timing, the image request rules, the thumbnail, the credential vault, the app phases, the sign-in model, the session and library models, the Cap detail model, the player controls, the media request rules, the playback preferences, the backup rules and, for the debug build, the launch arguments.
 - `spotlessCheck` checks Kotlin sources and Gradle scripts against ktfmt in the kotlinlang style. `./gradlew spotlessApply` rewrites them.
-- Kotlin warnings fail the build in both modules.
-- Android Lint treats warnings as errors. `app/lint-baseline.xml` is empty and should stay empty.
+- Kotlin warnings fail the build in every module.
+- Android Lint treats warnings as errors. `app/lint-baseline.xml` and `media/lint-baseline.xml` are empty and should stay empty.
 
 ## capkit tests
 
