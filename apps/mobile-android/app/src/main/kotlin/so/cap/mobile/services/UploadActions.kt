@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import so.cap.mobile.CapApplication
+import so.cap.mobile.app.preparingTag
 
 object UploadActions {
     private const val ACTION_CANCEL_UPLOAD = "so.cap.mobile.action.CANCEL_UPLOAD"
@@ -49,17 +50,19 @@ class UploadActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val services = (context.applicationContext as CapApplication).services
-                services.workManager.cancelUniqueWork(UploadWorker.workName(capId)).result.get()
-                val owner =
-                    services.pendingUploads.records.firstOrNull { it.capId == capId }?.userId
-                        ?: services.vault.credentials?.userId
-                try {
-                    services.pendingUploads.remove(capId)
-                } catch (_: IOException) {}
-                if (owner != null) {
-                    CapDeletionWorker.enqueue(services.workManager, capId, owner).result.get()
+                val record = services.pendingUploads.records.firstOrNull { it.capId == capId }
+                if (record != null) {
+                    services.workManager.cancelUniqueWork(UploadWorker.workName(capId)).result.get()
+                    try {
+                        services.pendingUploads.remove(capId)
+                    } catch (_: IOException) {}
+                    CapDeletionWorker.enqueue(services.workManager, capId, record.userId)
+                        .result
+                        .get()
                 }
-                context.getSystemService(NotificationManager::class.java).cancel(capId, 1)
+                val manager = context.getSystemService(NotificationManager::class.java)
+                manager.cancel(capId, 1)
+                manager.cancel(preparingTag(capId), 1)
             } finally {
                 pending.finish()
             }
