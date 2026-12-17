@@ -24,10 +24,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -38,10 +40,13 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import kotlinx.serialization.Serializable
+import so.cap.kit.ShareTarget
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.ToastHost
+import so.cap.mobile.features.cap.CapDetailModels
+import so.cap.mobile.features.cap.CapDetailScreen
 import so.cap.mobile.features.home.AddAction
 import so.cap.mobile.features.home.FolderScreen
 import so.cap.mobile.features.home.HomeScreen
@@ -57,7 +62,9 @@ enum class AppTab(@StringRes val title: Int, @DrawableRes val icon: Int) {
 sealed interface Route : NavKey {
     @Serializable data object Caps : Route
 
-    @Serializable data class Cap(val id: String) : Route
+    @Serializable
+    data class Cap(val id: String, val startTime: Double? = null, val commentId: String? = null) :
+        Route
 
     @Serializable data class Folder(val id: String, val name: String, val spaceId: String?) : Route
 
@@ -69,8 +76,13 @@ sealed interface Route : NavKey {
 }
 
 @Composable
-fun MainShell(session: SessionModel, settings: @Composable () -> Unit) {
-    SystemBarIcons()
+fun MainShell(
+    session: SessionModel,
+    capModels: CapDetailModels,
+    shareLink: ShareTarget?,
+    onShareLinkOpened: () -> Unit,
+    settings: @Composable () -> Unit,
+) {
     var tab by rememberSaveable { mutableStateOf(AppTab.Caps) }
     var recorderOpen by rememberSaveable { mutableStateOf(false) }
     val capsStack = rememberNavBackStack(Route.Caps)
@@ -83,7 +95,29 @@ fun MainShell(session: SessionModel, settings: @Composable () -> Unit) {
             AppTab.Settings -> settingsStack
         }
 
+    LaunchedEffect(capModels, capsStack) {
+        snapshotFlow { capsStack.filterIsInstance<Route.Cap>() }.collect(capModels::keep)
+    }
+
     var linkSheetOpen by rememberSaveable { mutableStateOf(false) }
+    val top = backStack.lastOrNull()
+    val darkBars = CapTheme.isDark
+    SystemBarIcons(
+        darkStatusBar = darkBars || (top is Route.Cap && !recorderOpen),
+        darkNavigationBar = darkBars,
+    )
+    val deferShare = recorderOpen || session.folderDraft != null
+    LaunchedEffect(shareLink, deferShare) {
+        val link = shareLink ?: return@LaunchedEffect
+        linkSheetOpen = false
+        if (deferShare) return@LaunchedEffect
+        tab = AppTab.Caps
+        val route = Route.Cap(link.id.rawValue, link.startTime, link.commentId)
+        if (capsStack.lastOrNull() is Route.Cap) capsStack[capsStack.lastIndex] = route
+        else capsStack.add(route)
+        onShareLinkOpened()
+    }
+
     val add: (AddAction) -> Unit = { action ->
         when (action) {
             AddAction.Record -> recorderOpen = true
@@ -91,11 +125,13 @@ fun MainShell(session: SessionModel, settings: @Composable () -> Unit) {
             else -> capsStack.add(Route.Pending(action))
         }
     }
-    if (linkSheetOpen) {
+    if (linkSheetOpen && shareLink == null) {
         OpenLinkSheet(
             onOpen = { target ->
-                linkSheetOpen = false
-                capsStack.add(Route.Cap(target.id.rawValue))
+                if (linkSheetOpen) {
+                    linkSheetOpen = false
+                    capsStack.add(Route.Cap(target.id.rawValue, target.startTime, target.commentId))
+                }
             },
             onCancel = { linkSheetOpen = false },
         )
@@ -173,9 +209,10 @@ fun MainShell(session: SessionModel, settings: @Composable () -> Unit) {
                             )
                         }
                         entry<Route.Cap> { route ->
-                            BackPlaceholder(
-                                title = stringResource(R.string.cap_placeholder_title),
-                                body = route.id,
+                            CapDetailScreen(
+                                model = capModels.model(route, session),
+                                player = capModels.player(route),
+                                session = session,
                                 onBack = { capsStack.removeLastOrNull() },
                             )
                         }
