@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -31,6 +34,12 @@ import so.cap.mobile.designsystem.CapTextAction
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.monospacedDigit
+
+data class ExportProgress(
+    val files: List<so.cap.kit.SocialAspect?>,
+    val index: Int,
+    val fraction: Float,
+)
 
 enum class ExportQuality(val label: Int, val choice: Int, val longEdge: Int, val shortEdge: Int) {
     HD(R.string.export_quality_720, R.string.export_quality_choice_720, 1280, 720),
@@ -139,7 +148,11 @@ fun StudioExportContent(
                             style = CapType.bodyText,
                             modifier = Modifier.padding(vertical = 8.dp),
                         )
-
+                    ExportFormatChoices(
+                        selected = exports.format,
+                        tag = "export-aspect",
+                        onSelect = exports::choose,
+                    )
                     PanelTextChoices(
                         options = ExportQuality.entries.map { it to stringResource(it.choice) },
                         selected = exports.quality,
@@ -161,7 +174,9 @@ fun StudioExportContent(
                     )
                 }
             StudioExportModel.Stage.EXPORTING -> {
-                val shown = (exports.progress ?: 0f).coerceIn(0f, 1f)
+                val progress = exports.progress ?: return@Column
+                val shown =
+                    ((progress.index + progress.fraction) / progress.files.size).coerceIn(0f, 1f)
                 PinnedAction(
                     action = {
                         EditorAction(
@@ -172,6 +187,27 @@ fun StudioExportContent(
                         )
                     }
                 ) {
+                    if (progress.files.size > 1) {
+                        progress.files.forEachIndexed { index, aspect ->
+                            ExportFileRow(
+                                stringResource(ExportFormat.of(aspect).label),
+                                when {
+                                    index < progress.index ->
+                                        stringResource(R.string.export_file_done)
+                                    index == progress.index ->
+                                        stringResource(
+                                            R.string.export_percent,
+                                            (progress.fraction.coerceIn(0f, 1f) * 100).toInt(),
+                                        )
+                                    else -> stringResource(R.string.export_file_waiting)
+                                },
+                                current = index == progress.index,
+                                modifier = Modifier.testTag("export-file-$index"),
+                            )
+                        }
+                        EditorProgress(shown, Modifier.testTag("export-progress"))
+                        return@PinnedAction
+                    }
                     Text(
                         stringResource(R.string.export_percent, (shown * 100).toInt()),
                         modifier = Modifier.fillMaxWidth().testTag("export-percent"),
@@ -216,8 +252,17 @@ fun StudioExportContent(
                             style = CapType.secondary,
                         )
                     }
-
-                    run {
+                    if (!exports.canUpload) {
+                        exports.format.aspects.forEachIndexed { index, aspect ->
+                            ExportFileRow(
+                                stringResource(ExportFormat.of(aspect).label),
+                                stringResource(R.string.export_file_done),
+                                false,
+                                Modifier.testTag("export-file-$index"),
+                            )
+                        }
+                    }
+                    if (exports.canUpload) {
                         EditorAction(
                             stringResource(R.string.export_upload),
                             onUpload,
@@ -234,7 +279,10 @@ fun StudioExportContent(
                         background = CapTheme.colors.selectedTray,
                     )
                     EditorAction(
-                        stringResource(R.string.export_save),
+                        stringResource(
+                            if (exports.unsaved.isEmpty()) R.string.export_save
+                            else R.string.export_retry_save
+                        ),
                         onSave,
                         Modifier.fillMaxWidth().testTag("export-save"),
                         icon = R.drawable.ic_download,
@@ -242,6 +290,34 @@ fun StudioExportContent(
                     )
                 }
         }
+    }
+}
+
+@Composable
+private fun ExportFileRow(
+    label: String,
+    status: String,
+    current: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier =
+            modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).semantics(
+                mergeDescendants = true
+            ) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.onSurface,
+            style = CapType.bodyText,
+        )
+        Text(
+            text = status,
+            color = if (current) CapTheme.colors.link else CapTheme.colors.textSecondary,
+            style = CapType.control.monospacedDigit(),
+        )
     }
 }
 

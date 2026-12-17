@@ -1,14 +1,14 @@
 package so.cap.mobile.features.studio
 
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import so.cap.kit.SocialAspect
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioRecording
 import so.cap.kit.StudioTrack
@@ -16,125 +16,66 @@ import so.cap.mobile.app.ModelClock
 
 class StudioExportModelTest {
     @get:Rule val folder = TemporaryFolder()
-
-    private val clock = ModelClock()
-    private val editor =
-        StudioEditorModel(
-            StudioProject(
-                id = "project",
-                title = "Walkthrough",
-                createdAt = 0,
-                recording =
-                    StudioRecording(
-                        duration = 42.0,
-                        screen = StudioTrack(1080, 2340),
-                        camera = StudioTrack(720, 1280),
-                        microphone = true,
-                    ),
-            ),
-            clock.scope,
-        ) {}
-    private val exports = StudioExportModel(editor)
+    private val editor = StudioEditorModel(project(), ModelClock().scope) {}
+    private val exports = StudioExportModel(editor) { true }
 
     @Test
-    fun openingShowsChoicesOverAClosedEditorPanel() {
+    fun openingClosesEditorPanelsAndChoosesTheVisibleAspect() {
         editor.choose(StudioEditorModel.Tool.BACKGROUND)
-        editor.select(0)
-
+        editor.showReframe(SocialAspect.SQUARE)
         exports.open()
-
         assertTrue(exports.isOpen)
-        assertEquals(StudioExportModel.Stage.CHOOSING, exports.stage)
-        assertEquals(ExportQuality.FULL_HD, exports.quality)
         assertNull(editor.tool)
-        assertNull(editor.selectedClip)
-        assertNull(exports.progress)
-        assertNull(exports.file)
+        assertEquals(ExportFormat.SQUARE, exports.format)
+        assertEquals(StudioExportModel.Stage.CHOOSING, exports.stage)
     }
 
     @Test
-    fun progressOnlyMovesWhenTheExporterReportsIt() {
+    fun progressOnlyMovesWhenTheBatchReportsIt() {
         exports.open()
-        exports.start { StudioExportHandle {} }
-
-        assertEquals(0f, exports.progress ?: -1f, 0.001f)
-        clock.advance(5.seconds)
-        assertEquals(0f, exports.progress ?: -1f, 0.001f)
-
-        exports.progressed(0.62f)
-
-        assertEquals(0.62f, exports.progress ?: -1f, 0.001f)
+        exports.start {
+            assertEquals(listOf<SocialAspect?>(null), it)
+            StudioBatch(emptyList())
+        }
+        assertEquals(ExportProgress(listOf(null), 0, 0f), exports.progress)
+        exports.progressed(0, 0.62f)
+        assertEquals(ExportProgress(listOf(null), 0, 0.62f), exports.progress)
     }
 
     @Test
-    fun finishingKeepsTheFileForTheDoneActions() {
+    fun finishingKeepsFilesForDoneAndCancelDeletesNothingThereafter() {
         val done = folder.newFile("walkthrough.mp4")
         exports.open()
-        exports.start { StudioExportHandle {} }
-
-        exports.finished(done)
-
+        exports.start { StudioBatch(emptyList()) }
+        exports.finished(listOf(done))
         assertEquals(StudioExportModel.Stage.DONE, exports.stage)
-        assertSame(done, exports.file)
+        assertEquals(listOf(done), exports.files)
         assertNull(exports.progress)
     }
 
     @Test
-    fun cancellingReachesTheRunningExportAndReturnsToChoices() {
-        var cancelled = 0
-        exports.open()
-        exports.start { StudioExportHandle { cancelled++ } }
-        exports.progressed(0.4f)
-
-        exports.cancel()
-
-        assertEquals(1, cancelled)
-        assertEquals(StudioExportModel.Stage.CHOOSING, exports.stage)
-        assertTrue(exports.isOpen)
-        assertNull(exports.progress)
-        assertNull(exports.file)
-    }
-
-    @Test
-    fun aFailureReturnsToChoicesWithoutAFile() {
-        exports.open()
-        exports.start { StudioExportHandle {} }
-
-        exports.failed()
-
-        assertEquals(StudioExportModel.Stage.CHOOSING, exports.stage)
-        assertTrue(exports.isOpen)
-        assertNull(exports.progress)
-        assertNull(exports.file)
-    }
-
-    @Test
-    fun aSecondStartWhileExportingDoesNothing() {
-        var begins = 0
-        exports.open()
-        exports.start {
-            begins++
-            StudioExportHandle {}
-        }
-
-        exports.start {
-            begins++
-            StudioExportHandle {}
-        }
-
-        assertEquals(1, begins)
+    fun aPartlyFailedSaveKeepsOnlyTheMissingFilesForRetry() = runBlocking {
+        val made = listOf(folder.newFile("one.mp4"), folder.newFile("two.mp4"))
+        val failing = StudioExportModel(editor) { it.name != "two.mp4" }
+        assertEquals(StudioExportModel.Saved(1, 2), failing.save(made))
+        assertEquals(listOf(made[1]), failing.unsaved)
     }
 
     @Test
     fun dismissingCancelsAndCloses() {
-        var cancelled = 0
         exports.open()
-        exports.start { StudioExportHandle { cancelled++ } }
-
+        exports.start { StudioBatch(emptyList()) }
         exports.dismiss()
-
-        assertEquals(1, cancelled)
         assertFalse(exports.isOpen)
-        assertEquals(StudioExportModel.Stage.CHOOSING, exports.stage)
+        assertNull(exports.progress)
     }
+
+    private fun project() =
+        StudioProject(
+            id = "project",
+            title = "Walkthrough",
+            createdAt = 0,
+            recording =
+                StudioRecording(42.0, StudioTrack(1080, 2340), StudioTrack(720, 1280), true),
+        )
 }

@@ -215,7 +215,7 @@ private fun PreviewFrame(
     screen: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val project = model.project
+    val project = model.shown
     val zooming = !expanded && model.tool == StudioEditorModel.Tool.ZOOM
     val selectedZoom =
         model.selectedZoom
@@ -234,7 +234,7 @@ private fun PreviewFrame(
         onDragFinished = if (selectedZoom != null) model::finishAdjusting else null,
         onMoveCamera =
             if (cameraMovable) {
-                { model.change(project.copy(camera = project.camera.copy(position = it))) }
+                { model.changeShown(project.copy(camera = project.camera.copy(position = it))) }
             } else null,
         highlightCamera = !expanded && model.tool == StudioEditorModel.Tool.CAMERA,
         camera = camera,
@@ -347,6 +347,7 @@ private fun RootToolRow(model: StudioEditorModel) {
             StudioEditorModel.Tool.CAMERA,
             StudioEditorModel.Tool.BACKGROUND,
             StudioEditorModel.Tool.FRAME,
+            StudioEditorModel.Tool.REFRAME,
         )
     val clips =
         EditorTool(
@@ -453,24 +454,24 @@ private fun StudioPanel(
     onSuggestZooms: () -> Unit,
 ) {
     CapPanelScaffold(title = toolLabel(tool), onDone = model::closePanel) {
-        val project = model.project
+        val project = model.shown
         when (tool) {
             StudioEditorModel.Tool.BACKGROUND ->
                 BackgroundPanel(
                     background = project.background,
-                    onChange = { model.change(project.copy(background = it)) },
-                    onAdjust = { model.adjust(project.copy(background = it)) },
+                    onChange = { model.changeShown(project.copy(background = it)) },
+                    onAdjust = { model.adjustShown(project.copy(background = it)) },
                     onAdjusted = model::finishAdjusting,
                     modifier = Modifier.fillMaxWidth(),
-                    aspectRatio = project.aspectRatio,
-                    onAspectRatio = { model.change(project.copy(aspectRatio = it)) },
+                    aspectRatio = project.aspectRatio.takeIf { model.reframe == null },
+                    onAspectRatio = { model.changeShown(project.copy(aspectRatio = it)) },
                 )
             StudioEditorModel.Tool.CAMERA ->
                 CameraPanel(
                     camera = project.camera,
                     hasCamera = project.recording.camera != null,
-                    onChange = { model.change(project.copy(camera = it)) },
-                    onAdjust = { model.adjust(project.copy(camera = it)) },
+                    onChange = { model.changeShown(project.copy(camera = it)) },
+                    onAdjust = { model.adjustShown(project.copy(camera = it)) },
                     onAdjusted = model::finishAdjusting,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -485,12 +486,13 @@ private fun StudioPanel(
                             StatusBars.geometry(it.insets, project.recording.screen)
                         } != null,
                     onChange = {
-                        model.change(
+                        model.changeShown(
                             project.copy(background = project.background.copy(device = it))
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            StudioEditorModel.Tool.REFRAME -> ReframePanel(model, Modifier.fillMaxWidth())
         }
     }
 }
@@ -502,6 +504,7 @@ private fun toolLabel(tool: StudioEditorModel.Tool): String =
         StudioEditorModel.Tool.CAMERA -> stringResource(R.string.studio_tool_camera)
         StudioEditorModel.Tool.ZOOM -> stringResource(R.string.studio_tool_zoom)
         StudioEditorModel.Tool.FRAME -> stringResource(R.string.studio_tool_frame)
+        StudioEditorModel.Tool.REFRAME -> stringResource(R.string.studio_tool_reframe)
     }
 
 @DrawableRes
@@ -511,4 +514,5 @@ private fun toolIcon(tool: StudioEditorModel.Tool): Int =
         StudioEditorModel.Tool.CAMERA -> R.drawable.ic_studio_camera
         StudioEditorModel.Tool.ZOOM -> R.drawable.ic_studio_zoom
         StudioEditorModel.Tool.FRAME -> R.drawable.ic_studio_frame
+        StudioEditorModel.Tool.REFRAME -> R.drawable.ic_studio_reframe
     }

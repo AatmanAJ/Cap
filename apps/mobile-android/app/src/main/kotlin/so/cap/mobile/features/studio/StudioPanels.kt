@@ -684,6 +684,42 @@ fun FramePanel(
 }
 
 @Composable
+fun ReframePanel(model: StudioEditorModel, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val formats =
+            listOf(
+                ExportFormat.ORIGINAL,
+                ExportFormat.SQUARE,
+                ExportFormat.WIDE,
+                ExportFormat.VERTICAL,
+            )
+        PanelTextChoices(
+            options = formats.map { it to stringResource(it.label) },
+            selected = ExportFormat.of(model.reframe),
+            onSelect = {
+                model.showReframe(it.aspects.single())
+                model.exportAll(false)
+            },
+            id = { it.name.lowercase(Locale.ROOT) },
+            tag = "studio-reframe",
+        )
+        PanelSwitchRow(
+            title = stringResource(R.string.reframe_export_all),
+            subtitle =
+                if (model.exportAll) stringResource(R.string.reframe_export_all_detail) else null,
+            checked = model.exportAll,
+            onChange = model::exportAll,
+            modifier = Modifier.testTag("studio-reframe-all-row"),
+        )
+        Text(
+            text = stringResource(R.string.reframe_explanation),
+            color = CapTheme.colors.onCanvasSecondary,
+            style = CapType.secondary,
+        )
+    }
+}
+
+@Composable
 fun ZoomPanel(model: StudioEditorModel, onSuggest: () -> Unit, modifier: Modifier = Modifier) {
     val project = model.project
     val selectedIndex =
