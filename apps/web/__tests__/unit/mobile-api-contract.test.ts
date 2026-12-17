@@ -581,8 +581,13 @@ describe("mobile API contract schemas", () => {
 			canManage: true,
 			iconUrl: null,
 			allowedEmailDomain: "cap.so",
+			allowPublicLinkOverride: true,
 			customDomain: "video.cap.so",
 			domainVerified: true,
+		});
+		const audience = Schema.decodeUnknownSync(Mobile.MobileCapSharingAudience)({
+			hasOrganizationRestriction: true,
+			canOpenToAnyone: false,
 		});
 		const loom = Schema.decodeUnknownSync(Mobile.MobileLoomImportResponse)({
 			id: Video.VideoId.make("video_456"),
@@ -591,6 +596,10 @@ describe("mobile API contract schemas", () => {
 
 		expect(analytics.data?.counts.views).toBe(12);
 		expect(organization.canManage).toBe(true);
+		expect(audience).toEqual({
+			hasOrganizationRestriction: true,
+			canOpenToAnyone: false,
+		});
 		expect(loom.id).toBe("video_456");
 	});
 });

@@ -67,6 +67,8 @@ class FixtureRelay(private val fixture: String) : Closeable {
 
     @Volatile var commentHold: Hold? = null
 
+    @Volatile var passwordHold: Hold? = null
+
     @Volatile var refusesComments = false
 
     @Volatile var extraReplies: Map<String, Int> = emptyMap()
@@ -78,6 +80,12 @@ class FixtureRelay(private val fixture: String) : Closeable {
     @Volatile var emptySpaceId: String? = null
 
     @Volatile var refusesLaterPages = false
+
+    @Volatile var organizationSettingsBody: String? = null
+
+    @Volatile var sharingAudienceBody: String? = null
+
+    @Volatile var sharingAudienceStatus: Int? = null
 
     @Volatile
     var capTitles: List<String> = emptyList()
@@ -175,8 +183,50 @@ class FixtureRelay(private val fixture: String) : Closeable {
                     .put("videoCount", 0)
             return Reply(200, "application/json", folder.toString().toByteArray())
         }
+        if (method == "POST" && target == "/api/mobile/user/blocks") return success()
+        if (method == "POST" && target.matches(Regex("/api/mobile/caps/[A-Za-z0-9_-]+/report"))) {
+            return success()
+        }
+        if (method == "PATCH" && target.endsWith("/password")) {
+            passwordHold?.await()
+            val id = target.removePrefix("/api/mobile/caps/").removeSuffix("/password")
+            val detail =
+                Request.Builder()
+                    .url("$fixture/api/mobile/caps/$id")
+                    .header("authorization", headers["authorization"].orEmpty())
+                    .build()
+            val cap =
+                client.newCall(detail).execute().use {
+                    JSONObject(it.body.string()).getJSONObject("cap")
+                }
+            cap.put("protected", !JSONObject(String(body)).isNull("password"))
+            return Reply(
+                200,
+                "application/json",
+                cap.toString().replace(fixture, origin).toByteArray(),
+            )
+        }
         if (refusesLaterPages && isRootList(method, target) && pageOf(target) > 1) {
             return Reply(500, "application/json", "{}".toByteArray())
+        }
+        organizationSettingsBody?.let { settings ->
+            if (method == "GET" && target == "/api/mobile/organization/settings") {
+                return Reply(200, "application/json", settings.toByteArray())
+            }
+        }
+        if (
+            method == "GET" &&
+                target.matches(Regex("/api/mobile/caps/[A-Za-z0-9_-]+/sharing/audience"))
+        ) {
+            val status = sharingAudienceStatus ?: 200
+            val response =
+                if (status == 200) {
+                    sharingAudienceBody
+                        ?: """{"hasOrganizationRestriction":true,"canOpenToAnyone":true}"""
+                } else {
+                    "{}"
+                }
+            return Reply(status, "application/json", response.toByteArray())
         }
         val forwarded =
             Request.Builder()
@@ -234,6 +284,8 @@ class FixtureRelay(private val fixture: String) : Closeable {
         return json.toString()
     }
 
+    private fun success() = Reply(200, "application/json", """{"success":true}""".toByteArray())
+
     private fun isRootList(method: String, target: String) =
         method == "GET" &&
             target.substringBefore('?') == "/api/mobile/caps" &&
@@ -281,6 +333,7 @@ class FixtureRelay(private val fixture: String) : Closeable {
         refusal?.release()
         folderHold?.release()
         commentHold?.release()
+        passwordHold?.release()
         socket.close()
     }
 }

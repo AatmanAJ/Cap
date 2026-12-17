@@ -6,7 +6,6 @@ import android.content.Intent
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,7 +75,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -95,6 +92,7 @@ import kotlinx.coroutines.launch
 import so.cap.kit.CapApiError
 import so.cap.kit.CapDetail
 import so.cap.kit.CapFormat
+import so.cap.kit.CapSummary
 import so.cap.kit.SafeUrl
 import so.cap.mobile.R
 import so.cap.mobile.app.SessionModel
@@ -111,7 +109,6 @@ import so.cap.mobile.designsystem.LocalImageLoader
 import so.cap.mobile.designsystem.monospacedDigit
 import so.cap.mobile.features.cap.CapDetailModel.Content
 import so.cap.mobile.features.cap.CapDetailModel.Section
-import so.cap.mobile.features.home.shareCap
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -120,6 +117,8 @@ fun CapDetailScreen(
     player: CapPlayer?,
     session: SessionModel,
     onBack: () -> Unit,
+    onEdit: (CapSummary) -> Unit,
+    onAnalytics: (CapSummary) -> Unit,
 ) {
     LaunchedEffect(model) { model.load() }
     var composerFocused by
@@ -141,7 +140,20 @@ fun CapDetailScreen(
                         .background(CapTheme.colors.viewer)
                         .windowInsetsTopHeight(WindowInsets.safeDrawing)
                 )
-            else DetailTopBar(model, onBack)
+            else
+                DetailTopBar(onBack) {
+                    (model.content as? Content.Loaded)?.let {
+                        CapMoreActions(
+                            model,
+                            player,
+                            it.detail,
+                            session,
+                            onClose = onBack,
+                            onEdit = onEdit,
+                            onAnalytics = onAnalytics,
+                        )
+                    }
+                }
             when (val content = model.content) {
                 Content.Loading ->
                     ViewerMessage(
@@ -195,10 +207,9 @@ fun CapDetailScreen(
 
 @Composable
 private fun DetailTopBar(
-    model: CapDetailModel,
     onBack: () -> Unit,
+    actions: @Composable () -> Unit = {},
 ) {
-    val context = LocalContext.current
     CapTopBar(
         modifier =
             Modifier.fillMaxWidth()
@@ -213,19 +224,7 @@ private fun DetailTopBar(
                 tint = Color.White,
             )
         },
-        actions = {
-            model.detail?.cap?.let { cap ->
-                Text(
-                    text = stringResource(R.string.cap_action_share),
-                    color = Color.White,
-                    style = CapType.control,
-                    modifier =
-                        Modifier.defaultMinSize(CapTheme.touchTarget, CapTheme.touchTarget)
-                            .clickable(role = Role.Button) { shareCap(context, cap) }
-                            .padding(horizontal = 12.dp, vertical = 13.dp),
-                )
-            }
-        },
+        actions = { actions() },
     )
 }
 
