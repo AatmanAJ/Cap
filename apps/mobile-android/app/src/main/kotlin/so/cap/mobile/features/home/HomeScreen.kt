@@ -16,6 +16,7 @@ import so.cap.kit.Folder
 import so.cap.mobile.R
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapIconButton
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapTopBar
@@ -25,6 +26,7 @@ import so.cap.mobile.designsystem.InkButton
 @Composable
 fun HomeScreen(
     session: SessionModel,
+    uploads: UploadCenter,
     onOpenFolder: (Folder, LibraryScope) -> Unit,
     onOpenCap: (CapId) -> Unit,
     onAdd: (AddAction) -> Unit,
@@ -49,6 +51,7 @@ fun HomeScreen(
             key(session.credentials.userId, libraryKey) {
                 LibraryContent(
                     session = session,
+                    uploads = uploads,
                     library = session.library(libraryKey),
                     onOpenFolder = { onOpenFolder(it, libraryKey.scope) },
                     onOpenCap = onOpenCap,

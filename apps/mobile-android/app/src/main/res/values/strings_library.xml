@@ -35,4 +35,10 @@
         <item quantity="one">%1$d match</item>
         <item quantity="other">%1$d matches</item>
     </plurals>
+    <string name="library_uploads">Uploads</string>
+    <string name="library_preparing_upload">Preparing upload</string>
+    <string name="library_uploading">Uploading</string>
+    <string name="library_upload_destination">Choose a file to upload to %1$s.</string>
+    <string name="library_pick_again">Choose file again</string>
+    <string name="library_importing">Importing from Loom…</string>
 </resources>

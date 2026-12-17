@@ -1,6 +1,11 @@
 package so.cap.mobile
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
@@ -44,6 +49,8 @@ import kotlinx.serialization.Serializable
 import so.cap.kit.ShareTarget
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.UploadCenter
+import so.cap.mobile.app.UploadSource
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.ToastHost
 import so.cap.mobile.features.cap.CapDetailModels
@@ -51,6 +58,7 @@ import so.cap.mobile.features.cap.CapDetailScreen
 import so.cap.mobile.features.home.AddAction
 import so.cap.mobile.features.home.FolderScreen
 import so.cap.mobile.features.home.HomeScreen
+import so.cap.mobile.features.home.LoomImportSheet
 import so.cap.mobile.features.home.OpenLinkSheet
 
 enum class AppTab(@StringRes val title: Int, @DrawableRes val icon: Int) {
@@ -69,8 +77,6 @@ sealed interface Route : NavKey {
 
     @Serializable data class Folder(val id: String, val name: String, val spaceId: String?) : Route
 
-    @Serializable data class Pending(val action: AddAction) : Route
-
     @Serializable data class CapEdit(val id: String, val title: String) : Route
 
     @Serializable data class CapAnalytics(val id: String, val title: String) : Route
@@ -84,6 +90,7 @@ sealed interface Route : NavKey {
 fun MainShell(
     session: SessionModel,
     capModels: CapDetailModels,
+    uploads: UploadCenter,
     shareLink: ShareTarget?,
     onShareLinkOpened: () -> Unit,
     settings: @Composable () -> Unit,
@@ -100,18 +107,21 @@ fun MainShell(
             AppTab.Settings -> settingsStack
         }
 
+    LaunchedEffect(uploads, session) { uploads.attach(session) }
+
     LaunchedEffect(capModels, capsStack) {
         snapshotFlow { capsStack.filterIsInstance<Route.Cap>() }.collect(capModels::keep)
     }
 
     var linkSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var loomSheetOpen by rememberSaveable { mutableStateOf(false) }
     val top = backStack.lastOrNull()
     val darkBars = CapTheme.isDark
     SystemBarIcons(
         darkStatusBar = darkBars || (top is Route.Cap && !recorderOpen),
         darkNavigationBar = darkBars,
     )
-    val deferShare = recorderOpen || session.folderDraft != null
+    val deferShare = recorderOpen || loomSheetOpen || session.folderDraft != null
     LaunchedEffect(shareLink, deferShare) {
         val link = shareLink ?: return@LaunchedEffect
         linkSheetOpen = false
@@ -123,13 +133,63 @@ fun MainShell(
         onShareLinkOpened()
     }
 
-    val add: (AddAction) -> Unit = { action ->
-        when (action) {
-            AddAction.Record -> recorderOpen = true
-            AddAction.OpenLink -> linkSheetOpen = true
-            else -> capsStack.add(Route.Pending(action))
+    val notificationPermission =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val askForNotifications = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    if (loomSheetOpen) {
+        LoomImportSheet(
+            uploads = uploads,
+            onImported = { id ->
+                loomSheetOpen = false
+                askForNotifications()
+                tab = AppTab.Caps
+                capsStack.add(Route.Cap(id.rawValue))
+            },
+            onCancel = { loomSheetOpen = false },
+        )
+    }
+    var uploadFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    val photos =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            uri?.let {
+                uploads.enqueue(it, UploadSource.Photos, uploadFolderId)
+                askForNotifications()
+            }
+        }
+    val files =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let {
+                uploads.enqueue(it, UploadSource.Files, uploadFolderId)
+                askForNotifications()
+            }
+        }
+    val addIn: (String?) -> (AddAction) -> Unit = { folderId ->
+        { action ->
+            when (action) {
+                AddAction.Record -> recorderOpen = true
+                AddAction.OpenLink -> linkSheetOpen = true
+                AddAction.UploadPhotos -> {
+                    uploadFolderId = folderId
+                    photos.launch(
+                        PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                        )
+                    )
+                }
+                AddAction.UploadFiles -> {
+                    uploadFolderId = folderId
+                    files.launch(arrayOf("video/*", "image/*"))
+                }
+                AddAction.ImportLoom -> loomSheetOpen = true
+                AddAction.NewFolder -> Unit
+            }
+        }
+    }
+    val add = addIn(null)
     if (linkSheetOpen && shareLink == null) {
         OpenLinkSheet(
             onOpen = { target ->
@@ -181,6 +241,7 @@ fun MainShell(
                         entry<Route.Caps> {
                             HomeScreen(
                                 session = session,
+                                uploads = uploads,
                                 onOpenFolder = { folder, scope ->
                                     if (capsStack.lastOrNull() == Route.Caps) {
                                         capsStack.add(
@@ -199,6 +260,7 @@ fun MainShell(
                         entry<Route.Folder> { route ->
                             FolderScreen(
                                 session = session,
+                                uploads = uploads,
                                 folderId = route.id,
                                 name = route.name,
                                 scope =
@@ -210,7 +272,7 @@ fun MainShell(
                                         capsStack.add(Route.Cap(id.rawValue))
                                     }
                                 },
-                                onAdd = add,
+                                onAdd = addIn(route.id),
                             )
                         }
                         entry<Route.Cap> { route ->
@@ -236,13 +298,6 @@ fun MainShell(
                             BackPlaceholder(
                                 title = stringResource(R.string.cap_action_analytics),
                                 body = route.title,
-                                onBack = { capsStack.removeLastOrNull() },
-                            )
-                        }
-                        entry<Route.Pending> { route ->
-                            BackPlaceholder(
-                                title = stringResource(route.action.label),
-                                body = null,
                                 onBack = { capsStack.removeLastOrNull() },
                             )
                         }

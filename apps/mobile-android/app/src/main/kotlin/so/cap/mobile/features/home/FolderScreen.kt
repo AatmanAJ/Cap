@@ -11,6 +11,7 @@ import so.cap.kit.CapId
 import so.cap.mobile.app.LibraryKey
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapTheme
 
 internal class LibraryFolder(val name: String, val onBack: () -> Unit)
@@ -18,6 +19,7 @@ internal class LibraryFolder(val name: String, val onBack: () -> Unit)
 @Composable
 fun FolderScreen(
     session: SessionModel,
+    uploads: UploadCenter,
     folderId: String,
     name: String,
     scope: LibraryScope,
@@ -41,6 +43,7 @@ fun FolderScreen(
             key(session.credentials.userId, libraryKey) {
                 LibraryContent(
                     session = session,
+                    uploads = uploads,
                     library = session.library(libraryKey),
                     onOpenFolder = {},
                     onOpenCap = onOpenCap,

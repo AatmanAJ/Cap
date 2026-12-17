@@ -347,6 +347,10 @@ class SessionModel(
         }
     }
 
+    fun refreshLibraries() {
+        libraries.values.forEach { it.refresh() }
+    }
+
     fun capChanged(id: String, change: (CapSummary) -> CapSummary) {
         libraries.values.forEach { library -> library.update(id, change) }
     }

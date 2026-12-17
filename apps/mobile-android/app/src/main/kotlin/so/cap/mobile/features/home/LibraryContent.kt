@@ -62,6 +62,7 @@ import so.cap.mobile.app.LibraryModel
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.LibrarySort
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapHairline
 import so.cap.mobile.designsystem.CapPrimaryButton
 import so.cap.mobile.designsystem.CapRadioRow
@@ -77,6 +78,7 @@ import so.cap.mobile.designsystem.shimmering
 @Composable
 internal fun LibraryContent(
     session: SessionModel,
+    uploads: UploadCenter,
     library: LibraryModel,
     onOpenFolder: (Folder) -> Unit,
     onOpenCap: (CapId) -> Unit,
@@ -110,6 +112,12 @@ internal fun LibraryContent(
     val updateQuery: (String) -> Unit = {
         query = it
         listState.requestScrollToItem(0)
+    }
+    val uploadJob = uploads.visibleJob
+    LaunchedEffect(uploadJob) {
+        if (uploadJob != null && search == null && browseState.firstVisibleItemIndex <= 1) {
+            browseState.scrollToItem(0)
+        }
     }
     LaunchedEffect(library.folderInsertionStamp) {
         if (library.takeFolderInsertion()) browseState.scrollToItem(0)
@@ -184,6 +192,24 @@ internal fun LibraryContent(
                     state = listState,
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
+                    if (uploadJob != null && search == null) {
+                        item(key = "upload", contentType = "upload") {
+                            UploadBanner(
+                                job = uploadJob,
+                                uploads = uploads,
+                                session = session,
+                                destination =
+                                    when {
+                                        folder == null ->
+                                            stringResource(R.string.home_title_personal)
+                                        library.key.scope == LibraryScope.Personal -> folder.name
+                                        else -> null
+                                    },
+                                onChooseFile = { onAdd(AddAction.UploadFiles) },
+                                modifier = Modifier.padding(horizontal = CapTheme.compactMargin),
+                            )
+                        }
+                    }
                     if (status == LibraryModel.Status.Loaded) {
                         val noMatches = !search.isNullOrBlank() && rows.count == 0
                         if (noMatches && !library.refreshing && !library.isLoadingMore) {
