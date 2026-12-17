@@ -359,6 +359,7 @@ class SettingsTest {
         compose.onNode(choice).scrollToAndClick()
         compose.onNode(hasText("30") and isSelectable()).scrollToAndClick()
         compose.onNode(hasText("10 s") and isSelectable()).scrollToAndClick()
+        switch("Camera").scrollToAndClick()
         switch("Microphone").scrollToAndClick()
         await {
             kotlinx.coroutines.runBlocking {
@@ -366,6 +367,7 @@ class SettingsTest {
                 defaults.quality == quality &&
                     defaults.framesPerSecond == 30 &&
                     defaults.countdownSeconds == 10 &&
+                    !defaults.cameraOn &&
                     !defaults.microphoneOn
             }
         }
@@ -387,17 +389,20 @@ class SettingsTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assertIsSelected()
+        switch("Camera").assertIsOff()
         switch("Microphone").assertIsOff()
     }
 
     @Test
-    fun noCameraDefaultIsOfferedWhileNoRecordingCanUseIt() {
+    fun theCameraDefaultIsScopedToStudioRecordings() {
         launch()
         compose.onNode(hasContentDescription("Account and settings")).performClick()
-        compose.onNode(hasText("Camera")).assertDoesNotExist()
         row("Recording defaults").scrollToAndClick()
-        switch("Microphone").performScrollTo().assertIsDisplayed()
-        switch("Camera").assertDoesNotExist()
+
+        compose
+            .onNode(hasText("Camera") and hasText("Studio") and isToggleable())
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test

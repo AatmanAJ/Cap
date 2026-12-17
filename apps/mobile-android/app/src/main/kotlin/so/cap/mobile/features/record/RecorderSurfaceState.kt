@@ -2,6 +2,7 @@ package so.cap.mobile.features.record
 
 import so.cap.kit.RecorderLaunchMode
 import so.cap.mobile.services.ScreenRecordingState
+import so.cap.mobile.services.StudioRecordingState
 import so.cap.mobile.services.TimedRecordingState
 
 enum class RecorderSurfaceStatus {
@@ -29,10 +30,12 @@ data class RecorderSurfaceState(
 ) {
     fun elapsedMillis(nowMillis: Long): Long = active?.elapsedNow(nowMillis) ?: 0L
 
-    internal fun blocksShare(screen: ScreenRecordingState): Boolean =
+    internal fun blocksShare(screen: ScreenRecordingState, studio: StudioRecordingState): Boolean =
         active != null ||
             screen is ScreenRecordingState.Counting ||
-            screen is ScreenRecordingState.Recording
+            screen is ScreenRecordingState.Recording ||
+            studio is StudioRecordingState.Counting ||
+            studio is StudioRecordingState.Recording
 }
 
 fun recorderLaunchMode(value: String?): RecorderLaunchMode? = value?.let { raw ->

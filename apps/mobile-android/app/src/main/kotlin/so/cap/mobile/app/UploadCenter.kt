@@ -1,7 +1,10 @@
 package so.cap.mobile.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -222,6 +225,7 @@ internal suspend fun withPreparationNotice(
 }
 
 class UploadCenter(private val services: AppServices, context: Context) {
+    private val applicationContext = context.applicationContext
     private val resolver = context.contentResolver
     private val notifications = services.notifications
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -260,7 +264,7 @@ class UploadCenter(private val services: AppServices, context: Context) {
         if (!job.isActive) jobs.remove(job)
     }
 
-    fun enqueue(uri: Uri, source: UploadSource, folderId: String?) {
+    fun enqueue(uri: Uri, source: UploadSource, folderId: String?, copyShareLink: Boolean = false) {
         val session = session ?: return
         val name =
             try {
@@ -295,7 +299,7 @@ class UploadCenter(private val services: AppServices, context: Context) {
                 show = { notifications.post(job.id, notice) },
                 visible = { notifications.isPosted(job.id) },
             ) {
-                run(job, session, uri, title, folderId, kind)
+                run(job, session, uri, title, folderId, kind, copyShareLink)
             }
         }
     }
@@ -307,6 +311,7 @@ class UploadCenter(private val services: AppServices, context: Context) {
         title: String?,
         folderId: String?,
         kind: LiveKind,
+        copyShareLink: Boolean,
     ) {
         var prepared: PreparedUpload? = null
         var handedOff = false
@@ -346,6 +351,7 @@ class UploadCenter(private val services: AppServices, context: Context) {
                     isImage = upload.isImage,
                     sourceFile = upload.file.path,
                     temporaryBody = null,
+                    linkCopied = copyShareLink,
                 )
             services.pendingUploads.add(record)
             notifications.post(
@@ -353,7 +359,12 @@ class UploadCenter(private val services: AppServices, context: Context) {
                 notifications.upload(
                     job.fileName,
                     kind,
-                    LiveState(LivePhase.Preparing),
+                    LiveState(
+                        LivePhase.Preparing,
+                        capId = created.id,
+                        shareUrl = created.shareUrl,
+                        linkCopied = copyShareLink,
+                    ),
                     stale = false,
                 ),
             )
@@ -366,6 +377,7 @@ class UploadCenter(private val services: AppServices, context: Context) {
                 created.upload,
             )
             handedOff = true
+            if (copyShareLink) copyShareLink(created.shareUrl, session)
             job.capId = created.id
             job.shareUrl = created.shareUrl
             job.phase = UploadPhase.Uploading(0.0)
@@ -380,6 +392,23 @@ class UploadCenter(private val services: AppServices, context: Context) {
         } finally {
             if (!handedOff) prepared?.file?.delete()
             if (job.phase !is UploadPhase.Failed) notifications.cancel(job.id)
+        }
+    }
+
+    private fun copyShareLink(link: String, session: SessionModel) {
+        applicationContext
+            .getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(
+                ClipData.newPlainText(
+                    applicationContext.getString(R.string.cap_link_clip_label),
+                    link,
+                )
+            )
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            session.toasts.show(
+                applicationContext.getString(R.string.cap_link_copied),
+                R.drawable.ic_link,
+            )
         }
     }
 

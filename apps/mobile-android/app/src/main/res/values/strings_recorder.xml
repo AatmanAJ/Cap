@@ -6,6 +6,10 @@
     <string name="recorder_mode_screenshot">Screenshot Mode</string>
     <string name="recorder_mode_studio_short">Studio</string>
     <string name="recorder_mode_screenshot_short">Screenshot</string>
+    <string name="studio_panel_title">Studio Mode</string>
+    <string name="studio_panel_message">Records your screen, camera and voice as separate tracks on this phone. Style and trim it before anything uploads.</string>
+    <string name="studio_panel_camera_on">Camera on</string>
+    <string name="studio_panel_camera_off">Camera off</string>
     <string name="recorder_microphone">Microphone</string>
     <string name="recorder_pause">Pause recording</string>
     <string name="recorder_resume">Resume recording</string>
@@ -18,11 +22,15 @@
     <string name="recorder_open_library">Open the library</string>
     <string name="recorder_latest_cap">Latest Cap: %1$s</string>
     <string name="recorder_instant_caption">Uploads as you record.</string>
+    <string name="recorder_studio_caption">Edit before you share.</string>
+    <string name="recorder_stopped_studio_caption">Saved on this phone. Open it to edit.</string>
     <string name="recorder_countdown_caption">Tap the shutter to cancel.</string>
     <string name="recorder_free_limit_caption">Recording stops automatically at 5:00.</string>
     <string name="recorder_stopped_instant_caption">Stopped. Saving your recording.</string>
     <string name="recorder_mode_camera">Camera</string>
     <string name="recorder_mode_screen">Screen</string>
+    <string name="recorder_microphone_on">Microphone on</string>
+    <string name="recorder_microphone_off">Microphone off</string>
     <string name="recorder_start">Start recording</string>
     <string name="recorder_stop">Stop recording</string>
     <string name="recorder_flip_to_back">Switch to back camera</string>

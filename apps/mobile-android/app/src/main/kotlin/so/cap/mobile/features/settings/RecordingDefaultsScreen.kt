@@ -53,6 +53,13 @@ fun RecordingDefaultsScreen(settings: SettingsPreferences, onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         SettingsLabel(stringResource(R.string.recording_defaults_start))
         SettingsToggle(
+            label = stringResource(R.string.settings_camera_on),
+            detail = stringResource(R.string.recording_defaults_camera),
+            icon = R.drawable.ic_cap_camera,
+            checked = defaults.cameraOn,
+            onChange = settings::setRecordingCameraOn,
+        )
+        SettingsToggle(
             label = stringResource(R.string.settings_microphone_on),
             icon = R.drawable.ic_cap_mic,
             checked = defaults.microphoneOn,

@@ -330,7 +330,8 @@ private fun EditorContent(
                     ) {
                         EditorTimeline(
                             model,
-                            preview,
+                            preview?.filmstrip,
+                            preview?.videoAspect ?: (9f / 16f),
                             Modifier.padding(horizontal = CapTheme.compactMargin),
                             enabled = !model.isSaving,
                         )

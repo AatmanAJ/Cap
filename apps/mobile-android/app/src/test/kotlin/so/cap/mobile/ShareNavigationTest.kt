@@ -98,16 +98,21 @@ class ShareNavigationTest {
 
     @Test
     fun anIncomingLinkDoesNotPopAnEditor() {
-        val editor = Route.Edit("demo", "Demo", 20.0, false)
-        val stack = mutableListOf<NavKey>(Route.Main, Route.Caps, Route.Cap("demo"), editor)
-        val before = stack.toList()
-        assertFalse(stack.openShareLink(target))
-        assertFalse(stack.openRecorder())
-        assertEquals(before, stack)
-        assertFalse(stack.canSplitLibrary())
-        stack.removeAt(stack.lastIndex)
-        assertTrue(stack.openShareLink(target))
-        assertEquals(target.toCapRoute(), stack.last())
+        for (editor in
+            listOf(
+                Route.Edit("demo", "Demo", 20.0, false),
+                Route.Studio("local"),
+            )) {
+            val stack = mutableListOf<NavKey>(Route.Main, Route.Caps, Route.Cap("demo"), editor)
+            val before = stack.toList()
+            assertFalse(stack.openShareLink(target))
+            assertFalse(stack.openRecorder())
+            assertEquals(before, stack)
+            assertFalse(stack.canSplitLibrary())
+            stack.removeAt(stack.lastIndex)
+            assertTrue(stack.openShareLink(target))
+            assertEquals(target.toCapRoute(), stack.last())
+        }
     }
 
     @Test

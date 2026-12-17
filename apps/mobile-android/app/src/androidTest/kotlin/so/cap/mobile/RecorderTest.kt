@@ -174,13 +174,20 @@ class RecorderTest {
     }
 
     @Test
-    fun theUnavailableCaptureModesStayUnavailableInTheScreenRecorderLayer() {
-        compose
-            .onNode(hasContentDescription("Studio Mode"))
-            .assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Coming soon")
-            )
-            .assertIsNotEnabled()
+    fun studioModeIsPartOfTheDial() {
+        compose.onNode(hasContentDescription("Studio Mode")).performClick()
+
+        compose.onNode(hasContentDescription("Studio Mode")).assertIsSelected()
+        compose.onNode(hasText("Edit before you share.")).assertIsDisplayed()
+        compose.onNode(hasContentDescription("Start recording")).assertIsDisplayed()
+
+        compose.onNode(hasContentDescription("Instant Mode")).performClick()
+        compose.onNode(hasContentDescription("Instant Mode")).assertIsSelected()
+    }
+
+    @Test
+    fun screenshotModeStaysUnavailableInTheStudioLayer() {
+
         compose
             .onNode(hasContentDescription("Screenshot Mode"))
             .assert(
@@ -189,7 +196,6 @@ class RecorderTest {
             .assertIsNotEnabled()
 
         compose.onNode(hasContentDescription("Instant Mode")).assertIsSelected()
-        compose.onNode(hasContentDescription("Start recording")).assertIsDisplayed()
     }
 
     @Test

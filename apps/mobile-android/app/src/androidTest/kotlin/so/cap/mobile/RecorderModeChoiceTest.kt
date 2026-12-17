@@ -75,6 +75,23 @@ class RecorderModeChoiceTest {
     }
 
     @Test
+    fun studioOffersNoCameraOrScreenChoice() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        automation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
+        launch()
+        compose.waitUntil(UI_TIMEOUT) {
+            compose.onAllNodes(hasText("Source")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        compose.onNode(hasContentDescription("Studio Mode")).performClick()
+
+        compose.waitUntil(UI_TIMEOUT) {
+            compose.onAllNodes(hasText("Source")).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
     fun freshInstantStartsOnScreenWithoutRequestingPermissions() {
         app.deniedRuntimePermissions =
             setOf(RuntimeAppPermission.Camera, RuntimeAppPermission.Notifications)

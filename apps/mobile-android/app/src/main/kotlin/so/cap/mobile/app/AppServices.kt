@@ -33,6 +33,7 @@ import so.cap.mobile.features.cap.PlaybackService
 import so.cap.mobile.services.RecorderWidgetProvider
 import so.cap.mobile.services.RecordingUploadWorker
 import so.cap.mobile.services.ScreenRecordingService
+import so.cap.mobile.services.StudioRecordingService
 import so.cap.mobile.services.UploadWorker
 
 class AppVersion(val name: String, val build: Long)
@@ -83,6 +84,12 @@ class AppServices(
 
     val uploadCenter = UploadCenter(this, context)
 
+    val studioProjects =
+        StudioProjects(
+            context.noBackupFilesDir.resolve("studio"),
+            context.cacheDir.resolve("exports"),
+        )
+
     val recordingUploads: RecordingUploads by lazy {
         val origin = environment.baseUrl.toHttpUrl()
         RecordingUploads(
@@ -98,6 +105,7 @@ class AppServices(
         RecorderSurfaceCenter(
                 capture = capture,
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+                studio = StudioRecordingService.current,
                 changed = { RecorderWidgetProvider.updateAll(context, it) },
             )
             .also(RecorderSurfaceCenter::start)
@@ -135,11 +143,13 @@ class AppServices(
 
     suspend fun discardUnfinishedRecordings() {
         withTimeoutOrNull(DISCARD_TIMEOUT) { ScreenRecordingService.discard(context) }
+        withTimeoutOrNull(DISCARD_TIMEOUT) { StudioRecordingService.discard(context) }
         withContext(Dispatchers.IO) { recordingUploads.discardUnfinished() }
     }
 
     suspend fun removeLocalData() {
         withTimeoutOrNull(DISCARD_TIMEOUT) { ScreenRecordingService.discard(context) }
+        withTimeoutOrNull(DISCARD_TIMEOUT) { StudioRecordingService.discard(context) }
         cache.removeAll()
         workManager.cancelAllWorkByTag(UploadWorker.TAG)
         withContext(Dispatchers.IO) {
@@ -147,6 +157,7 @@ class AppServices(
                 pendingUploads.removeAll()
             } catch (_: IOException) {}
             recordingUploads.discardAll()
+            studioProjects.removeAll()
             images.memoryCache?.clear()
             imageCache.clear()
         }

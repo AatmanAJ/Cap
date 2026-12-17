@@ -95,7 +95,7 @@ object RecordingCopy {
             else -> "Recording your screen"
         }
 
-    fun detail(stopping: Boolean, paused: Boolean = false): String =
+    fun detail(stopping: Boolean, studio: Boolean = false, paused: Boolean = false): String =
         when {
             stopping -> "Saving your recording"
             paused -> "Paused. Nothing is being recorded."

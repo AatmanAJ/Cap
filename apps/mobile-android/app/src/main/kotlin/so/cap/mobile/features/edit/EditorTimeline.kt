@@ -86,8 +86,9 @@ private const val CORNER = 9f
 
 @Composable
 internal fun EditorTimeline(
-    model: EditorModel,
-    preview: EditorPreview?,
+    model: TimelineEditing,
+    filmstrip: Filmstrip?,
+    aspect: Float,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
@@ -98,7 +99,8 @@ internal fun EditorTimeline(
             ) {
                 val scope = rememberCoroutineScope()
                 val strip = remember(model) { StripState(model, scope) }
-                strip.preview = preview
+                strip.filmstrip = filmstrip
+                strip.aspect = aspect
                 strip.width = maxWidth.value
                 Strip(strip, enabled)
                 val shown = model.displayedTimeline
@@ -145,8 +147,9 @@ private sealed interface Drag {
     data class Trim(val clip: Int, val edge: TrimEdge) : Drag
 }
 
-private class StripState(val model: EditorModel, private val scope: CoroutineScope) {
-    var preview: EditorPreview? = null
+private class StripState(val model: TimelineEditing, private val scope: CoroutineScope) {
+    var filmstrip: Filmstrip? = null
+    var aspect = 9f / 16f
     var width = 0f
     var drag: Drag? by mutableStateOf(null)
         private set
@@ -225,7 +228,7 @@ private class StripState(val model: EditorModel, private val scope: CoroutineSco
             delay((TrimTrack.HOLD_DELAY * 1000).toLong())
             if (drag != trim) return@launch
             val time = trimmedTime ?: return@launch
-            preview?.filmstrip?.loadDetail(time)
+            filmstrip?.loadDetail(time)
             zoom = TrimTrack.Zoom(time, track.position(time))
         }
     }
@@ -237,7 +240,7 @@ private class StripState(val model: EditorModel, private val scope: CoroutineSco
             Drag.Scrub -> model.endScrub()
             is Drag.Trim -> {
                 zoom = null
-                preview?.filmstrip?.cancelDetail()
+                filmstrip?.cancelDetail()
                 model.endTrim(current.clip, current.edge)
             }
             null -> {}
@@ -271,9 +274,9 @@ private fun Strip(strip: StripState, enabled: Boolean) {
     ) {
         Box(Modifier.offset(y = BORDER.dp).fillMaxWidth().height((HEIGHT - 2 * BORDER).dp)) {
             FilmStrip(
-                filmstrip = strip.preview?.filmstrip,
+                filmstrip = strip.filmstrip,
                 track = track,
-                aspect = strip.preview?.videoAspect ?: (9f / 16f),
+                aspect = strip.aspect,
                 inset = HANDLE.dp,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -320,7 +323,7 @@ private suspend fun PointerInputScope.stripGestures(strip: StripState) {
 }
 
 @Composable
-private fun HandleMarks(model: EditorModel, index: Int, clip: EditRange, enabled: Boolean) {
+private fun HandleMarks(model: TimelineEditing, index: Int, clip: EditRange, enabled: Boolean) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (edge in TrimEdge.entries) {
             val start = edge == TrimEdge.START
@@ -450,7 +453,7 @@ private fun Chevron(icon: Int, x: Float, tint: Color) {
 
 @Composable
 private fun ClipMarks(
-    model: EditorModel,
+    model: TimelineEditing,
     timeline: EditTimeline,
     track: TrimTrack,
     width: Float,
