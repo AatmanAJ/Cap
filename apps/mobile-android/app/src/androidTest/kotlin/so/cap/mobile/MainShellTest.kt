@@ -61,16 +61,11 @@ class MainShellTest {
         tab("Caps").assertIsSelected()
         libraryTitle().assertIsDisplayed()
         tab("Record").assertIsNotSelected()
-        tab("Analytics").assertIsNotSelected()
         tab("Settings").assertIsNotSelected()
     }
 
     @Test
-    fun selectingATabShowsItsPage() {
-        tab("Analytics").performClick()
-        tab("Analytics").assertIsSelected()
-        pageTitle("Analytics").assertIsDisplayed()
-
+    fun selectingSettingsShowsItsPage() {
         tab("Settings").performClick()
         tab("Settings").assertIsSelected()
         pageTitle("Settings").assertIsDisplayed()
@@ -107,8 +102,8 @@ class MainShellTest {
     }
 
     @Test
-    fun backOnAnotherTabReturnsToCaps() {
-        tab("Analytics").performClick()
+    fun backOnSettingsReturnsToCaps() {
+        tab("Settings").performClick()
 
         Espresso.pressBack()
 

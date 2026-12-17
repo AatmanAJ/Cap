@@ -47,6 +47,7 @@ enum class SettingsDestination {
     OrganizationSettings,
     Notifications,
     RecordingDefaults,
+    Analytics,
     DeleteAccount,
 }
 
@@ -96,6 +97,9 @@ fun SettingsScreen(
             enabled = !session.isSwitchingOrganization,
         ) {
             onOpen(SettingsDestination.Organization)
+        }
+        SettingsLink(stringResource(R.string.settings_analytics), R.drawable.ic_monitoring) {
+            onOpen(SettingsDestination.Analytics)
         }
         SettingsLink(
             label = stringResource(R.string.settings_folders),
