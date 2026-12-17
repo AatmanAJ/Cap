@@ -63,6 +63,7 @@ import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.LocalCapEnvironment
 import so.cap.mobile.designsystem.monospacedDigit
+import so.cap.mobile.designsystem.openInBrowser
 import so.cap.mobile.features.home.DeleteCapDialog
 import so.cap.mobile.features.home.copyCapLink
 import so.cap.mobile.features.home.shareCap
