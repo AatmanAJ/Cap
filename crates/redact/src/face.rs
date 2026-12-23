@@ -115,8 +115,18 @@ impl Tracks {
             }
             live.push(track);
         }
+        found.sort_by(|a, b| b.area().total_cmp(&a.area()));
         for rect in found {
             let first = key(rect);
+            if live.iter().any(|track| {
+                let outer = key(track.rect);
+                outer.x <= first.x
+                    && outer.y <= first.y
+                    && outer.x + outer.w >= first.x + first.w
+                    && outer.y + outer.h >= first.y + first.h
+            }) {
+                continue;
+            }
             let start = if first.y == 0. || first.y + first.h >= 1. - f32::EPSILON {
                 (time - MISS_SECONDS).max(0.)
             } else {
@@ -365,6 +375,18 @@ mod tests {
             }
         }
         frame
+    }
+
+    #[test]
+    fn a_partial_detection_inside_a_full_mask_does_not_need_a_second_exclusion() {
+        let mut tracks = Tracks::new(0, 1.);
+        let frame = frame(100);
+        let changed = ChangeMap::full(128, 256);
+        let face = Rect::new(30., 65., 70., 95.);
+        let partial = Rect::new(52., 105., 22., 26.);
+        tracks.update(0., None, &frame, &changed, vec![partial, face]);
+        tracks.update(0.1, Some(&frame), &frame, &changed, vec![face, partial]);
+        assert_eq!(tracks.regions(0.2, 128., 256.).count(), 1);
     }
 
     #[test]
