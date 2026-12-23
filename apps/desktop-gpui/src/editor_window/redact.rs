@@ -56,6 +56,7 @@ pub(crate) fn category_label(category: RedactCategory) -> &'static str {
         RedactCategory::Secret => tr::editor::redact::category_secret(),
         RedactCategory::Ip => tr::editor::redact::category_ip(),
         RedactCategory::Url => tr::editor::redact::category_url(),
+        RedactCategory::Face => tr::editor::redact::category_face(),
     }
 }
 
@@ -811,6 +812,13 @@ impl EditorWindow {
                     .text_color(Hsla::from(editor.text_2))
                     .child(tr::editor::redact::body()),
             )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(Hsla::from(editor.text_1))
+                    .child(tr::editor::redact::review()),
+            )
             .children(status)
             .child(div().h(px(1.)).bg(Hsla::from(editor.line)))
             .child(
@@ -1135,8 +1143,8 @@ impl EditorWindow {
         if screen_track {
             return Some(tr::editor::redact::export_screen_track());
         }
-        let saved =
-            Redactions::load(&self.project_path).is_some_and(|redactions| redactions.is_complete());
+        let saved = Redactions::load(&self.project_path)
+            .is_some_and(|redactions| redactions.complete_for(&self.project.auto_redact));
         let running = matches!(
             self.redact.phase,
             Some(JobPhase::Preparing | JobPhase::Scanning)

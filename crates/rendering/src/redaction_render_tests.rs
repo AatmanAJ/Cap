@@ -154,6 +154,7 @@ fn redactions(regions: Vec<RedactionRegion>) -> Arc<Redactions> {
         version: REDACTIONS_VERSION,
         model: "test".into(),
         scanner: 0,
+        mode: Default::default(),
         segments: Vec::new(),
         regions,
     })

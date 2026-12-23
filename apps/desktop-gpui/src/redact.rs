@@ -588,6 +588,7 @@ mod tests {
             }],
             regions: Vec::new(),
             scanner: cap_redact::SCAN_REVISION,
+            mode: Default::default(),
         };
         assert!(complete.is_complete());
         assert!(!reusable_scan(None, &[], "m1"));
@@ -626,6 +627,7 @@ mod tests {
             }],
             regions: Vec::new(),
             scanner: cap_redact::SCAN_REVISION,
+            mode: Default::default(),
         };
         assert!(saved_scan_current(&saved, "m1", cap_redact::SCAN_REVISION));
         saved.scanner = cap_redact::SCAN_REVISION - 1;

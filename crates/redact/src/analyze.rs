@@ -170,6 +170,7 @@ impl<'a> Analyzer<'a> {
             version: REDACTIONS_VERSION,
             model: self.model.version().to_string(),
             scanner: crate::SCAN_REVISION,
+            mode: Default::default(),
             segments: Vec::new(),
             regions: Vec::new(),
         };

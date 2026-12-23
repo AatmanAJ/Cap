@@ -22,10 +22,12 @@ pub enum RedactCategory {
     Secret,
     Ip,
     Url,
+    Face,
 }
 
 impl RedactCategory {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
+        Self::Face,
         Self::Email,
         Self::Phone,
         Self::Card,
@@ -48,6 +50,7 @@ impl RedactCategory {
             Self::Secret => "secret",
             Self::Ip => "ip",
             Self::Url => "url",
+            Self::Face => "face",
         }
     }
 
@@ -55,6 +58,35 @@ impl RedactCategory {
         Self::ALL
             .into_iter()
             .find(|category| category.as_str().eq_ignore_ascii_case(value.trim()))
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ScanMode {
+    #[default]
+    Text,
+    Faces,
+    TextAndFaces,
+}
+
+impl ScanMode {
+    pub fn for_categories(categories: &[RedactCategory]) -> Self {
+        if !categories.contains(&RedactCategory::Face) {
+            Self::Text
+        } else if categories.iter().all(|c| *c == RedactCategory::Face) {
+            Self::Faces
+        } else {
+            Self::TextAndFaces
+        }
+    }
+
+    pub fn covers(self, requested: Self) -> bool {
+        self == Self::TextAndFaces || self == requested
+    }
+
+    fn text_only(&self) -> bool {
+        *self == Self::Text
     }
 }
 
@@ -126,6 +158,8 @@ pub struct Redactions {
     /// revision.
     #[serde(default)]
     pub scanner: u32,
+    #[serde(default, skip_serializing_if = "ScanMode::text_only")]
+    pub mode: ScanMode,
     #[serde(default)]
     pub segments: Vec<RedactionSegment>,
     #[serde(default)]
@@ -316,6 +350,13 @@ impl Redactions {
     pub fn is_complete(&self) -> bool {
         !self.segments.is_empty() && self.segments.iter().all(|segment| segment.complete)
     }
+
+    pub fn complete_for(&self, settings: &AutoRedactConfiguration) -> bool {
+        self.is_complete()
+            && self
+                .mode
+                .covers(ScanMode::for_categories(&settings.categories))
+    }
 }
 
 /// Why a rendered export of a project must wait: auto redact is on and the
@@ -325,7 +366,7 @@ pub fn export_blocker(
     project_path: &Path,
     config: &AutoRedactConfiguration,
 ) -> Option<&'static str> {
-    if !config.enabled || Redactions::load(project_path).is_some_and(|r| r.is_complete()) {
+    if !config.enabled || Redactions::load(project_path).is_some_and(|r| r.complete_for(config)) {
         return None;
     }
     Some(
@@ -531,6 +572,7 @@ mod tests {
             segments: Vec::new(),
             regions: vec![region("a", RedactCategory::Email, 0.0, 2.0)],
             scanner: 0,
+            mode: ScanMode::Text,
         };
         redactions.segments.push(RedactionSegment {
             index: 0,
@@ -576,6 +618,7 @@ mod tests {
             version: REDACTIONS_VERSION,
             model: "test".into(),
             scanner: 0,
+            mode: ScanMode::Text,
             segments: Vec::new(),
             regions: vec![
                 region("a", RedactCategory::Email, 0.0, 2.0),
@@ -624,6 +667,7 @@ mod tests {
             version: REDACTIONS_VERSION,
             model: "m".into(),
             scanner: 3,
+            mode: ScanMode::Text,
             segments: vec![RedactionSegment {
                 index: 0,
                 source_frames: 10,
@@ -686,6 +730,31 @@ mod tests {
         redactions.segments[0].complete = true;
         redactions.save(dir.path()).unwrap();
         assert!(export_blocker(dir.path(), &config).is_none());
+    }
+
+    #[test]
+    fn faces_are_opt_in_and_need_a_matching_scan_even_if_nothing_was_found() {
+        let mut config: AutoRedactConfiguration =
+            serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert_eq!(config.categories, RedactCategory::DEFAULTS);
+        let mut scan: Redactions = serde_json::from_str(
+            r#"{"version":1,"segments":[{"index":0,"sourceFrames":1,"fps":30,"width":1920,"height":1080,"fingerprint":"a"}]}"#,
+        ).unwrap();
+        assert!(scan.complete_for(&config));
+        assert!(serde_json::to_value(&scan).unwrap().get("mode").is_none());
+        config.categories.push(RedactCategory::Face);
+        assert!(!scan.complete_for(&config));
+        scan.mode = ScanMode::Faces;
+        assert!(!scan.complete_for(&config));
+        config.categories = vec![RedactCategory::Face];
+        assert!(scan.complete_for(&config));
+        scan.mode = ScanMode::TextAndFaces;
+        assert!(scan.complete_for(&config));
+        scan.regions
+            .push(region("f", RedactCategory::Face, 0.0, 1.0));
+        assert_eq!(RedactionIndex::new(&scan, &config).region_count(), 1);
+        config.excluded.push("f".into());
+        assert!(RedactionIndex::new(&scan, &config).is_empty());
     }
 
     #[test]

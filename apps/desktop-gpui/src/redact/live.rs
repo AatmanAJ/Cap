@@ -213,6 +213,7 @@ impl LiveScan {
             version: REDACTIONS_VERSION,
             model: super::model_version(Some(&self.model_dir)),
             scanner: cap_redact::SCAN_REVISION,
+            mode: Default::default(),
             segments: Vec::new(),
             regions: Vec::new(),
         };
