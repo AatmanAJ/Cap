@@ -11,7 +11,10 @@
 
 use super::*;
 use crate::redact::{JobPhase, RedactJob};
-use cap_project::{AutoRedactConfiguration, RedactCategory, RedactStyle, redaction::Redactions};
+use cap_project::{
+    AutoRedactConfiguration, RedactCategory, RedactStyle,
+    redaction::{Redactions, ScanMode},
+};
 use gpui::{AnyElement, PathBuilder, relative};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -623,6 +626,7 @@ impl EditorWindow {
             });
         let scanning = self.redact_scan_shown();
         let can_rescan = on && self.redact.job.is_none();
+        let text_unavailable = self.redact_text_unavailable();
         let shown = self.redact.progress;
         let status: Option<AnyElement> = on.then(|| {
             let (text, fraction): (SharedString, Option<f32>) = match &self.redact.phase {
@@ -820,6 +824,15 @@ impl EditorWindow {
                     .child(tr::editor::redact::review()),
             )
             .children(status)
+            .when(on && text_unavailable, |card| {
+                card.child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(Hsla::from(editor.text_1))
+                        .child(tr::editor::redact::text_unavailable()),
+                )
+            })
             .child(div().h(px(1.)).bg(Hsla::from(editor.line)))
             .child(
                 div()
@@ -1009,13 +1022,24 @@ impl EditorWindow {
             self.invalidate_redact_progress(cx);
             return;
         }
+        let mode = ScanMode::for_categories(&self.project.auto_redact.categories);
+        if self
+            .redact
+            .job
+            .as_ref()
+            .is_some_and(|job| job.mode() != mode)
+            && let Some(job) = self.redact.job.take()
+        {
+            job.cancel();
+            self.redact.poll_task = None;
+        }
         let complete = self
             .redact
             .redactions
             .as_ref()
-            .is_some_and(|redactions| redactions.is_complete())
+            .is_some_and(|redactions| redactions.complete_for(&self.project.auto_redact))
             && matches!(self.redact.phase, Some(JobPhase::Done));
-        if self.redact.job.is_some() || complete {
+        if self.redact.job.is_some() || complete || self.redact_text_unavailable() {
             return;
         }
         let durations = instance
@@ -1028,8 +1052,8 @@ impl EditorWindow {
             .redact
             .redactions
             .as_ref()
-            .is_some_and(|redactions| redactions.is_complete());
-        self.redact.job = Some(RedactJob::attach_or_start(project_path, durations));
+            .is_some_and(|redactions| redactions.complete_for(&self.project.auto_redact));
+        self.redact.job = Some(RedactJob::attach_or_start(project_path, durations, mode));
         self.redact.phase = Some(JobPhase::Preparing);
         self.redact.preparing_since = Some(Instant::now());
         self.redact.progress = 0.0;
@@ -1049,6 +1073,12 @@ impl EditorWindow {
             }));
         }
         self.invalidate_redact_progress(cx);
+    }
+
+    fn redact_text_unavailable(&self) -> bool {
+        matches!(self.redact.phase, Some(JobPhase::TextUnavailable))
+            && ScanMode::for_categories(&self.project.auto_redact.categories)
+                == ScanMode::TextAndFaces
     }
 
     /// Reads the scan's progress; returns whether it is still running.
@@ -1142,6 +1172,9 @@ impl EditorWindow {
         }
         if screen_track {
             return Some(tr::editor::redact::export_screen_track());
+        }
+        if self.redact_text_unavailable() {
+            return Some(tr::editor::redact::text_unavailable());
         }
         let saved = Redactions::load(&self.project_path)
             .is_some_and(|redactions| redactions.complete_for(&self.project.auto_redact));
