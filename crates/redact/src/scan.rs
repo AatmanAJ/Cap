@@ -16,13 +16,13 @@ use cap_project::{
 };
 
 use crate::{
-    analyze::{Stats, join_same_masks, merge_overlapping, region_id, simplify_keys},
+    analyze::{Models, Stats, join_same_masks, merge_overlapping, region_id, simplify_keys},
     classify::{
         Finding, LineContext, classify_frame_with, classify_line, classify_line_with_alternatives,
     },
     frames::{self, Convert},
     image::{GrayImage, Rect, RgbImage},
-    model::{DetectStarter, OcrModel, PendingDetect},
+    model::{DetectStarter, PendingDetect},
     motion::{ChangeMap, TILE, diff_tiles, mean_difference},
 };
 
@@ -413,7 +413,7 @@ impl Prep {
     /// heights gave at that point).
     pub fn prepare(
         &mut self,
-        starter: &mut DetectStarter,
+        starter: Option<&mut DetectStarter>,
         frames: &mut Convert,
         frame: frames::Frame,
         gray: Arc<GrayImage>,
@@ -486,15 +486,19 @@ impl Prep {
             let rgb_started = Instant::now();
             let rgb = frames.rgb_regions(&frame.video, &rois)?;
             stats.rgb += rgb_started.elapsed();
-            let detect_started = Instant::now();
-            let pending = starter.begin(&rgb.0, &rois, scale)?;
-            let fine = if self.switches.finepass && scale < self.det_scale {
-                Some(starter.begin(&rgb.0, &rois, self.det_scale)?)
+            if let Some(starter) = starter {
+                let detect_started = Instant::now();
+                let pending = starter.begin(&rgb.0, &rois, scale)?;
+                let fine = if self.switches.finepass && scale < self.det_scale {
+                    Some(starter.begin(&rgb.0, &rois, self.det_scale)?)
+                } else {
+                    None
+                };
+                stats.detect += detect_started.elapsed();
+                (Some(rgb), Some(pending), fine)
             } else {
-                None
-            };
-            stats.detect += detect_started.elapsed();
-            (Some(rgb), Some(pending), fine)
+                (Some(rgb), None, None)
+            }
         };
         Ok(Prepared {
             time,
@@ -528,6 +532,7 @@ pub struct Scan {
     cache: ReadCache,
     identities: Vec<Identity>,
     live: Vec<Live>,
+    faces: Option<crate::face::Tracks>,
     pub frame_count: u64,
     pub fps_estimate: f64,
     pub first_time: Option<f64>,
@@ -554,6 +559,7 @@ impl Scan {
             cache: ReadCache::default(),
             identities: Vec::new(),
             live: Vec::new(),
+            faces: None,
             frame_count: 0,
             fps_estimate: 30.0,
             first_time: None,
@@ -596,7 +602,7 @@ impl Scan {
     /// lines, detects what else changed, reads, classifies.
     pub fn finish(
         &mut self,
-        model: &mut OcrModel,
+        model: &mut Models,
         frames: &mut Convert,
         prepared: Prepared,
         stats: &mut Stats,
@@ -613,6 +619,20 @@ impl Scan {
             pending,
             fine,
         } = prepared;
+        if let Some(detector) = &mut model.faces {
+            let started = Instant::now();
+            let found = match &rgb {
+                Some((rgb, _)) => detector.detect(rgb, &prepared_rois)?,
+                None => Vec::new(),
+            };
+            self.faces
+                .get_or_insert_with(|| crate::face::Tracks::new(self.segment, self.to_track))
+                .update(time, previous_luma.as_deref(), &luma, &changed, found);
+            stats.faces += started.elapsed();
+        }
+        let Some(model) = &mut model.text else {
+            return Ok(());
+        };
         if duplicate {
             self.extend_runs(time);
             return Ok(());
@@ -1399,6 +1419,10 @@ impl Scan {
         self.bridge_gaps(&mut regions, &owned, frame);
         regions.sort_by(|a, b| a.start.total_cmp(&b.start));
         let mut regions = join_same_masks(regions);
+        if let Some(faces) = &self.faces {
+            regions.extend(faces.regions(self.shown_until(self.last_time, frame), w, h));
+            regions.sort_by(|a, b| a.start.total_cmp(&b.start));
+        }
         let mut seen = std::collections::HashSet::new();
         for region in &mut regions {
             let mut id = region.id.clone();
@@ -2467,6 +2491,41 @@ mod tests {
             serde_json::to_string(&before).unwrap(),
             serde_json::to_string(&after).unwrap()
         );
+    }
+
+    #[test]
+    fn disabling_faces_preserves_text_masks_at_every_frame() {
+        use cap_project::{
+            AutoRedactConfiguration,
+            redaction::{RedactionIndex, Redactions},
+        };
+
+        let mut scan = held_frame_scan();
+        let settings = AutoRedactConfiguration::default();
+        let original = Redactions {
+            regions: scan.regions(),
+            ..Default::default()
+        };
+        assert!(!original.regions.is_empty());
+        let before = RedactionIndex::new(&original, &settings);
+        let mut faces = crate::face::Tracks::new(0, 0.96);
+        faces.update(
+            0.,
+            None,
+            &GrayImage::new(1000, 500),
+            &ChangeMap::full(960, 480),
+            vec![Rect::new(100., 100., 32., 40.)],
+        );
+        scan.faces = Some(faces);
+        let mixed = Redactions {
+            regions: scan.regions(),
+            ..Default::default()
+        };
+        assert_eq!(mixed.regions.len(), original.regions.len() + 1);
+        let after = RedactionIndex::new(&mixed, &settings);
+        for time in scan.frame_times {
+            assert_eq!(before.rects_at(0, time), after.rects_at(0, time));
+        }
     }
 
     #[test]

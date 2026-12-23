@@ -741,7 +741,7 @@ fn recognition_sessions() -> usize {
 /// An ONNX session. `keep_buffers: false` frees a run's buffers when it ends
 /// instead of keeping an arena as large as the largest input seen, for the
 /// detector whose regions range from a strip to the whole frame.
-fn session(path: &Path, threads: usize, keep_buffers: bool) -> anyhow::Result<Session> {
+pub(crate) fn session(path: &Path, threads: usize, keep_buffers: bool) -> anyhow::Result<Session> {
     let mut builder = Session::builder()
         .context("ONNX session builder")?
         .with_intra_threads(threads)
