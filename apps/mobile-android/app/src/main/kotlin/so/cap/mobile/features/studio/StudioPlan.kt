@@ -81,7 +81,7 @@ internal class StudioPlan(
                 max(
                     (free - row - screen / 2).coerceIn(
                         // The three sliders of a tray need this much of a small phone.
-                        if (free - row - SLIDERS >= free * 0.6f) SLIDERS else 64.dp,
+                        if (free - row - SLIDERS >= free * 0.57f) SLIDERS else 64.dp,
                         if (tight) SLIDERS else 144.dp,
                     ),
                     min(spare, FILM_AND_LANES),
@@ -130,7 +130,7 @@ internal class StudioPlan(
 
         /** On a tablet every tool stands in the row at once. */
         private fun pane(width: Dp, height: Dp) =
-            (width * 0.44f).coerceIn(300.dp, if (height < SHORT) 440.dp else 480.dp)
+            (width * 0.455f).coerceIn(300.dp, if (height < SHORT) 440.dp else 480.dp)
 
         /** How wide the header and the tools are, whatever is open in them. */
         fun tools(width: Dp, height: Dp, full: Boolean): Dp =

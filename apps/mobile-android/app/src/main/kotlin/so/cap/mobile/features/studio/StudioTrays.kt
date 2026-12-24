@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -39,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -121,11 +124,14 @@ private fun <T> TrayTabs(
         PeekingRow(Modifier.weight(1f).selectableGroup(), margin = 0.dp) {
             tabs.forEach { (value, label) ->
                 val active = value == selected
+                val view = remember { BringIntoViewRequester() }
+                LaunchedEffect(active) { if (active) view.bringIntoView() }
                 Box(
                     Modifier.height(48.dp)
+                        .bringIntoViewRequester(view)
                         .clip(RoundedCornerShape(12.dp))
                         .selectable(active, role = Role.Tab) { onSelect(value) }
-                        .padding(horizontal = 10.dp)
+                        .padding(horizontal = 8.dp)
                         .testTag("$tag-${value.toString().lowercase(Locale.ROOT)}"),
                     contentAlignment = Alignment.Center,
                 ) {
