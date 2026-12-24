@@ -20,6 +20,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.regex.Pattern
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -100,6 +101,7 @@ class RecordingLeavesCapTest {
             }
         }
         scenario.close()
+        device.pressBack()
         relay.close()
         app.services.vault.clear()
         (StudioRecordingService.current.value as? StudioRecordingState.Saved)?.let {
@@ -196,10 +198,16 @@ class RecordingLeavesCapTest {
     private fun instantFilm(): File {
         val first = "segments/video/segment_001.m4s"
         compose.waitUntil(FILM_MILLIS) { relay.stored.containsKey(first) }
+        val pieces =
+            listOf("segments/video/init.mp4", first).mapIndexed { index, piece ->
+                File(app.cacheDir, "leaves-cap-$index.m4s").apply {
+                    writeBytes(relay.stored.getValue(piece))
+                }
+            }
         val film = film()
-        film.outputStream().use { out ->
-            out.write(relay.stored.getValue("segments/video/init.mp4"))
-            out.write(relay.stored.getValue(first))
+        film.delete()
+        RandomAccessFile(film, "rw").use {
+            TrackFile.join(listOf(pieces), it.channel, it.channel)
         }
         return film
     }
@@ -215,13 +223,13 @@ class RecordingLeavesCapTest {
             written = screen.length()
         }
         val film = screen.copyTo(film(), overwrite = true)
+        TrackFile.finish(film)
         return film
     }
 
     private fun film() = File(app.cacheDir, "leaves-cap-${test.methodName}.mp4")
 
     private fun assertOpensOnBlue(film: File) {
-        TrackFile.finish(film)
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(film.path)

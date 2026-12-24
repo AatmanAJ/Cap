@@ -282,19 +282,14 @@ class ScreenRecordingService : Service() {
         preparing = scope.launch {
             var prepared: Prepared? = null
             try {
-                // With the countdown over other apps Cap can go at once: it is the time to get to
-                // the
-                // one to show. Without it the page counts, and goes when it is done.
+                // With the countdown over other apps Cap goes at once, which leaves the time to get
+                // to the one to show. Without it Cap's page counts, and goes when it is done.
+                val floating = overlay.takeIf { countdown.counts }
                 val leaving = async {
-                    leaves &&
-                        (!countdown.counts || overlay?.takeOver() == true).also { early ->
-                            if (early) window.leave()
-                            else
-                                state.update {
-                                    (it as? ScreenRecordingState.Counting)?.copy(overCap = false)
-                                        ?: it
-                                }
-                        }
+                    if (!leaves || (countdown.counts && floating == null)) return@async false
+                    launch { if (floating?.takeOver() == false) countOnThePage() }
+                    window.leave()
+                    true
                 }
                 val opened =
                     opening(::abandon) { prepare(intent, projection, userId, live) }
@@ -331,6 +326,10 @@ class ScreenRecordingService : Service() {
                 prepared?.let(::abandon)
             }
         }
+    }
+
+    private fun countOnThePage() = state.update {
+        (it as? ScreenRecordingState.Counting)?.copy(overCap = false) ?: it
     }
 
     private fun granted(permission: String): Boolean =

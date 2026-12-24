@@ -359,13 +359,14 @@ class StudioTest {
             acceptCaptureConsent()
             awaitRecording()
             val id = checkNotNull(projects.directory("").listFiles()).single().name
-            val started = SystemClock.elapsedRealtimeNanos()
+            val started =
+                (StudioRecordingService.current.value as StudioRecordingState.Recording).startedAt
             compose.waitUntil(WAIT_MILLIS) {
                 recordedSeconds(projects.screen(id)) >= 1.5
             }
 
             compose.onNode(hasContentDescription("Stop recording")).performClick()
-            val recordedSeconds = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000_000.0
+            val recordedSeconds = (System.currentTimeMillis() - started) / 1_000.0
             compose.waitUntil(SAVE_MILLIS) {
                 compose.onAllNodes(hasTestTag("studio-export")).fetchSemanticsNodes().isNotEmpty()
             }
@@ -1301,7 +1302,9 @@ class StudioTest {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
                 acceptCaptureConsent()
-                awaitRecording()
+                awaitStudio("start recording", WAIT_MILLIS) {
+                    it is StudioRecordingState.Recording
+                }
                 val recording =
                     checkNotNull(app.services.studioProjects.directory("").listFiles()).single()
                 val screen = app.services.studioProjects.screen(recording.name)
@@ -1623,10 +1626,10 @@ class StudioTest {
             it.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         }
 
-    private fun awaitRecording() =
-        awaitStudio("start recording", WAIT_MILLIS) {
-            it is StudioRecordingState.Recording
-        }
+    private fun awaitRecording() {
+        awaitStudio("start recording", WAIT_MILLIS) { it is StudioRecordingState.Recording }
+        returnToTheRecording(app)
+    }
 
     private fun awaitStudio(
         what: String,
