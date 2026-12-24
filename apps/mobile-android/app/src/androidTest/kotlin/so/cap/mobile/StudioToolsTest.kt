@@ -38,6 +38,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import so.cap.kit.AspectRatio
 import so.cap.kit.ZoomSegment
 import so.cap.mobile.features.studio.StudioEditorModel
 import so.cap.mobile.features.studio.TimelineSelection
@@ -49,7 +50,13 @@ class StudioToolsTest {
 
     private lateinit var model: StudioEditorModel
 
-    private fun editing(width: Int = 412, height: Int = 915, scale: Float = 1f, test: () -> Unit) {
+    private fun editing(
+        width: Int = 412,
+        height: Int = 915,
+        scale: Float = 1f,
+        shape: AspectRatio? = null,
+        test: () -> Unit,
+    ) {
         val intent =
             Intent(ApplicationProvider.getApplicationContext(), GalleryActivity::class.java)
         ActivityScenario.launch<GalleryActivity>(intent).use { scenario ->
@@ -64,6 +71,8 @@ class StudioToolsTest {
                                     captionsTray = { _, room -> Box(room) },
                                     prepare = {
                                         model = it
+                                        if (shape != null)
+                                            it.change(it.project.copy(aspectRatio = shape))
                                         it.seek(8.0)
                                     },
                                 )
@@ -128,7 +137,7 @@ class StudioToolsTest {
 
     @Test
     fun onATabletThePaneIsNeverLeftEmptyAndTheTimelineRunsUnderIt() =
-        editing(1280, 900) {
+        editing(1280, 900, shape = AspectRatio.WIDE) {
             val timeline = bounds("studio-timeline")
             assertEquals(bounds("studio-editor").width, timeline.width, 1f)
             assertEquals(timeline.center.x, bounds("studio-play").center.x, 1f)
@@ -155,6 +164,64 @@ class StudioToolsTest {
             assertTrue(bounds("studio-panel").height >= large)
             compose.runOnIdle { model.closePanel() }
             compose.onNodeWithTag("studio-tool-shape").assertIsDisplayed()
+        }
+
+    @Test
+    fun onATabletATallVideoHasTheWholeHeightAndTheTimelineStandsBesideIt() =
+        editing(1280, 900) {
+            val editor = bounds("studio-editor")
+            val timeline = bounds("studio-timeline")
+            val stage = bounds("studio-preview")
+            assertTrue(stage.top <= bounds("studio-export").top)
+            assertTrue(stage.right <= timeline.left + 1f)
+            assertTrue(stage.width > editor.width * 0.35f)
+            assertTrue(bounds("studio-export").bottom < timeline.top)
+            assertTrue(timeline.bottom <= bounds("studio-tool-row").top + 1f)
+            compose.onNodeWithTag("studio-look-sky").assertIsDisplayed()
+            compose.onNodeWithTag("studio-tool-background").performClick()
+            compose.waitForIdle()
+            assertEquals(timeline, bounds("studio-timeline"))
+            assertEquals(stage, bounds("studio-preview"))
+        }
+
+    @Test
+    fun aWideVideoKeepsTheTimelineInSightUnderEveryTool() =
+        editing(shape = AspectRatio.WIDE) {
+            val output = bounds("studio-output")
+            val stage = bounds("studio-preview")
+            val timeline = bounds("studio-timeline")
+            assertTrue("no empty bands", stage.height - output.height < output.height * 0.15f)
+            for (tool in listOf("background", "zoom", "captions", "camera", "shape")) {
+                compose.onNodeWithTag("studio-tool-$tool").assertIsDisplayed().performClick()
+                compose.waitForIdle()
+                assertEquals(tool, output, bounds("studio-output"))
+                assertEquals(tool, timeline, bounds("studio-timeline"))
+                compose.runOnIdle {
+                    model.closePanel()
+                    model.select(TimelineSelection.Nothing)
+                }
+                compose.waitForIdle()
+            }
+            compose.onNodeWithTag("studio-tool-background").performClick()
+            compose.onNodeWithTag("studio-background-frame").performClick()
+            compose.waitForIdle()
+            val switch = bounds("studio-frame-status-row")
+            for (frame in listOf("phone-dark", "phone-light")) assertTrue(
+                frame,
+                bounds("studio-frame-$frame").bottom <= switch.top + 1f,
+            )
+        }
+
+    @Test
+    fun onAPhoneOnItsSideAZoomCanStillBePulledLonger() =
+        editing(851, 388) {
+            compose.runOnIdle { model.addZoom() }
+            compose.waitForIdle()
+            val timeline = bounds("studio-timeline")
+            val scale = bounds("studio-editor").width / 851f
+            assertTrue("${timeline.height / scale}", timeline.height >= 150 * scale)
+            assertTrue(bounds("studio-export").bottom + 7 * scale <= timeline.top)
+            compose.onNodeWithTag("studio-zoom-amount").assertIsDisplayed()
         }
 
     @Test
