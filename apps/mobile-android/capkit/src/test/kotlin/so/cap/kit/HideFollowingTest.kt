@@ -8,6 +8,7 @@ import java.awt.image.DataBufferByte
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -458,28 +459,48 @@ class HideFollowingTest {
         }
     }
 
+    /** The page with everything in the shade but a plain dialog as light as [luma]. */
+    private fun dialog(shown: LumaFrame, luma: Int) =
+        LumaFrame(
+            shown.time,
+            shown.width,
+            shown.height,
+            ByteArray(shown.luma.size) { at ->
+                (if (at / shown.width in 600 / STEP..900 / STEP) luma
+                    else (shown.luma[at].toInt() and 0xFF) * 2 / 5)
+                    .toByte()
+            },
+        )
+
     @Test
     fun theShadeOfADialogBesideWhatIsHiddenIsNoLoss() = runTest {
-        val dialog = 600 / STEP..900 / STEP
         val frames = recording {
             val shown = page.at(it, 300.0)
-            if (it < 1.0) shown
-            else
-                LumaFrame(
-                    it,
-                    shown.width,
-                    shown.height,
-                    ByteArray(shown.luma.size) { at ->
-                        val luma = shown.luma[at].toInt() and 0xFF
-                        (if (at / shown.width in dialog) 230 else luma * 2 / 5).toByte()
-                    },
-                )
+            if (it < 1.0) shown else dialog(shown, 230)
         }
 
         val found = follow(area(0.5, 3.0, row(7, 300.0)), frames)
 
         assertTrue(found.lost.toString(), found.lost.isEmpty())
         found.assertHides(0.0..3.0, row(7, 300.0))
+    }
+
+    @Test
+    fun aCoverLostUnderADialogStillEndsWithThePage() = runTest {
+        val frames = recording {
+            val shown = page.at(it, 300.0)
+            when {
+                it < 1.0 -> shown
+                it < 2.6 -> dialog(shown, 130 + (it * rate).roundToInt() % 2 * 100)
+                else -> other.at(it, 900.0)
+            }
+        }
+
+        val found = follow(area(0.5, 4.0, row(5, 300.0)), frames)
+
+        assertEquals(1.0, found.lost.single().start, 0.05)
+        found.assertHides(0.0..2.56, row(5, 300.0))
+        assertEquals(2.6, found.end, 0.01)
     }
 
     /** What can still be seen of the digits of a [row] once they were swept [by] that much. */

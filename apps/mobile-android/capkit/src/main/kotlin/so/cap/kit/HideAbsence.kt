@@ -31,7 +31,12 @@ internal class HideAbsence(
 
     private class Small(val width: Int, val height: Int, val luma: IntArray)
 
-    private class Verdict(val frame: LumaFrame, val since: Double, val gone: Boolean)
+    private class Verdict(
+        val frame: LumaFrame,
+        val since: Double,
+        val another: Boolean,
+        val gone: Boolean,
+    )
 
     // While it shrinks it may be anywhere, at any size down to what can't be read.
     private val patterns: List<Pattern?> =
@@ -55,15 +60,18 @@ internal class HideAbsence(
         // Zoomed in, it can be larger than anything there is to compare with.
         if (size > 1 + STEADY) return false
         val before = last
-        if (before != null) {
+        if (before != null && before.frame.looksLike(frame)) return before.gone
+        val another = isAnother(frame)
+        // Looking for it takes long, so while nothing changes for a while it is done rarely.
+        if (before != null && before.another == another) {
             val settled = abs(before.frame.time - before.since) > SETTLED
             if (settled && abs(frame.time - before.frame.time) < RARELY) return before.gone
-            if (before.frame.looksLike(frame)) return before.gone
         }
         // What had no shape can't be looked for, but it is gone with its page.
         val shapeless = patterns.first() == null
-        val gone = (anyway && !shapeless || isAnother(frame)) && !shows(frame)
-        last = Verdict(frame, before?.takeIf { it.gone == gone }?.since ?: frame.time, gone)
+        val gone = (another || anyway && !shapeless) && !shows(frame)
+        val same = before?.takeIf { it.gone == gone && it.another == another }
+        last = Verdict(frame, same?.since ?: frame.time, another, gone)
         return gone
     }
 
