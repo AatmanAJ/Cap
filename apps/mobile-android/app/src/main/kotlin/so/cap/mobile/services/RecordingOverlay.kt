@@ -88,6 +88,9 @@ class RecordingOverlay(
 
     private var shown = false
     private var begun = false
+    private var putAway = false
+    private var startedFrom: OverlayBounds? = null
+    private var startedOn: Size? = null
     private var covers: OverlayBounds? = null
     private var open = false
     private var lifting: Job? = null
@@ -98,6 +101,10 @@ class RecordingOverlay(
     private val configuration =
         object : ComponentCallbacks {
             override fun onConfigurationChanged(newConfig: Configuration) {
+                if (newConfig.densityDpi != dots || whole() != startedOn) {
+                    startedFrom = null
+                    controls.clearOf = null
+                }
                 if (newConfig.densityDpi != dots) {
                     dots = newConfig.densityDpi
                     rebuild()
@@ -121,10 +128,16 @@ class RecordingOverlay(
         }
     }
 
-    /** Stands from the countdown on, if there is one. The camera waits for [begin]. */
-    fun show(): Boolean {
+    /**
+     * Stands from the countdown on, if there is one, [withCamera] so people see themselves before
+     * it starts. The controls start [clearOf] what it was started from, in pixels of the screen,
+     * unless they have been moved somewhere else before.
+     */
+    fun show(withCamera: Boolean = false, clearOf: OverlayBounds? = null): Boolean {
         if (shown || !Settings.canDrawOverlays(context)) return false
         shown = true
+        startedFrom = clearOf
+        startedOn = whole()
         lifting = scope.launch {
             merge(OverlayFloor.top, OverlayFloor.room).collect {
                 standBack()
@@ -137,7 +150,7 @@ class RecordingOverlay(
             context.packageName,
             revoked,
         )
-        stand(withCamera = false)
+        stand(withCamera)
         return true
     }
 
@@ -170,7 +183,7 @@ class RecordingOverlay(
             if (!shown) return@launch
             begun = true
             tell()
-            if (withCamera) film(true)
+            if (withCamera) film(!putAway)
             update()
         }
     }
@@ -187,7 +200,7 @@ class RecordingOverlay(
             // The order is the stacking order: ink under the camera, the camera under the controls.
             val added = ink.add() && bubble.add(bubbleSpot, round) && target.add()
             standBack()
-            if (!added || !controls.show(dock, area())) {
+            if (!added || !controls.show(dock, area(), startedFrom)) {
                 dismiss()
                 onCamera?.invoke(false)
                 return@launch
@@ -338,7 +351,11 @@ class RecordingOverlay(
 
     private fun film(on: Boolean) {
         val change = onCamera ?: return
-        if (on) {
+        if (!begun) {
+            // Nothing is recorded yet, so there is nobody to tell until [begin].
+            putAway = !on
+            if (on) bubble.start() else bubble.stop()
+        } else if (on) {
             if (!change(true)) return
             if (!bubble.start()) change(false)
         } else {

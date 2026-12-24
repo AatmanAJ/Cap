@@ -143,6 +143,10 @@ internal class RecordingControls(
     private var state = State.DIAL
     private var area = OverlayArea(0, 0, 1, 1, style.density.toDouble())
     private var spot = DockSpot.DEFAULT
+
+    /** What the controls start clear of, as long as the screen is the way it was then. */
+    var clearOf: OverlayBounds? = null
+
     private var opensUp = false
     private var rises = false
     private var closing = false
@@ -276,8 +280,9 @@ internal class RecordingControls(
         describe()
     }
 
-    fun show(spot: DockSpot, area: OverlayArea): Boolean {
+    fun show(spot: DockSpot, area: OverlayArea, clearOf: OverlayBounds?): Boolean {
         this.spot = spot
+        this.clearOf = clearOf
         this.area = area
         fit()
         val placed = place()
@@ -478,7 +483,7 @@ internal class RecordingControls(
         }
 
     private fun place(): Placed {
-        val placed = DockLayout.place(spot, dial, area)
+        val placed = DockLayout.place(spot, dial, area, clearOf)
         // The dial must not move between the drawing tools' two sizes, and the small one has to
         // open downwards.
         val tall = tall()

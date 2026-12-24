@@ -197,13 +197,26 @@ object DockLayout {
         if (spot == DockSpot.DEFAULT && area.right - area.left > area.bottom - area.top) WIDE_ALONG
         else spot.along.coerceIn(0.0, 1.0)
 
-    fun place(spot: DockSpot, size: Int, area: OverlayArea): OverlayPlacement {
+    /** Until it is moved it starts under [clearOf], or above it where there is no room below. */
+    fun place(
+        spot: DockSpot,
+        size: Int,
+        area: OverlayArea,
+        clearOf: OverlayBounds? = null,
+    ): OverlayPlacement {
         val margin = (MARGIN * area.density).roundToInt()
         val x =
             if (spot.side == OverlaySide.LEFT) area.left + margin else area.right - margin - size
         val first = area.top + margin
         val last = max(first, area.bottom - margin - size)
         val lowest = max(first, area.floor - margin - size)
+        if (clearOf != null && spot == DockSpot.DEFAULT) {
+            listOf(clearOf.bottom + margin, clearOf.top - margin - size)
+                .firstOrNull { it in first..lowest }
+                ?.let {
+                    return OverlayPlacement(x, it, size)
+                }
+        }
         return OverlayPlacement(
             x,
             min(first + (along(spot, area) * (last - first)).roundToInt(), lowest),

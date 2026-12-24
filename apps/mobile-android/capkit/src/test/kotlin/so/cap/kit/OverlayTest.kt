@@ -120,6 +120,38 @@ class OverlayTest {
     }
 
     @Test
+    fun aDialNobodyMovedStartsUnderWhatTheRecordingWasStartedFrom() {
+        val tall = OverlayArea(0, 100, 1080, 2300, 2.5)
+        val widget = OverlayBounds(60, 700, 1020, 1500)
+
+        assertEquals(1515, DockLayout.place(DockSpot.DEFAULT, 140, tall, widget).y)
+    }
+
+    @Test
+    fun aDialStartsAboveAWidgetThatLeavesNoRoomBelow() {
+        val tall = OverlayArea(0, 100, 1080, 2300, 2.5)
+        val low = OverlayBounds(60, 1400, 1020, 2250)
+        val whole = OverlayBounds(0, 110, 1080, 2290)
+
+        assertEquals(1245, DockLayout.place(DockSpot.DEFAULT, 140, tall, low).y)
+        assertEquals(
+            DockLayout.place(DockSpot.DEFAULT, 140, tall),
+            DockLayout.place(DockSpot.DEFAULT, 140, tall, whole),
+        )
+    }
+
+    @Test
+    fun aDialSomeoneMovedStaysThereAlsoOverAWidget() {
+        val tall = OverlayArea(0, 100, 1080, 2300, 2.5)
+        val moved = DockSpot(OverlaySide.RIGHT, 0.4)
+
+        assertEquals(
+            DockLayout.place(moved, 140, tall),
+            DockLayout.place(moved, 140, tall, OverlayBounds(60, 700, 1020, 1500)),
+        )
+    }
+
+    @Test
     fun placingAndLandingAgainGivesTheSameDial() {
         val placed = DockLayout.place(DockSpot(OverlaySide.LEFT, 0.4), 112, phone)
         val again = DockLayout.land(placed.x.toDouble(), placed.y.toDouble(), 112, 0.0, 0.0, phone)

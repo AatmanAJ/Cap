@@ -572,6 +572,34 @@ class OverlayTest {
     }
 
     @Test
+    fun theCameraIsThereDuringTheCountdownAndStaysAwayWhenThrownAway() {
+        overlay(allowed = true)
+        app.services.settings.setRecordingCountdownSeconds(10)
+        app.services.settings.setRecordingCameraOn(true)
+        openRecorderScreen()
+        device.pressHome()
+
+        startFromTheTile()
+
+        val bubble = device.wait(Until.findObject(By.desc(BUBBLE)), WAIT_MILLIS)
+        assertNotNull(bubble)
+        assertTrue(ScreenRecordingService.current.value is ScreenRecordingState.Counting)
+        val bottom = device.displayHeight - (90 * app.resources.displayMetrics.density).toInt()
+
+        bubble.drag(Point(device.displayWidth / 2, bottom), DRAG_SPEED)
+
+        assertTrue(device.wait(Until.gone(By.desc(BUBBLE)), WAIT_MILLIS))
+        assertTrue(ScreenRecordingService.current.value is ScreenRecordingState.Counting)
+
+        waitFor {
+            ScreenRecordingService.current.first { it is ScreenRecordingState.Recording }
+        }
+        assertNotNull(device.wait(Until.findObject(By.desc(HANDLE)), WAIT_MILLIS))
+        await { !recordsCamera() }
+        assertNull(device.findObject(By.desc(BUBBLE)))
+    }
+
+    @Test
     fun theCameraMakesWayForTheControlsAndGoesBackWhenTheyMoveOn() {
         overlay(allowed = true)
         waitFor { app.services.capture.setDock(DockSpot(OverlaySide.RIGHT, 1.0)) }

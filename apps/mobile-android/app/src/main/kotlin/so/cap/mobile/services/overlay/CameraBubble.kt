@@ -72,6 +72,7 @@ internal class CameraBubble(
     private var controls: OverlayBounds? = null
     private var spot = BubbleSpot.DEFAULT
     private var round = true
+    private var pictured = false
 
     var open = false
         private set
@@ -146,8 +147,8 @@ internal class CameraBubble(
         size.snapTo(placed.size.toDouble())
         midX.snapTo(placed.x + placed.size / 2.0)
         midY.snapTo(placed.y + placed.size / 2.0)
+        picture(false)
         shown.snapTo(0.0)
-        shown.moveTo(1.0)
         frame.visibility = View.VISIBLE
         sync()
         loop.start()
@@ -179,6 +180,15 @@ internal class CameraBubble(
                 .getDisplay(android.view.Display.DEFAULT_DISPLAY)
                 .rotation * 90
         )
+    }
+
+    // The camera takes a moment to open. Until its first picture there would only be a black
+    // circle, so the bubble isn't there yet for eyes, fingers or TalkBack.
+    private fun picture(pictured: Boolean) {
+        this.pictured = pictured
+        window.touchable(pictured, if (pictured) 1f else 0f)
+        frame.contentDescription =
+            if (pictured) context.getString(R.string.overlay_bubble) else null
     }
 
     private fun close() {
@@ -229,7 +239,8 @@ internal class CameraBubble(
         texture.scaleY = scale
         frame.scaleX = mixed(FIRST_SCALE, 1f, grown)
         frame.scaleY = frame.scaleX
-        frame.alpha = grown.coerceIn(0f, 1f)
+        // A view that is quite transparent is never drawn, and then the camera has nowhere to go.
+        frame.alpha = grown.coerceIn(BARELY, 1f)
         frame.invalidateOutline()
         frame.invalidate()
     }
@@ -258,7 +269,6 @@ internal class CameraBubble(
             ring.strokeWidth = style.dp(RING)
             setBackgroundColor(Color.BLACK)
             clipToOutline = true
-            contentDescription = context.getString(R.string.overlay_bubble)
             isClickable = true
             outlineProvider =
                 object : ViewOutlineProvider() {
@@ -448,7 +458,12 @@ internal class CameraBubble(
             return true
         }
 
-        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+            if (pictured || !open) return
+            picture(true)
+            shown.moveTo(1.0)
+            loop.start()
+        }
     }
 
     private companion object {
@@ -458,6 +473,7 @@ internal class CameraBubble(
         const val ROUNDED = 0.26
         const val RING = 3f
         const val PRESSED = 0.94
+        const val BARELY = 1 / 255f
         const val FIRST_SCALE = 0.4f
         const val PULL = 0.72
         const val CAPTURE_LONG = 960
