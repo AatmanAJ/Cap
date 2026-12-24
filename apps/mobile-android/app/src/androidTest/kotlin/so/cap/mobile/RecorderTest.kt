@@ -93,8 +93,15 @@ class RecorderTest {
                 .fetchSemanticsNodes()
                 .isNotEmpty()
 
+    /** The recorder can only start once its camera runs, and is on screen before that. */
     private fun awaitCamera() {
-        compose.waitUntil(5_000) { cameraFlipVisible() }
+        compose.waitUntil(15_000) {
+            cameraFlipVisible() &&
+                compose
+                    .onAllNodes(hasContentDescription("Start recording") and isEnabled())
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+        }
     }
 
     @Test
