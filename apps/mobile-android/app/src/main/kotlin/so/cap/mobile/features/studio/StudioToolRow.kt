@@ -3,6 +3,7 @@ package so.cap.mobile.features.studio
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,6 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -57,7 +63,6 @@ import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.monospacedDigit
 import so.cap.mobile.designsystem.rememberCapHaptics
-import so.cap.mobile.features.screenshot.sideways
 
 /** One thing that can be done to what is selected. */
 class StudioAction(
@@ -70,13 +75,15 @@ class StudioAction(
 )
 
 internal val ActionWidth = 64.dp
-private val ControlWidth = 148.dp
+private val ControlWidth = 108.dp
 
 @Composable
 internal fun StudioToolRow(
     model: StudioEditorModel,
     offersHide: Boolean,
     modifier: Modifier = Modifier,
+    /** Told where the tool stands that was tapped, so that what it opens can come from there. */
+    onLeave: (LayoutCoordinates?) -> Unit = {},
 ) {
     val zooms = model.project.zoomSegments.size
     val tools =
@@ -87,28 +94,23 @@ internal fun StudioToolRow(
                 else -> true
             }
         }
-    BoxWithConstraints(modifier.testTag("studio-tool-row")) {
-        Row(
-            Modifier.fillMaxHeight()
-                .sideways()
-                .padding(horizontal = 8.dp)
-                .widthIn(min = maxWidth - 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            tools.forEach { tool ->
-                ActionButton(
-                    StudioAction(
-                        label = toolLabel(tool),
-                        icon = toolIcon(tool),
-                        tag = "studio-tool-" + tool.name.lowercase(Locale.ROOT),
-                    ) {
-                        model.choose(tool)
-                    },
-                    width = null,
-                    count = zooms.takeIf { tool == StudioEditorModel.Tool.ZOOM && it > 0 },
-                )
-            }
+    PeekingRow(modifier.testTag("studio-tool-row"), spread = true, margin = 6.dp) {
+        tools.forEach { tool ->
+            var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            ActionButton(
+                StudioAction(
+                    label = toolLabel(tool),
+                    icon = toolIcon(tool),
+                    tag = "studio-tool-" + tool.name.lowercase(Locale.ROOT),
+                ) {
+                    onLeave(place)
+                    model.choose(tool)
+                },
+                Modifier.onPlaced { place = it },
+                width = null,
+                count = zooms.takeIf { tool == StudioEditorModel.Tool.ZOOM && it > 0 },
+                least = 48.dp,
+            )
         }
     }
 }
@@ -119,18 +121,21 @@ internal fun ActionButton(
     modifier: Modifier = Modifier,
     width: Dp? = ActionWidth,
     count: Int? = null,
+    least: Dp = ActionWidth,
 ) {
     val tint = if (action.selected) CapTheme.colors.link else Color.White
     Column(
         modifier
-            .then(if (width != null) Modifier.width(width) else Modifier.widthIn(min = ActionWidth))
+            .then(if (width != null) Modifier.width(width) else Modifier.widthIn(min = least))
             .fillMaxHeight()
             .testTag(action.tag)
             .clip(RoundedCornerShape(12.dp))
             .semantics { if (action.selected) selected = true }
             .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
             .graphicsLayer { alpha = if (action.enabled) 1f else 0.35f }
-            .padding(horizontal = if (width != null) 2.dp else 8.dp),
+            .padding(
+                horizontal = if (width != null) 2.dp else if (least < ActionWidth) 2.dp else 8.dp
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
     ) {
@@ -165,17 +170,21 @@ internal fun StudioSelectionRow(
     BoxWithConstraints(modifier.testTag("studio-selection-row")) {
         val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
         val button = ActionWidth * scale
-        val room = maxWidth - 48.dp - button * actions.size - 8.dp
-        val fits = room >= ControlWidth
+        val left = maxWidth - 48.dp - 8.dp
+        val fits = left - button * actions.size >= ControlWidth
+        // Where they don't all fit, the control gives so much that one action ends half shown.
+        val whole = ((left + 8.dp - ControlWidth) / button - SHOWN).toInt().coerceAtLeast(0)
+        val control = left - if (fits) button * actions.size else button * (whole + SHOWN) - 8.dp
+        val scroll = rememberScrollState()
         Row(
             Modifier.fillMaxSize()
-                .then(if (fits) Modifier else Modifier.sideways())
+                .then(if (fits) Modifier else Modifier.fadingEnds(scroll).horizontalScroll(scroll))
                 .padding(end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BackButton { model.select(TimelineSelection.Nothing) }
             Box(
-                Modifier.width(if (fits) room else ControlWidth).padding(end = 12.dp),
+                Modifier.width(control).padding(end = 12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 SelectionControl(model, selection)
@@ -198,9 +207,16 @@ private fun SpeedRow(model: StudioEditorModel, onBack: () -> Unit, modifier: Mod
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BackButton(onBack)
+        val state =
+            rememberLazyListState((Studio.SPEEDS.indexOf(model.clipSpeed) - 2).coerceAtLeast(0))
+        var room by remember { mutableIntStateOf(0) }
+        val each =
+            with(LocalDensity.current) {
+                peekingWidth(Studio.SPEEDS.size, room.toDp(), 56.dp * fontScale, 0.dp)
+            }
         LazyRow(
-            Modifier.weight(1f).fillMaxHeight(),
-            rememberLazyListState((Studio.SPEEDS.indexOf(model.clipSpeed) - 2).coerceAtLeast(0)),
+            Modifier.weight(1f).fillMaxHeight().onSizeChanged { room = it.width }.fadingEnds(state),
+            state,
             contentPadding = PaddingValues(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -215,7 +231,7 @@ private fun SpeedRow(model: StudioEditorModel, onBack: () -> Unit, modifier: Mod
                 val chosen = speed == model.clipSpeed
                 Box(
                     Modifier.fillMaxHeight()
-                        .widthIn(min = 56.dp)
+                        .width(each)
                         .selectable(chosen, role = Role.RadioButton) {
                             haptics.detent()
                             model.changeSpeed(speed)

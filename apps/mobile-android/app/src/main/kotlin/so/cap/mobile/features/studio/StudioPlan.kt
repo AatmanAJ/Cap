@@ -37,39 +37,75 @@ internal class StudioPlan(
     private val tight = height < 640.dp
     private val needed = (width - 32.dp) / aspect + 8.dp
     val beside = beside(width, height, full)
-    val filmBesidePicture = beside && height < SHORT
-    /** The film runs under the picture and the pane, and the pane has room under its row. */
-    val roomy = beside && !filmBesidePicture
-    /** The same with the picture alone on the screen, so the player's buttons don't move. */
-    val transportUnderPicture = width >= WIDE && height < SHORT
+    private val shownHeader = if (tight) 48.dp else 56.dp
+    val transport = if (tight) 48.dp else 52.dp
+    /** What a picture as high as the window is wide, on a tablet. */
+    private val column = max((height - transport) * aspect + 48.dp, width * 0.3f)
+    private val tablet = beside && height >= SHORT
+    private val tallOnTablet = tablet && width - column >= NARROWEST_PANE
+    val filmBesidePicture = beside && (!tablet || tallOnTablet)
+    /** On a phone the same with the picture alone, so the player's buttons don't move. */
+    val transportUnderPicture = width >= WIDE && (height < SHORT || tallOnTablet)
     private val reading = tray == StudioTraySize.READ
     // With the keyboard up a small phone has room for the text or for the header.
     private val crowded = reading && !beside && height < 440.dp
-    val header = if (full || crowded) 0.dp else if (tight) 48.dp else 56.dp
-    val transport = if (tight) 48.dp else 52.dp
+    val header = if (full || crowded) 0.dp else shownHeader
     val row = (if (tight) 64.dp else 72.dp) * fontScale.coerceIn(1f, 1.4f)
     private val free = height - header - transport
+    /**
+     * What a wide picture on an upright phone leaves for the timeline and what is under its row.
+     */
+    private val spare = free - row - needed - AIR
+    private val under =
+        if (beside || full || spare < SHORTEST_TIMELINE + LEAST_UNDER) 0.dp
+        else max(spare - FILM_AND_LANES, min(spare - SHORTEST_TIMELINE, UNDER))
+    /** There is room under the tools for what they are about. */
+    val roomy = tablet || under > 0.dp
     val timeline =
-        if (filmBesidePicture)
-            when (tray) {
-                StudioTraySize.READ -> 0.dp
-                StudioTraySize.ROW -> (height - header - row).coerceIn(FILM_ALONE, FILM_WITH_LANES)
-                else -> FILM_ALONE
-            }
-        else if (beside) FILM_WITH_LANES
-        else
-            max(
-                (free - row - screen / 2).coerceIn(64.dp, if (tight) 104.dp else 144.dp),
-                min(free - row - needed - 48.dp, 196.dp),
-            )
-    val pane = if (beside) pane(width, height) else 0.dp
+        when {
+            tallOnTablet -> FILM_AND_LANES
+            under > 0.dp -> min(spare - under, FILM_AND_LANES)
+            tablet -> FILM_WITH_LANES
+            filmBesidePicture ->
+                when (tray) {
+                    StudioTraySize.READ -> 0.dp
+                    StudioTraySize.ROW ->
+                        (height - header - row - ABOVE_FILM).coerceIn(FILM_ALONE, FILM_AND_LANES)
+                    else ->
+                        (height - header - ABOVE_FILM - TABS_AND_SLIDERS).coerceIn(
+                            LEAST_FILM,
+                            FILM_ALONE,
+                        )
+                }
+            else ->
+                max(
+                    (free - row - screen / 2).coerceIn(
+                        // The three sliders of a tray need this much of a small phone.
+                        if (free - row - SLIDERS >= free * 0.6f) SLIDERS else 64.dp,
+                        if (tight) SLIDERS else 144.dp,
+                    ),
+                    min(spare, FILM_AND_LANES),
+                )
+        }
+    val pane =
+        when {
+            !beside -> 0.dp
+            tallOnTablet -> width - column
+            else -> pane(width, height)
+        }
     /** What the pane beside the picture has under its film once nothing moves. */
-    val underFilm = height - header - timeline
-    private val bench = timeline + row
+    val underFilm = height - header - timeline - ABOVE_FILM
+    private val bench = timeline + row + under
+    /** A tray covers the timeline too, unless the room under it is enough for the tray. */
+    val coversTimeline =
+        under == 0.dp ||
+            reading ||
+            tray == StudioTraySize.TEXT && row + under < TEXT_AT_LEAST * fontScale
     val bottom =
         when {
             full -> 0.dp
             beside -> if (filmBesidePicture) 0.dp else timeline
+            !coversTimeline -> bench
             tray == StudioTraySize.TALL -> max(bench, free - screen / 2)
             tray == StudioTraySize.TEXT ->
                 max(
@@ -81,8 +117,8 @@ internal class StudioPlan(
                 )
             reading ->
                 max(
+                    max(bench.takeIf { under > 0.dp } ?: 0.dp, min(free - needed, height * 0.6f)),
                     free * if (crowded) 0.72f else if (tight) 0.61f else 0.56f,
-                    min(free - needed, height * 0.6f),
                 )
             else -> bench
         }
@@ -94,7 +130,7 @@ internal class StudioPlan(
 
         /** On a tablet every tool stands in the row at once. */
         private fun pane(width: Dp, height: Dp) =
-            (width * 0.42f).coerceIn(300.dp, if (height < SHORT) 440.dp else 480.dp)
+            (width * 0.44f).coerceIn(300.dp, if (height < SHORT) 440.dp else 480.dp)
 
         /** How wide the header and the tools are, whatever is open in them. */
         fun tools(width: Dp, height: Dp, full: Boolean): Dp =
@@ -102,10 +138,20 @@ internal class StudioPlan(
 
         private val WIDE = 560.dp
         private val SHORT = 600.dp
+        private val NARROWEST_PANE = 440.dp
 
         /** The film and its ruler, without a lane. */
         val FILM_ALONE = 96.dp
+        val LEAST_FILM = 80.dp
+        private val TABS_AND_SLIDERS = 194.dp
+        val ABOVE_FILM = 8.dp
         private val FILM_WITH_LANES = 168.dp
+        private val FILM_AND_LANES = 188.dp
+        private val SHORTEST_TIMELINE = 150.dp
+        private val SLIDERS = 132.dp
+        private val AIR = 8.dp
+        private val UNDER = 208.dp
+        private val LEAST_UNDER = 150.dp
         private val TEXT_AT_LEAST = 162.dp
     }
 }

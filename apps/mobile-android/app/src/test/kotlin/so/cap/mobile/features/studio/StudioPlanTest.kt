@@ -77,6 +77,67 @@ class StudioPlanTest {
     }
 
     @Test
+    fun aWidePictureOnAnUprightPhoneGivesItsRoomToTheTimelineAndTheTrays() {
+        fun wide(tray: StudioTraySize, width: Dp = 412.dp, height: Dp = 843.dp) =
+            StudioPlan(width, height, height, tray, 1f, false, 16f / 9)
+        for ((width, height) in listOf(412.dp to 843.dp, 360.dp to 752.dp)) {
+            val rest = wide(StudioTraySize.ROW, width, height)
+            assertTrue(rest.roomy && !rest.coversTimeline)
+            assertTrue("${rest.timeline}", rest.timeline >= 150.dp)
+            assertTrue("no empty bands", rest.picture <= (width - 32.dp) * 9 / 16 + 24.dp)
+            for (tray in StudioTraySize.entries - StudioTraySize.READ) {
+                assertEquals("$tray", rest.picture, wide(tray, width, height).picture)
+                assertFalse("$tray", wide(tray, width, height).coversTimeline)
+            }
+            assertTrue(wide(StudioTraySize.READ, width, height).coversTimeline)
+        }
+        assertFalse(wide(StudioTraySize.ROW, 360.dp, 592.dp).roomy)
+        assertFalse(plan(412.dp, 843.dp).roomy)
+        assertTrue(plan(412.dp, 843.dp).coversTimeline)
+    }
+
+    @Test
+    fun aTallRecordingHasTheWholeHeightOfATablet() {
+        val tall = StudioPlan(1280.dp, 752.dp, 752.dp, StudioTraySize.ROW, 1f, false, 9f / 20)
+        assertTrue(tall.filmBesidePicture && tall.roomy && tall.transportUnderPicture)
+        assertEquals(752.dp - tall.transport, tall.picture)
+        assertTrue((tall.picture - 8.dp) * 9 / 20 <= 1280.dp - tall.pane - 32.dp)
+        val words = StudioPlan(1280.dp, 752.dp, 752.dp, StudioTraySize.READ, 1f, false, 9f / 20)
+        assertEquals(tall.timeline, words.timeline)
+    }
+
+    @Test
+    fun threeSlidersFitInATrayOnASmallPhone() {
+        val plan = plan(360.dp, 592.dp, StudioTraySize.COVER)
+        assertTrue("${plan.bottom}", plan.bottom >= 48.dp * 4)
+    }
+
+    @Test
+    fun aRowThatGoesOnEndsOnAHalfShownThing() {
+        assertEquals(4f, peekingGap(listOf(50f, 50f), 200f, 4f), 0f)
+        val gap = peekingGap(List(8) { 60f }, 340f, 4f)
+        assertTrue(gap >= 4f)
+        assertEquals(60f * SHOWN, 340f % (60f + gap), 0.01f)
+        for (room in 300..420 step 10) {
+            val width = peekingWidth(8, room.dp, 56.dp, 0.dp)
+            assertTrue(width >= 56.dp)
+            assertEquals(SHOWN, room.dp / width % 1, 0.01f)
+        }
+        assertEquals(56.dp, peekingWidth(3, 300.dp, 56.dp, 0.dp))
+    }
+
+    @Test
+    fun cardsStandThereAllAtOnceWhereTheyAreLargeEnough() {
+        val looks = cardGrid(6, 380.dp, 190.dp, 16f / 9, 6.dp, 18.dp, 14.dp)
+        assertTrue(looks.whole)
+        assertEquals(3, looks.columns)
+        val many = cardGrid(30, 448.dp, 400.dp, 16f / 9, 6.dp, 18.dp, 14.dp)
+        assertFalse(many.whole)
+        val rows = (400.dp + 14.dp) / (many.picture + 6.dp + 18.dp + 14.dp)
+        assertTrue("$rows", rows % 1 in 0.4f..0.7f)
+    }
+
+    @Test
     fun aRowOrACoverDoesNotMoveThePicture() {
         assertEquals(
             plan(412.dp, 851.dp, StudioTraySize.ROW).picture,
@@ -94,13 +155,12 @@ class StudioPlanTest {
         assertTrue(phone.beside && phone.filmBesidePicture)
         assertTrue(851.dp - phone.pane >= 400.dp)
         assertTrue(phone.picture >= 388.dp / 2)
-        val tablet = plan(1280.dp, 752.dp)
+        val tablet = StudioPlan(1280.dp, 752.dp, 752.dp, StudioTraySize.ROW, 1f, false, 16f / 9)
         assertTrue(tablet.beside && !tablet.filmBesidePicture)
         assertTrue(tablet.picture >= 752.dp / 2)
         assertTrue(tablet.roomy && !phone.roomy)
         assertTrue("every tool fits in the row", tablet.pane >= ActionWidth * 7 + 16.dp)
-        for ((width, height) in
-            listOf(1280.dp to 752.dp, 851.dp to 388.dp, 412.dp to 851.dp)) assertEquals(
+        for ((width, height) in listOf(851.dp to 388.dp, 412.dp to 851.dp)) assertEquals(
             plan(width, height).transportUnderPicture,
             plan(width, height, full = true).transportUnderPicture,
         )

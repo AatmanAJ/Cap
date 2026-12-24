@@ -3,16 +3,18 @@ package so.cap.mobile.features.studio
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,9 +52,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -80,6 +86,7 @@ import so.cap.mobile.designsystem.CapIconButton
 import so.cap.mobile.designsystem.CapIcons
 import so.cap.mobile.designsystem.CapMediaTheme
 import so.cap.mobile.designsystem.CapMotion
+import so.cap.mobile.designsystem.CapPressIndication
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.toastsStandHere
@@ -148,8 +155,16 @@ fun StudioEditorScreen(
     val leave = if (export.isOpen && !exporting) export::dismiss else onClose
     BackHandler(onBack = back)
     val statusBarPreview = remember { mutableStateOf(false) }
+    // One timeline wherever it stands, so it keeps its place and its scale when the room changes.
+    val latest by rememberUpdatedState(slots.timeline)
+    val timeline = remember { movableContentOf<Modifier> { latest(it) } }
     CapMediaTheme {
-        CompositionLocalProvider(LocalStatusBarPreview provides statusBarPreview) {
+        // A card or a tool shrinks under the finger. Fading it would turn its picture grey.
+        val press = CapPressIndication(CapTheme.colors.focus, pressedAlpha = 1f)
+        CompositionLocalProvider(
+            LocalStatusBarPreview provides statusBarPreview,
+            LocalIndication provides press,
+        ) {
             BoxWithConstraints(
                 Modifier.fillMaxSize()
                     .background(CapTheme.colors.canvas)
@@ -186,6 +201,7 @@ fun StudioEditorScreen(
                     )
                 val ratio = StudioLayout.baseSize(model.project).let { it.width / it.height }
                 val room = Triple(tray, full, ratio)
+                val pane = settling(plan.pane, ratio)
                 val bottom = settling(plan.bottom, room)
                 val header = settling(plan.header, room)
                 val bench: @Composable (Modifier) -> Unit = { modifier ->
@@ -194,6 +210,7 @@ fun StudioEditorScreen(
                         export,
                         picture,
                         slots,
+                        timeline,
                         onSuggestZooms,
                         plan,
                         modifier,
@@ -235,9 +252,9 @@ fun StudioEditorScreen(
                             if (plan.transportUnderPicture) transport()
                         }
                         if (plan.beside) {
-                            Column(Modifier.width(plan.pane).fillMaxHeight()) {
+                            Column(Modifier.width(pane).fillMaxHeight()) {
                                 Header(model, export, leave, onExport, Modifier.height(plan.header))
-                                if (plan.filmBesidePicture) SideFilm(plan.timeline, slots.timeline)
+                                if (plan.filmBesidePicture) SideFilm(plan.timeline, timeline)
                                 val settled = if (plan.filmBesidePicture) plan.underFilm else 0.dp
                                 bench(Modifier.fillMaxWidth().weight(1f).atLeast(settled))
                             }
@@ -246,7 +263,8 @@ fun StudioEditorScreen(
                     if (!plan.transportUnderPicture) transport()
                     when {
                         !plan.beside -> bench(Modifier.fillMaxWidth().height(bottom))
-                        plan.roomy -> slots.timeline(Modifier.fillMaxWidth().height(plan.timeline))
+                        !plan.filmBesidePicture ->
+                            timeline(Modifier.fillMaxWidth().height(plan.timeline))
                     }
                 }
             }
@@ -294,8 +312,13 @@ private fun Modifier.atLeast(height: Dp) = layout { measurable, constraints ->
 private fun SideFilm(height: Dp, timeline: @Composable (Modifier) -> Unit) {
     val shown by animateDpAsState(height, CapMotion.smooth(), label = "studio side film")
     if (shown > 0.dp)
-        Box(Modifier.fillMaxWidth().height(shown).clipToBounds()) {
-            timeline(Modifier.fillMaxWidth().requiredHeight(max(shown, StudioPlan.FILM_ALONE)))
+        Box(
+            Modifier.padding(top = StudioPlan.ABOVE_FILM)
+                .fillMaxWidth()
+                .height(shown)
+                .clipToBounds()
+        ) {
+            timeline(Modifier.fillMaxWidth().requiredHeight(max(shown, StudioPlan.LEAST_FILM)))
         }
 }
 
@@ -486,6 +509,7 @@ private fun Bench(
     export: StudioExportModel,
     picture: StudioPicture,
     slots: StudioSlots,
+    timeline: @Composable (Modifier) -> Unit,
     onSuggestZooms: () -> Unit,
     plan: StudioPlan,
     modifier: Modifier,
@@ -495,13 +519,18 @@ private fun Bench(
         it.tray != StudioTraySize.ROW || (plan.roomy && it == StudioEditorModel.Tool.CAPTIONS)
     }
     val covered = export.isOpen || over != null
+    val hidden = covered && plan.coversTimeline
     // What leaves is gone before the next comes, so the tools are never read through a tray.
-    val uncovered =
+    @Composable
+    fun shown(visible: Boolean) =
         animateFloatAsState(
-            if (covered) 0f else 1f,
-            if (covered) tween(LEAVES) else tween(COMES, LEAVES),
+            if (visible) 1f else 0f,
+            if (visible) tween(COMES, LEAVES) else tween(LEAVES),
             label = "bench",
         )
+    val film = shown(!hidden)
+    val uncovered = shown(!covered)
+    val origin = remember { Origin() }
     val rest =
         when {
             tool == StudioEditorModel.Tool.ZOOM -> BenchRow.Zooms
@@ -510,62 +539,90 @@ private fun Bench(
             model.selection != TimelineSelection.Nothing -> BenchRow.Selected(model.selection)
             else -> BenchRow.Tools
         }
-    Box(modifier) {
+    Box(modifier.onPlaced { origin.bench = it }) {
         Column(
             Modifier.align(if (plan.beside) Alignment.TopCenter else Alignment.BottomCenter)
                 .fillMaxWidth()
-                .graphicsLayer { alpha = uncovered.value }
-                .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
         ) {
-            if (!plan.beside) slots.timeline(Modifier.fillMaxWidth().height(plan.timeline))
-            AnimatedContent(
-                rest,
-                Modifier.fillMaxWidth().height(plan.row),
-                transitionSpec = {
-                    (fadeIn(CapMotion.fade()) +
-                        slideInVertically(CapMotion.smooth(IntOffset(1, 1))) {
-                            it / 6
-                        }) togetherWith fadeOut(CapMotion.fade())
-                },
-                contentKey = {
-                    if (it is BenchRow.Selected) it.selection::class else it::class
-                },
-                label = "studio row",
-            ) { shown ->
-                val fill = Modifier.fillMaxSize()
-                when (shown) {
-                    BenchRow.Tools -> StudioToolRow(model, slots.hide != null, fill)
-                    BenchRow.Zooms ->
-                        ZoomTray(model, onSuggestZooms, picture.frameAt, fill, cards = !plan.roomy)
-                    BenchRow.Captions -> slots.captions(fill)
-                    BenchRow.Hide -> slots.hide?.invoke(fill)
-                    is BenchRow.Selected -> StudioSelectionRow(model, shown.selection, fill)
+            if (!plan.beside)
+                timeline(
+                    Modifier.fillMaxWidth()
+                        .height(plan.timeline)
+                        .graphicsLayer { alpha = film.value }
+                        .then(if (hidden) Modifier.clearAndSetSemantics {} else Modifier)
+                )
+            Column(
+                Modifier.fillMaxWidth()
+                    .then(if (plan.roomy) Modifier.weight(1f) else Modifier)
+                    .graphicsLayer { alpha = uncovered.value }
+                    .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
+            ) {
+                AnimatedContent(
+                    rest,
+                    Modifier.fillMaxWidth().height(plan.row),
+                    transitionSpec = {
+                        val opens = initialState == BenchRow.Tools
+                        val from = TransformOrigin(origin.x, 0.5f)
+                        (fadeIn(tween(COMES, LEAVES)) +
+                            if (opens) scaleIn(RISE, SMALL, from)
+                            else EnterTransition.None) togetherWith
+                            fadeOut(tween(LEAVES)) using
+                            null
+                    },
+                    contentKey = {
+                        if (it is BenchRow.Selected) it.selection::class else it::class
+                    },
+                    label = "studio row",
+                ) { shown ->
+                    val fill = Modifier.fillMaxSize()
+                    when (shown) {
+                        BenchRow.Tools ->
+                            StudioToolRow(model, slots.hide != null, fill, origin::leave)
+                        BenchRow.Zooms ->
+                            ZoomTray(
+                                model,
+                                onSuggestZooms,
+                                picture.frameAt,
+                                fill,
+                                cards = !plan.roomy,
+                            )
+                        BenchRow.Captions -> slots.captions(fill)
+                        BenchRow.Hide -> slots.hide?.invoke(fill)
+                        is BenchRow.Selected -> StudioSelectionRow(model, shown.selection, fill)
+                    }
                 }
+                if (plan.roomy)
+                    AnimatedContent(
+                        model.project.zoomSegments.isNotEmpty() &&
+                            (tool == StudioEditorModel.Tool.ZOOM || model.selectedZoom != null),
+                        Modifier.weight(1f).clipToBounds(),
+                        transitionSpec = {
+                            fadeIn(tween(COMES, LEAVES)) togetherWith
+                                fadeOut(tween(LEAVES)) using
+                                null
+                        },
+                        label = "studio pane",
+                    ) { zooms ->
+                        if (zooms) ZoomGrid(model, picture.frameAt)
+                        else Looks(model, picture.stills)
+                    }
             }
-            if (plan.roomy)
-                Crossfade(
-                    model.project.zoomSegments.isNotEmpty() &&
-                        (tool == StudioEditorModel.Tool.ZOOM || model.selectedZoom != null),
-                    Modifier.weight(1f).clipToBounds(),
-                    CapMotion.fade(),
-                    label = "studio pane",
-                ) { zooms ->
-                    if (zooms) ZoomGrid(model, picture.frameAt) else Looks(model, picture.stills)
-                }
         }
         AnimatedContent(
             if (export.isOpen) null to true else over to false,
-            Modifier.fillMaxSize(),
+            Modifier.padding(top = if (plan.coversTimeline) 0.dp else plan.timeline).fillMaxSize(),
             transitionSpec = {
-                // The bench makes room for Words and takes it with it. A slide or a size of its own
+                // The bench makes room for Words and takes it with it. A move or a size of its own
                 // would run behind, and cut its last line in two at the foot of the screen.
                 val carried =
                     StudioEditorModel.Tool.WORDS in listOf(initialState.first, targetState.first)
-                val below = { height: Int -> if (carried) 0 else height / 8 }
+                val opens = initialState.first == null && !initialState.second && !carried
+                val from =
+                    if (targetState.second) TransformOrigin(0.5f, 1f)
+                    else TransformOrigin(origin.x, origin.y)
                 (fadeIn(tween(COMES, LEAVES)) +
-                    slideInVertically(CapMotion.smooth(IntOffset(1, 1)), below)) togetherWith
-                    (fadeOut(tween(LEAVES)) +
-                        slideOutVertically(CapMotion.smooth(IntOffset(1, 1)), below)) using
+                    if (opens) scaleIn(RISE, SMALL, from) else EnterTransition.None) togetherWith
+                    fadeOut(tween(LEAVES)) using
                     null
             },
             label = "studio tray",
@@ -586,6 +643,24 @@ private fun Bench(
                 else -> Spacer(Modifier.fillMaxSize())
             }
         }
+    }
+}
+
+/** Where on the bench the tool stands that was tapped last. What it opens grows out of there. */
+private class Origin {
+    var bench: LayoutCoordinates? = null
+    var x = 0.5f
+        private set
+
+    var y = 1f
+        private set
+
+    fun leave(tool: LayoutCoordinates?) {
+        val around = bench?.takeIf { it.isAttached } ?: return
+        val centre =
+            around.localBoundingBoxOf(tool?.takeIf { it.isAttached } ?: return, false).center
+        x = (centre.x / around.size.width).coerceIn(0f, 1f)
+        y = (centre.y / around.size.height).coerceIn(0f, 1f)
     }
 }
 
@@ -673,6 +748,8 @@ private fun Notes(model: StudioEditorModel, onRetrySave: (() -> Unit)?, modifier
     }
 }
 
+private val RISE = CapMotion.smooth(0.001f)
+private const val SMALL = 0.86f
 private const val LEAVES = 70
 private const val COMES = 130
 private const val NOTE_MILLIS = 8_000L

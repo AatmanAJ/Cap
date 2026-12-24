@@ -152,12 +152,10 @@ private fun Choosing(
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val above = if (size == null) 0.dp else 28.dp * fontScale
             val strip =
-                (maxHeight - above).coerceIn(
-                    46.dp + 22.dp * fontScale,
-                    if (maxHeight < 360.dp) 200.dp else maxHeight,
-                )
+                (maxHeight - above).coerceIn(46.dp + 22.dp * fontScale, 170.dp + 22.dp * fontScale)
+            val scroll = rememberScrollState()
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                Modifier.fillMaxSize().fadingEnds(scroll, vertical = true).verticalScroll(scroll),
                 verticalArrangement = Arrangement.Center,
             ) {
                 if (size != null)
@@ -225,6 +223,7 @@ private fun Shapes(
         },
         stills,
         modifier,
+        inOneRow = true,
     )
 }
 
@@ -401,8 +400,12 @@ private fun Finished(
         onDispose { upload?.isWatched = false }
     }
     val kept = exports.saved?.let { it.count == it.total } == true
+    val scroll = rememberScrollState()
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        Modifier.fillMaxSize()
+            .fadingEnds(scroll, vertical = true)
+            .verticalScroll(scroll)
+            .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.SpaceEvenly,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -482,4 +485,4 @@ private const val WIDEST_SIZE = 900_000L
 
 // The way back and the space around the choice, and the space around each name in it.
 private val BESIDE_SIZES = 72.dp
-private val BESIDE_SIZE = 12.dp
+private val BESIDE_SIZE = 20.dp

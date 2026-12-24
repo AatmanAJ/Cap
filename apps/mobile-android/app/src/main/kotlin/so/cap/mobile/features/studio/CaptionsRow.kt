@@ -18,14 +18,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -56,7 +60,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import java.util.Locale
 import so.cap.kit.CaptionSettings
 import so.cap.kit.CaptionStyle
@@ -174,7 +180,29 @@ private fun CaptionsPage(
     modifier: Modifier,
 ) {
     val captions = model.project.captions
-    Column(modifier.testTag("studio-captions")) {
+    BoxWithConstraints(modifier.testTag("studio-captions")) {
+        val name = with(LocalDensity.current) { CapType.secondary.lineHeight.toDp() } + CARD_GAP
+        val under = if (status != null || !state.words.isNullOrEmpty()) 52.dp else 0.dp
+        val high =
+            ((maxHeight - 48.dp - 8.dp - under - 12.dp) / 2 - name).coerceIn(
+                CARD_HEIGHT,
+                LARGE_CARD_HEIGHT,
+            )
+        CaptionsPage(model, state, actions, status, change, high)
+    }
+}
+
+@Composable
+private fun CaptionsPage(
+    model: StudioEditorModel,
+    state: CaptionsState,
+    actions: CaptionsActions,
+    status: CaptionsStatus?,
+    change: (CaptionSettings) -> Unit,
+    high: Dp,
+) {
+    val captions = model.project.captions
+    Column(Modifier.fillMaxSize()) {
         TrayHeader(stringResource(R.string.studio_tool_captions), model::closePanel)
         val said = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 4.dp)
         if (status?.isAll == true) {
@@ -189,10 +217,10 @@ private fun CaptionsPage(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                OffCard(captions, change, null, large = true)
+                OffCard(captions, change, null, width = null, high)
             }
             items(CaptionStyleChoice.entries) {
-                ChoiceCard(it, captions, state, actions, change, isNamed = true, large = true)
+                ChoiceCard(it, captions, state, actions, change, isNamed = true, width = null, high)
             }
             if (status != null)
                 item(span = { GridItemSpan(maxLineSpan) }) { StatusAlone(status, said) }
@@ -215,7 +243,9 @@ private fun OffCard(
     captions: CaptionSettings,
     change: (CaptionSettings) -> Unit,
     status: CaptionsStatus?,
-    large: Boolean,
+    /** A large card as wide as its place without one. */
+    width: Dp?,
+    high: Dp = CARD_HEIGHT,
 ) {
     StyleCard(
         stringResource(R.string.captions_off),
@@ -223,7 +253,8 @@ private fun OffCard(
         status == null,
         "studio-captions-style-off",
         { change(captions.copy(enabled = false)) },
-        large,
+        width,
+        high,
     ) {
         if (status == null)
             Icon(
@@ -250,7 +281,9 @@ private fun ChoiceCard(
     actions: CaptionsActions,
     change: (CaptionSettings) -> Unit,
     isNamed: Boolean,
-    large: Boolean,
+    /** A large card as wide as its place without one. */
+    width: Dp?,
+    high: Dp = CARD_HEIGHT,
 ) {
     StyleCard(
         stringResource(choice.label),
@@ -261,7 +294,8 @@ private fun ChoiceCard(
             change(captions.copy(enabled = true, style = choice.style()))
             if (state.words == null) actions.onBegin()
         },
-        large,
+        width,
+        high,
     ) {
         StyleSample(choice.style(), Modifier.fillMaxSize())
     }
@@ -278,19 +312,33 @@ private fun CaptionsLine(
 ) {
     val captions = model.project.captions
     Row(modifier.testTag("studio-captions"), verticalAlignment = Alignment.CenterVertically) {
-        BackButton(model::closePanel)
         if (status != null && status.isAll) {
+            BackButton(model::closePanel)
             StatusAlone(status, Modifier.weight(1f))
             return@Row
         }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
+        val line = with(LocalDensity.current) { CapType.secondary.lineHeight.toDp() }
+        // In line with the cards, not with what is said under them.
+        Box(Modifier.offset(y = -(line + CARD_GAP) / 2)) { BackButton(model::closePanel) }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            val styles = CaptionStyleChoice.entries.size + 1
+            val words = !state.words.isNullOrEmpty()
+            val card =
+                if (words) peekingWidth(styles + 1, maxWidth, CARD_WIDTH, CARD_SPACE)
+                else
+                    ((maxWidth - 12.dp - CARD_SPACE * (styles - 1)) / styles).let {
+                        if (it >= NARROWEST_CARD) min(it, CARD_WIDTH)
+                        else peekingWidth(styles, maxWidth, NARROWEST_CARD, CARD_SPACE)
+                    }
+            val list = rememberLazyListState()
             LazyRow(
-                Modifier.fillMaxSize().selectableGroup(),
+                Modifier.fillMaxSize().fadingEnds(list).selectableGroup(),
+                list,
                 contentPadding = PaddingValues(end = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(CARD_SPACE),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                item("off") { OffCard(captions, change, status, large = false) }
+                item("off") { OffCard(captions, change, status, width = card) }
                 items(CaptionStyleChoice.entries) {
                     ChoiceCard(
                         it,
@@ -299,10 +347,10 @@ private fun CaptionsLine(
                         actions,
                         change,
                         isNamed = status == null,
-                        large = false,
+                        width = card,
                     )
                 }
-                if (!state.words.isNullOrEmpty())
+                if (words)
                     item("words") {
                         ActionButton(
                             StudioAction(
@@ -408,7 +456,7 @@ private fun StatusUnderCards(status: CaptionsStatus) {
         Text(
             status.text,
             Modifier.weight(1f, fill = false).padding(end = 12.dp),
-            style = CapType.caption.monospacedDigit(),
+            style = CapType.secondary.monospacedDigit(),
             color = CapTheme.colors.onCanvasSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -418,7 +466,7 @@ private fun StatusUnderCards(status: CaptionsStatus) {
                 status.action,
                 Modifier.clickable(role = Role.Button, onClick = status.onAction)
                     .testTag("studio-captions-action"),
-                style = CapType.caption,
+                style = CapType.secondary,
                 fontWeight = FontWeight.Medium,
                 color = CapTheme.colors.link,
                 maxLines = 1,
@@ -459,7 +507,9 @@ private fun StyleCard(
     isNamed: Boolean,
     tag: String,
     onClick: () -> Unit,
-    large: Boolean,
+    /** A large card as wide as its place without one. */
+    width: Dp?,
+    high: Dp = CARD_HEIGHT,
     content: @Composable () -> Unit,
 ) {
     Column(
@@ -472,8 +522,8 @@ private fun StyleCard(
         verticalArrangement = Arrangement.spacedBy(CARD_GAP, Alignment.CenterVertically),
     ) {
         Box(
-            (if (large) Modifier.fillMaxWidth().height(LARGE_CARD_HEIGHT)
-                else Modifier.size(92.dp, CARD_HEIGHT))
+            (if (width == null) Modifier.fillMaxWidth() else Modifier.width(width - 4.dp))
+                .height(high)
                 .clip(CardShape)
                 .background(CapTheme.colors.panel)
                 .then(if (selected) Modifier.border(2.dp, Color.White, CardShape) else Modifier),
@@ -483,7 +533,8 @@ private fun StyleCard(
         }
         Text(
             label,
-            Modifier.alpha(if (isNamed) 1f else 0f),
+            Modifier.alpha(if (isNamed) 1f else 0f)
+                .heightIn(min = with(LocalDensity.current) { CapType.secondary.lineHeight.toDp() }),
             style = CapType.caption,
             color = if (selected) Color.White else CapTheme.colors.onCanvasSecondary,
             maxLines = 1,
@@ -518,6 +569,9 @@ private fun StyleSample(style: CaptionStyle, modifier: Modifier) {
 }
 
 private const val SAMPLE_SIZE = 1000
-private val CARD_HEIGHT = 42.dp
+private val CARD_HEIGHT = 38.dp
 private val LARGE_CARD_HEIGHT = 96.dp
 private val CARD_GAP = 4.dp
+private val CARD_SPACE = 10.dp
+private val CARD_WIDTH = 96.dp
+private val NARROWEST_CARD = 76.dp

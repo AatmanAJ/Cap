@@ -9,7 +9,7 @@
     <string name="captions_writing">Writing your captions, %1$d%%</string>
     <string name="captions_hearing">Listening to your recording</string>
     <string name="captions_no_speech">No words were heard in this recording.</string>
-    <string name="captions_first_time">Needs to download %1$s, once</string>
+    <string name="captions_first_time">Needs an %1$s download.</string>
     <string name="captions_fetching">Getting ready, %1$d%% of %2$s</string>
     <string name="captions_stop">Stop</string>
     <string name="captions_sample_first">Like</string>
