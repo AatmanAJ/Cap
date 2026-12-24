@@ -7,6 +7,8 @@ import android.provider.MediaStore
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -22,6 +24,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CopyOnWriteArrayList
@@ -35,6 +38,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import so.cap.kit.CapApiError
 import so.cap.mobile.app.LibraryModel
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.features.cap.CapDetailModel
@@ -166,10 +170,24 @@ class CapMenuTest {
         compose.onNode(hasText("Password") and isToggleable()).performClick()
     }
 
+    private fun awaitText(text: String) =
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+        }
+
+    private fun awaitGone(text: String) =
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isEmpty()
+        }
+
+    private fun awaitSharing(model: CapDetailModel) = await { !model.management.updatingSharing }
+
     private fun body(request: String) = relay.bodies[request]
 
     private fun sharingAudience(restricted: Boolean, canOpenToAnyone: Boolean) =
         """{"hasOrganizationRestriction":$restricted,"canOpenToAnyone":$canOpenToAnyone}"""
+
+    private val refused = CapApiError.Server(500).description
 
     private val passwordFooter =
         "Viewers will need this password to watch. " +
@@ -179,32 +197,36 @@ class CapMenuTest {
         get() = checkNotNull(detail).cap
 
     @Test
-    fun changingWhoCanViewSaysWhoCanView() {
+    fun changingWhoCanViewShowsInTheOpenSheet() {
         val model = open("cap_link")
 
         choose("Anyone with the link")
-        awaitToast("Anyone with the link can view")
+        awaitSharing(model)
+        assertEquals(false, model.cap.linkRestricted)
         choose("Your organisation")
-        awaitToast("Only your organisation's emails can view")
+        awaitSharing(model)
+        assertEquals(true, model.cap.linkRestricted)
         choose("Only you and your team")
-        awaitToast("Only you and your team can view")
+        awaitSharing(model)
+        assertFalse(model.cap.isPublic)
         choose("Your organisation")
-        awaitToast("Only your organisation's emails can view")
+        awaitSharing(model)
 
         assertTrue(model.cap.isPublic)
-        compose.onNode(hasText("Organisation")).assertIsDisplayed()
+        assertEquals(emptyList<String>(), shownToasts.toList())
+        compose.onNode(hasText("Organisation · ", substring = true)).assertIsDisplayed()
     }
 
     @Test
     fun withoutAnEmailRestrictionTheOrganisationChoiceIsHidden() {
         relay.sharingAudienceBody = sharingAudience(restricted = false, canOpenToAnyone = false)
-        open("cap_monaco")
+        val model = open("cap_monaco")
 
         openShareSheet()
 
         choose("Anyone with the link")
         compose.onNode(hasText("Your organisation")).assertDoesNotExist()
-        awaitToast("Anyone with the link can view")
+        awaitSharing(model)
         assertEquals("""{"public":true}""", body("PATCH /api/mobile/caps/cap_monaco/sharing"))
     }
 
@@ -216,10 +238,10 @@ class CapMenuTest {
         openShareSheet()
 
         choose("Only you and your team")
-        awaitToast("Only you and your team can view")
+        awaitSharing(model)
         choose("Your organisation")
         compose.onNode(hasText("Anyone with the link")).assertDoesNotExist()
-        awaitToast("Only your organisation's emails can view")
+        awaitSharing(model)
         assertEquals("""{"public":true}""", body("PATCH /api/mobile/caps/cap_link/sharing"))
         assertTrue(model.cap.isPublic)
         assertTrue(model.cap.linkRestricted == true)
@@ -266,7 +288,7 @@ class CapMenuTest {
             .onNode(hasContentDescription("Title") and hasSetTextAction())
             .performTextReplacement("  $long  ")
         compose.onNode(hasText("Save") and hasClickAction()).performClick()
-        awaitToast("Title updated")
+        awaitGone("Rename Cap")
 
         assertEquals(
             """{"title":"${long.take(255)}"}""",
@@ -279,7 +301,7 @@ class CapMenuTest {
             .onNode(hasContentDescription("Title") and hasSetTextAction())
             .performTextReplacement(original)
         compose.onNode(hasText("Save") and hasClickAction()).performClick()
-        awaitToast("Title updated")
+        awaitGone("Rename Cap")
         assertEquals(original, model.cap.title)
     }
 
@@ -294,7 +316,7 @@ class CapMenuTest {
             .onNode(hasContentDescription("Password") and hasSetTextAction())
             .performTextInput("hunter2")
         compose.onNode(hasText("Save") and hasClickAction()).performClick()
-        awaitToast("Password set")
+        awaitGone(passwordFooter)
         assertEquals(
             """{"password":"hunter2"}""",
             body("PATCH /api/mobile/caps/cap_london/password"),
@@ -303,7 +325,8 @@ class CapMenuTest {
         compose.onNode(labelled("Change password")).assertIsDisplayed()
 
         togglePassword()
-        awaitToast("Password removed")
+        await { !model.management.savingPassword }
+        assertFalse(model.cap.isProtected)
         assertEquals(
             """{"password":null}""",
             body("PATCH /api/mobile/caps/cap_london/password"),
@@ -311,7 +334,106 @@ class CapMenuTest {
     }
 
     @Test
-    fun aPasswordSavedWhileTheScreenIsRecreatedClosesTheSheet() {
+    fun cancelAndBackLeaveThePasswordForTheRestOfTheShareSheet() {
+        open("cap_london")
+
+        togglePassword()
+        compose.onNode(hasText(passwordFooter)).assertIsDisplayed()
+        assertFalse(shareSheetIsOpen())
+        compose.onNode(hasText("Cancel") and hasClickAction()).performClick()
+        compose.onNode(hasText("Copy link")).assertIsDisplayed()
+
+        togglePassword()
+        compose.onNode(hasText(passwordFooter)).assertIsDisplayed()
+        Espresso.closeSoftKeyboard()
+        Espresso.pressBack()
+        compose.onNode(hasText("Copy link")).assertIsDisplayed()
+        compose.onNode(hasText(passwordFooter)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedTitleStaysInTheSheetWithWhatWentWrong() {
+        relay.refuses = setOf("PATCH /api/mobile/caps/cap_london/title")
+        val model = open("cap_london")
+        val original = model.cap.title
+        val field = hasContentDescription("Title") and hasSetTextAction()
+
+        chooseInMenu("Rename")
+        compose.onNode(field).performTextReplacement("Roadmap")
+        compose.onNode(hasText("Save") and hasClickAction()).performClick()
+
+        awaitText(refused)
+        compose.onNode(field).assertTextEquals("Roadmap")
+        assertEquals(original, model.cap.title)
+        assertEquals(emptyList<String>(), shownToasts.toList())
+
+        checkNotNull(scenario).recreate()
+        compose.onNode(hasText(refused)).assertIsDisplayed()
+        compose.onNode(field).assertTextEquals("Roadmap")
+
+        relay.refuses = emptySet()
+        compose.onNode(hasText("Save") and hasClickAction()).performClick()
+        awaitGone("Rename Cap")
+        assertEquals("Roadmap", model.cap.title)
+
+        chooseInMenu("Rename")
+        compose.onNode(field).performTextReplacement(original)
+        compose.onNode(hasText("Save") and hasClickAction()).performClick()
+        awaitGone("Rename Cap")
+    }
+
+    @Test
+    fun aRefusedPasswordStaysInTheSheetWithWhatWentWrong() {
+        relay.refuses = setOf("PATCH /api/mobile/caps/cap_london/password")
+        val model = open("cap_london")
+
+        togglePassword()
+        compose
+            .onNode(hasContentDescription("Password") and hasSetTextAction())
+            .performTextInput("hunter2")
+        compose.onNode(hasText("Save") and hasClickAction()).performClick()
+
+        awaitText(refused)
+        compose.onNode(hasText("Save") and hasClickAction()).assertIsEnabled()
+        assertFalse(model.cap.isProtected)
+        assertEquals(emptyList<String>(), shownToasts.toList())
+    }
+
+    @Test
+    fun aRefusedChangeOfWhoCanOpenItIsSaidInTheShareSheet() {
+        relay.refuses = setOf("PATCH /api/mobile/caps/cap_link/sharing")
+        val model = open("cap_link")
+
+        choose("Only you and your team")
+
+        awaitText(refused)
+        assertTrue(model.cap.isPublic)
+        assertTrue(shareSheetIsOpen())
+        assertEquals(emptyList<String>(), shownToasts.toList())
+    }
+
+    @Test
+    fun aRefusedReportOrBlockStaysInItsSheetWithWhatWentWrong() {
+        relay.refuses =
+            setOf("POST /api/mobile/caps/cap_stress/report", "POST /api/mobile/user/blocks")
+        open("cap_stress")
+
+        chooseInMenu("Report Cap")
+        compose.onNode(hasText("Copyright infringement") and hasClickAction()).performClick()
+        awaitText(refused)
+        compose.onNode(hasText("Copyright infringement") and hasClickAction()).assertIsEnabled()
+        compose.onNode(hasText("Cancel") and hasClickAction()).performClick()
+        awaitGone("Why are you reporting this Cap?")
+
+        chooseInMenu("Block owner")
+        compose.onNode(hasText("Block") and hasClickAction()).performClick()
+        awaitText(refused)
+        compose.onNode(hasText("Block") and hasClickAction()).assertIsEnabled()
+        assertEquals(emptyList<String>(), shownToasts.toList())
+    }
+
+    @Test
+    fun aPasswordSavedWhileTheScreenIsRecreatedGoesBackToTheShareSheet() {
         val hold = FixtureRelay.Hold()
         relay.passwordHold = hold
         val model = open("cap_london")
@@ -328,6 +450,7 @@ class CapMenuTest {
         await { model.cap.isProtected && !model.management.savingPassword }
 
         compose.onNode(hasText(passwordFooter)).assertDoesNotExist()
+        compose.onNode(hasText("Change password")).assertIsDisplayed()
     }
 
     @Test
@@ -400,7 +523,7 @@ class CapMenuTest {
         saved().forEach { resolver.delete(ContentUris.withAppendedId(videos, it), null, null) }
 
         choose("Save to phone")
-        awaitToast("Saved to your phone")
+        awaitText("Saved to your phone")
 
         val added = saved()
         assertEquals(1, added.size)
@@ -424,7 +547,7 @@ class CapMenuTest {
         saved().forEach { resolver.delete(ContentUris.withAppendedId(pictures, it), null, null) }
 
         choose("Save to phone")
-        awaitToast("Saved to your phone")
+        awaitText("Saved to your phone")
 
         val added = saved()
         assertEquals(1, added.size)

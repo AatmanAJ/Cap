@@ -38,7 +38,6 @@ import so.cap.mobile.features.home.deleteCaps
 
 private enum class DetailDialog {
     Rename,
-    Password,
     Report,
     Block,
 }
@@ -73,20 +72,20 @@ internal fun CapMoreActions(
     // The buttons sit on the video's dark bar. What they open belongs to the page.
     CapTheme {
         if (sharing) {
-            ShareSheet(
-                model,
-                player,
-                detail,
-                session.toasts,
-                onPassword = {
-                    management.forgetPasswordSaved()
-                    dialog = DetailDialog.Password
-                },
-                onDismiss = { sharing = false },
-            )
+            ShareSheet(model, player, detail, onDismiss = { sharing = false })
         }
         if (dialog == DetailDialog.Rename && player != null) PausedMeanwhile(player)
-        dialog?.let { DetailDialogs(it, model, detail.cap) { dialog = null } }
+        val reported = stringResource(R.string.cap_reported)
+        dialog?.let {
+            DetailDialogs(
+                it,
+                model,
+                detail.cap,
+                onReported = { session.toasts.show(reported, CapIcons.Flag) },
+            ) {
+                dialog = null
+            }
+        }
     }
 }
 
@@ -202,6 +201,7 @@ private fun DetailDialogs(
     dialog: DetailDialog,
     model: CapDetailModel,
     cap: CapSummary,
+    onReported: () -> Unit,
     onDone: () -> Unit,
 ) {
     val management = model.management
@@ -209,38 +209,19 @@ private fun DetailDialogs(
         DetailDialog.Rename ->
             RenameSheet(
                 title = cap.title,
-                onSave = { management.rename(it) },
+                onSave = { management.rename(it)?.await() },
                 onDismiss = onDone,
             )
-        DetailDialog.Password -> {
-            LaunchedEffect(management.passwordSaved) {
-                if (management.passwordSaved) {
-                    management.forgetPasswordSaved()
-                    onDone()
-                }
-            }
-            PasswordSheet(
-                isProtected = cap.isProtected,
-                isSaving = management.savingPassword,
-                onSave = { management.setPassword(it) },
-                onDismiss = onDone,
-            )
-        }
         DetailDialog.Report ->
             ReportDialog(
-                onReport = {
-                    onDone()
-                    management.report(it)
-                },
+                onReport = { management.report(it).await() },
+                onReported = onReported,
                 onDismiss = onDone,
             )
         DetailDialog.Block ->
             BlockDialog(
                 ownerName = cap.ownerName,
-                onBlock = {
-                    onDone()
-                    management.blockOwner()
-                },
+                onBlock = { management.blockOwner()?.await() },
                 onDismiss = onDone,
             )
     }
