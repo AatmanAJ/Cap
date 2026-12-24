@@ -59,9 +59,38 @@ class StudioPlanTest {
         }
         val wide = StudioPlan(412.dp, 851.dp, 851.dp, StudioTraySize.READ, 1f, false, 16f / 9)
         assertTrue(wide.picture - 8.dp >= (412.dp - 32.dp) * 9 / 16 - 0.1.dp)
-        val typing = plan(360.dp, 340.dp, StudioTraySize.READ)
+        val typing =
+            StudioPlan(360.dp, 340.dp, 640.dp, StudioTraySize.READ, 1f, false, still = 592.dp)
         assertEquals(0.dp, typing.header)
         assertTrue(typing.bottom >= 64.dp + 36.dp * 3)
+    }
+
+    @Test
+    fun nothingJumpsWhileTheKeyboardRises() {
+        for (aspect in listOf(9f / 19, 1f, 16f / 9)) for ((width, height) in
+            listOf(360.dp to 592.dp, 412.dp to 851.dp, 480.dp to 1000.dp)) {
+            fun at(keyboard: Int) =
+                StudioPlan(
+                    width,
+                    height - keyboard.dp,
+                    height,
+                    StudioTraySize.READ,
+                    1f,
+                    false,
+                    aspect,
+                    still = height,
+                )
+            for (keyboard in 1..320) {
+                val before = at(keyboard - 1)
+                val after = at(keyboard)
+                val what = "$aspect $width x $height, keyboard $keyboard"
+                assertEquals(what, before.transport, after.transport)
+                assertTrue(what, before.header - after.header in 0.dp..1.5.dp)
+                assertTrue(what, before.bottom - after.bottom in (-1.5).dp..1.01.dp)
+                assertTrue(what, before.picture - after.picture in (-1).dp..2.5.dp)
+            }
+            assertEquals(at(0).header, at(60).header)
+        }
     }
 
     @Test

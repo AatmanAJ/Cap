@@ -33,8 +33,17 @@ internal class StudioPlan(
     full: Boolean,
     /** Width over height of the picture. */
     aspect: Float = 0.5f,
+    /** What [height] is without the keyboard. */
+    still: Dp = height,
 ) {
-    private val tight = height < 640.dp
+    /**
+     * Taken from the phone and not from the keyboard, so the bars stay as they are while it moves.
+     */
+    private val tight = still < 640.dp
+    private val keyboard = still - height
+    private val rest =
+        if (keyboard > 0.dp) StudioPlan(width, still, screen, tray, fontScale, full, aspect)
+        else null
     private val needed = (width - 32.dp) / aspect + 8.dp
     val beside = beside(width, height, full)
     val filmBesidePicture = beside && height < SHORT
@@ -43,9 +52,20 @@ internal class StudioPlan(
     /** The same with the picture alone on the screen, so the player's buttons don't move. */
     val transportUnderPicture = width >= WIDE && height < SHORT
     private val reading = tray == StudioTraySize.READ
-    // With the keyboard up a small phone has room for the text or for the header.
-    private val crowded = reading && !beside && height < 440.dp
-    val header = if (full || crowded) 0.dp else if (tight) 48.dp else 56.dp
+    /**
+     * With the keyboard up a small phone has room for the text or for the header, which closes in
+     * step with it.
+     */
+    private val crowded =
+        when {
+            !reading || beside -> 0f
+            keyboard > 0.dp && still >= CROWDED ->
+                ((CROWDED + CLOSING - height) / CLOSING).coerceIn(0f, 1f) *
+                    (keyboard / CLOSING).coerceAtMost(1f)
+            height < CROWDED -> 1f
+            else -> 0f
+        }
+    val header = if (full) 0.dp else (if (tight) 48.dp else 56.dp) * (1 - crowded)
     val transport = if (tight) 48.dp else 52.dp
     val row = (if (tight) 64.dp else 72.dp) * fontScale.coerceIn(1f, 1.4f)
     private val free = height - header - transport
@@ -66,7 +86,11 @@ internal class StudioPlan(
     /** What the pane beside the picture has under its film once nothing moves. */
     val underFilm = height - header - timeline
     private val bench = timeline + row
-    val bottom =
+    /** How much of the room the words get at least. */
+    private val share: Float
+        get() = (if (tight) 0.61f else 0.56f).let { it + (0.72f - it) * crowded }
+
+    val bottom: Dp =
         when {
             full -> 0.dp
             beside -> if (filmBesidePicture) 0.dp else timeline
@@ -79,9 +103,10 @@ internal class StudioPlan(
                         min(TEXT_AT_LEAST * fontScale, free * 0.55f),
                     ),
                 )
+            reading && rest != null -> max(rest.bottom - keyboard, free * share)
             reading ->
                 max(
-                    free * if (crowded) 0.72f else if (tight) 0.61f else 0.56f,
+                    free * share,
                     min(free - needed, height * 0.6f),
                 )
             else -> bench
@@ -101,6 +126,8 @@ internal class StudioPlan(
             if (beside(width, height, full)) pane(width, height) else width
 
         private val WIDE = 560.dp
+        private val CROWDED = 440.dp
+        private val CLOSING = 60.dp
         private val SHORT = 600.dp
 
         /** The film and its ruler, without a lane. */

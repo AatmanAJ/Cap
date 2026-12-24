@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.safeDrawing
@@ -160,6 +162,7 @@ fun StudioEditorScreen(
                     with(LocalDensity.current) {
                         LocalWindowInfo.current.containerSize.height.toDp()
                     }
+                val keyboard = keyboard()
                 val sizesFit = headerSizes(StudioPlan.tools(maxWidth, maxHeight, full)) != null
                 val tray =
                     when {
@@ -183,6 +186,7 @@ fun StudioEditorScreen(
                         StudioLayout.baseSize(model.project).let {
                             (it.width / it.height).toFloat()
                         },
+                        maxHeight + keyboard,
                     )
                 val ratio = StudioLayout.baseSize(model.project).let { it.width / it.height }
                 val room = Triple(tray, full, ratio)
@@ -252,6 +256,14 @@ fun StudioEditorScreen(
             }
         }
     }
+}
+
+/** How much of the window the keyboard takes that the navigation bar didn't have already. */
+@Composable
+private fun keyboard(): Dp {
+    val density = LocalDensity.current
+    val taken = WindowInsets.ime.getBottom(density) - WindowInsets.navigationBars.getBottom(density)
+    return with(density) { taken.coerceAtLeast(0).toDp() }
 }
 
 /**
