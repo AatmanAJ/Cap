@@ -18,6 +18,8 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import so.cap.kit.YuvMatrix
+import so.cap.mobile.app.MORE_READS
+import so.cap.mobile.app.isUndrawn
 
 /** Points an extractor at a video, wherever that video is. */
 typealias VideoSource = (MediaExtractor) -> Unit
@@ -80,6 +82,20 @@ private constructor(
         time: Long,
         sampler: FrameSampler,
         isEnough: (at: Long) -> Boolean = { false },
+    ): Bitmap? {
+        var frame = next(time, sampler, isEnough)
+        repeat(MORE_READS) {
+            if (frame?.isUndrawn() != true) return frame
+            stopFollowing()
+            frame = next(time, sampler, isEnough)
+        }
+        return frame
+    }
+
+    private fun next(
+        time: Long,
+        sampler: FrameSampler,
+        isEnough: (at: Long) -> Boolean,
     ): Bitmap? {
         val restarts = position == NOWHERE || time < position
         if (restarts || time > fed) {
@@ -188,9 +204,30 @@ private constructor(
 
     /**
      * The frames shown at [times], which must be ascending microseconds. A key frame no more than
-     * [tolerance] away stands in for the exact frame.
+     * [tolerance] away stands in for the exact frame. One the decoder hadn't drawn yet is read
+     * again, so it comes after the others.
      */
     fun read(
+        times: LongArray,
+        tolerance: Long,
+        sampler: FrameSampler,
+        keepGoing: () -> Boolean,
+        onFrame: (index: Int, frame: Bitmap) -> Unit,
+    ) {
+        var asked = times.indices.toList()
+        for (more in MORE_READS downTo 0) {
+            val undrawn = ArrayList<Int>()
+            val again = LongArray(asked.size) { times[asked[it]] }
+            readOnce(again, tolerance, sampler, keepGoing) { index, frame ->
+                if (more > 0 && frame.isUndrawn()) undrawn += asked[index]
+                else onFrame(asked[index], frame)
+            }
+            if (undrawn.isEmpty()) return
+            asked = undrawn
+        }
+    }
+
+    private fun readOnce(
         times: LongArray,
         tolerance: Long,
         sampler: FrameSampler,

@@ -16,6 +16,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import so.cap.mobile.CapApplication
+import so.cap.mobile.app.isUndrawn
 import so.cap.mobile.solidVideo
 
 @RunWith(AndroidJUnit4::class)
@@ -64,6 +65,31 @@ class FrameDecoderTest {
             listOf(Color.BLUE, Color.RED, Color.BLUE),
             colours.map { if (near(it, Color.BLUE)) Color.BLUE else Color.RED },
         )
+    }
+
+    /**
+     * It looks like a frame that was never drawn, so it is read again, but it is never left out.
+     */
+    @Test
+    fun aPlainGreenPictureIsStillGiven() {
+        val green = Color.rgb(0, 100, 0)
+        val app = ApplicationProvider.getApplicationContext<CapApplication>()
+        val page = solidVideo(app, "green", 360, 640, listOf(green to 1_000L, Color.BLUE to 1_000L))
+        val given = sortedMapOf<Int, Int>()
+        val followed =
+            inTime("Plain green") {
+                checkNotNull(FrameDecoder.open(page, spare = true)).use { decoder ->
+                    val times = longArrayOf(0, 300_000, 1_500_000)
+                    decoder.read(times, 0, sampler, { true }) { index, frame ->
+                        given[index] = frame[18, 32]
+                    }
+                    checkNotNull(decoder.follow(300_000, sampler))
+                }
+            }
+        page.delete()
+        assertTrue("Not the case this test is for", followed.isUndrawn())
+        assertEquals(listOf(0, 1, 2), given.keys.toList())
+        assertTrue(near(given.getValue(1), green) && near(given.getValue(2), Color.BLUE))
     }
 
     private fun followed(spare: Boolean, time: Long): Int =

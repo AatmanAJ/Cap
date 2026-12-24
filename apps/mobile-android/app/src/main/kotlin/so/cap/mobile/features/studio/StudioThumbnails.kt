@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import so.cap.mobile.app.decodedFrame
 
 /** Small frames of the recording at moments that matter, such as the middle of a zoom. */
 class StudioThumbnails(private val screen: File, scope: CoroutineScope) {
@@ -57,7 +58,9 @@ class StudioThumbnails(private val screen: File, scope: CoroutineScope) {
         .flowOn(Dispatchers.IO)
 
     private suspend fun read(micros: Long, option: Int): ImageBitmap? = reading.withLock {
-        open()?.getScaledFrameAtTime(micros, option, LONG_EDGE, LONG_EDGE)?.asImageBitmap()
+        val retriever = open() ?: return@withLock null
+        decodedFrame { retriever.getScaledFrameAtTime(micros, option, LONG_EDGE, LONG_EDGE) }
+            ?.asImageBitmap()
     }
 
     private fun open(): MediaMetadataRetriever? {

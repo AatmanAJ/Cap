@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import so.cap.kit.EditTimeline
 import so.cap.kit.StudioRecording
 import so.cap.kit.StudioTrack
+import so.cap.mobile.app.decodedFrame
 import so.cap.mobile.features.edit.CAMERA_HOLD_MILLIS
 import so.cap.mobile.features.edit.EditorPreview
 import so.cap.mobile.features.edit.PreviewPlayback
@@ -290,15 +291,15 @@ internal fun StudioRecording.cameraTime(source: Double): Double? {
 
 /** Exact frames of a video, slow and as large as they are asked for. */
 internal class SharpFrames(private val retriever: MediaMetadataRetriever, private val end: Double) {
-    fun at(time: Double, longEdge: Int): ImageBitmap? =
-        retriever
-            .getScaledFrameAtTime(
-                (time.coerceIn(0.0, end) * MICROS).roundToLong(),
-                MediaMetadataRetriever.OPTION_CLOSEST,
-                longEdge,
-                longEdge,
-            )
-            ?.asImageBitmap()
+    fun at(time: Double, longEdge: Int): ImageBitmap? = decodedFrame {
+        retriever.getScaledFrameAtTime(
+            (time.coerceIn(0.0, end) * MICROS).roundToLong(),
+            MediaMetadataRetriever.OPTION_CLOSEST,
+            longEdge,
+            longEdge,
+        )
+    }
+        ?.asImageBitmap()
 
     fun release() = retriever.release()
 
