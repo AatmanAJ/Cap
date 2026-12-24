@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import so.cap.kit.EditTimeline
@@ -53,74 +54,97 @@ class PausedFrames(
     var cameraFrame: ImageBitmap? by mutableStateOf(null)
         private set
 
-    private class Request(val source: Double, val moving: Boolean, val generation: Int)
+    private class Request(val source: Double, val generation: Int, val number: Int)
 
-    private val requests = Channel<Request>(Channel.CONFLATED)
+    private val moving = Channel<Request>(Channel.CONFLATED)
+    private val resting = Channel<Request>(Channel.CONFLATED)
     private var generation = 0
+    private var asked = 0
+    private var shown = 0
 
+    /**
+     * A sharp picture can take a second, so the ones a finger is waiting for have a queue of their
+     * own. A picture that comes after one that was asked for later is left out.
+     */
     init {
-        scope.launch {
-            val opening = async(Dispatchers.IO) { frameTimes(screen) }
-            val sharp = withContext(Dispatchers.IO) { Frames.open(screen) }
-            val times = opening.await()
-            var sharpCamera: Frames? = null
-            val quick = MovingFrames(screen, recording.screen, MOVING_LONG_EDGE)
-            val quickCamera =
-                recording.camera?.let { track ->
-                    camera?.let { MovingFrames(it, track, MOVING_CAMERA_EDGE) }
+        scope.launch { followFinger() }
+        scope.launch { sharpen() }
+    }
+
+    private suspend fun followFinger() {
+        val quick = MovingFrames(screen, recording.screen, MOVING_LONG_EDGE)
+        val quickCamera =
+            recording.camera?.let { track ->
+                camera?.let { MovingFrames(it, track, MOVING_CAMERA_EDGE) }
+            }
+        try {
+            for (request in moving) {
+                withContext(Dispatchers.IO) { quick.nearby(request.source) }
+                    ?.let { if (isNews(request)) screenStill = it }
+                withContext(Dispatchers.IO) { quick.at(request.source) }
+                    ?.let { if (isNews(request)) screenStill = it }
+                val cameraTime = cameraTime(request.source)
+                val cameraImage = cameraTime?.let {
+                    withContext(Dispatchers.IO) { quickCamera?.at(it) }
                 }
-            try {
-                for (request in requests) {
-                    val cameraTime = cameraTime(request.source)
-                    if (request.moving) {
-                        withContext(Dispatchers.IO) { quick.nearby(request.source) }
-                            ?.let { if (request.generation == generation) screenStill = it }
-                        withContext(Dispatchers.IO) { quick.at(request.source) }
-                            ?.let { if (request.generation == generation) screenStill = it }
-                        if (cameraTime == null) {
-                            cameraFrame = null
-                        } else {
-                            withContext(Dispatchers.IO) { quickCamera?.at(cameraTime) }
-                                ?.let {
-                                    if (request.generation == generation) cameraFrame = it.drawn
-                                }
-                        }
-                        continue
-                    }
-                    val screenImage =
-                        withContext(Dispatchers.IO) {
-                            val shown = times?.shownAt(request.source) ?: request.source
-                            sharp?.at(shown, longEdge)?.let { StillFrame(it, shown) }
-                        }
-                    if (screenStill == null && request.generation == generation)
-                        screenStill = screenImage
-                    val cameraImage =
-                        withContext(Dispatchers.IO) {
-                            if (sharpCamera == null) sharpCamera = camera?.let { Frames.open(it) }
-                            cameraTime?.let { sharpCamera?.at(it, longEdge)?.uploaded() }
-                        }
-                    if (request.generation != generation) continue
-                    screenStill = screenImage
-                    cameraFrame = cameraImage
-                }
-            } finally {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    sharp?.release()
-                    times?.close()
-                    sharpCamera?.release()
-                    quick.release()
-                    quickCamera?.release()
-                }
+                if (!isNews(request)) continue
+                if (cameraTime == null) cameraFrame = null
+                else if (cameraImage != null) cameraFrame = cameraImage.drawn
+                shown = request.number
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                quick.release()
+                quickCamera?.release()
             }
         }
     }
 
+    private suspend fun sharpen() {
+        val (sharp, times) =
+            coroutineScope {
+                val opening = async(Dispatchers.IO) { frameTimes(screen) }
+                withContext(Dispatchers.IO) { Frames.open(screen) } to opening.await()
+            }
+        var sharpCamera: Frames? = null
+        try {
+            for (request in resting) {
+                val screenImage =
+                    withContext(Dispatchers.IO) {
+                        val at = times?.shownAt(request.source) ?: request.source
+                        sharp?.at(at, longEdge)?.let { StillFrame(it, at) }
+                    }
+                if (screenStill == null && isNews(request)) screenStill = screenImage
+                val cameraImage =
+                    withContext(Dispatchers.IO) {
+                        if (sharpCamera == null) sharpCamera = camera?.let { Frames.open(it) }
+                        cameraTime(request.source)?.let {
+                            sharpCamera?.at(it, longEdge)?.uploaded()
+                        }
+                    }
+                if (!isNews(request)) continue
+                screenStill = screenImage
+                cameraFrame = cameraImage
+                shown = request.number
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                sharp?.release()
+                times?.close()
+                sharpCamera?.release()
+            }
+        }
+    }
+
+    private fun isNews(request: Request) =
+        request.generation == generation && request.number > shown
+
     fun show(source: Double) {
-        requests.trySend(Request(source, moving = false, generation))
+        resting.trySend(Request(source, generation, ++asked))
     }
 
     fun follow(source: Double) {
-        requests.trySend(Request(source, moving = true, generation))
+        moving.trySend(Request(source, generation, ++asked))
     }
 
     /** Nothing asked for so far is shown any more. What is on show stays until it is hidden. */
