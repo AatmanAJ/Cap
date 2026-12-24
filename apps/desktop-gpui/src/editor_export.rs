@@ -1332,6 +1332,8 @@ impl EditorWindow {
         };
         if let Some(message) = blocker {
             if let Some(ui) = self.export.as_mut() {
+                ui.phase = ExportPhase::Failed;
+                ui.output_path = None;
                 ui.error = Some(message.into());
             }
             cx.notify();
