@@ -43,6 +43,19 @@ class RemainingTimeTest {
     }
 
     @Test
+    fun workThatIsSlowToGetGoingIsNotSaidToTakeForEver() {
+        val time = RemainingTime()
+        val said = ArrayList<Double>()
+        for (second in 0..40) {
+            val done = if (second < 8) second * 0.008 else 0.064 + (second - 8) * 0.029
+            time.at(second.toDouble(), done)?.let { said += it }
+        }
+
+        assertTrue("$said", said.zipWithNext().all { (before, after) -> after < before + 2 })
+        assertEquals(20.0, said[said.size - 21], 5.0)
+    }
+
+    @Test
     fun aShortStallLateOnBarelyMovesIt() {
         val time = RemainingTime()
         var before = 0.0

@@ -57,12 +57,12 @@ data class StudioExportRequest(
 fun exportTimeLeft(resources: Resources, seconds: Long?): String =
     when {
         seconds == null -> resources.getString(R.string.export_time_unknown)
-        seconds in 1..55 -> {
+        seconds in 1..50 -> {
             val step = if (seconds <= 15) 5 else 10
             val shown = ((seconds + step - 1) / step * step).toInt()
             resources.getQuantityString(R.plurals.export_time_seconds, shown, shown)
         }
-        seconds > 0 -> timeLeft(resources, max(seconds, 60))
+        seconds > 0 -> timeLeft(resources, max(1, (seconds + 30) / 60) * 60)
         else -> timeLeft(resources, 0)
     }
 
