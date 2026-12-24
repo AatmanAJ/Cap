@@ -12,17 +12,26 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import so.cap.mobile.baselineprofile.Journeys.awaitLibrary
+import so.cap.mobile.baselineprofile.Journeys.awaitSignOut
+import so.cap.mobile.baselineprofile.Journeys.closeCap
+import so.cap.mobile.baselineprofile.Journeys.dragSheet
 import so.cap.mobile.baselineprofile.Journeys.find
 import so.cap.mobile.baselineprofile.Journeys.freshHome
+import so.cap.mobile.baselineprofile.Journeys.openFirstCap
 import so.cap.mobile.baselineprofile.Journeys.openStudioMode
 import so.cap.mobile.baselineprofile.Journeys.scrollLibrary
 import so.cap.mobile.baselineprofile.Journeys.scrollPage
 import so.cap.mobile.baselineprofile.Journeys.switchModes
+import so.cap.mobile.baselineprofile.Journeys.tapFeedback
 import so.cap.mobile.baselineprofile.Journeys.tapFirstCap
 import so.cap.mobile.baselineprofile.Journeys.tapLibrary
 import so.cap.mobile.baselineprofile.Journeys.tapResume
 import so.cap.mobile.baselineprofile.Journeys.tapSettings
 import so.cap.mobile.baselineprofile.Journeys.tapSettingsPage
+import so.cap.mobile.baselineprofile.Journeys.tapShare
+import so.cap.mobile.baselineprofile.Journeys.tapSignOut
+import so.cap.mobile.baselineprofile.Journeys.tapViewOptions
+import so.cap.mobile.baselineprofile.Journeys.turnPages
 
 @OptIn(ExperimentalMetricApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -132,6 +141,110 @@ class ScreenBenchmark {
             scrollPage()
         }
 
+    @Test
+    fun sheetOpen() =
+        answer(
+            "cap:sheet",
+            setup = {
+                freshHome()
+                awaitSignOut()
+            },
+        ) {
+            tapSignOut()
+        }
+
+    @Test
+    fun menuOpen() =
+        answer(
+            "cap:menu",
+            setup = {
+                freshHome()
+                tapLibrary()
+                awaitLibrary()
+            },
+        ) {
+            tapViewOptions()
+        }
+
+    @Test
+    fun toastShown() =
+        answer(
+            "cap:toast",
+            setup = {
+                freshHome()
+                awaitSignOut()
+            },
+        ) {
+            tapFeedback()
+        }
+
+    @Test
+    fun sheetDrag() =
+        measure(
+            listOf(FrameWorkMetric(), FrameTimingMetric()),
+            iterations = 6,
+            setup = {
+                freshHome()
+                tapLibrary()
+                awaitLibrary()
+                openFirstCap()
+                tapShare()
+                device.waitForIdle()
+            },
+        ) {
+            dragSheet("Share")
+        }
+
+    @Test
+    fun pageTurns() =
+        measure(
+            listOf(FrameWorkMetric(), FrameTimingMetric()),
+            iterations = 6,
+            setup = {
+                freshHome()
+                tapSettings()
+                device.waitForIdle()
+            },
+        ) {
+            turnPages()
+        }
+
+    @Test
+    fun capOpenAndBack() =
+        measure(
+            listOf(FrameWorkMetric(), FrameTimingMetric()),
+            iterations = 6,
+            setup = {
+                freshHome()
+                tapLibrary()
+                awaitLibrary()
+            },
+        ) {
+            repeat(2) {
+                openFirstCap()
+                closeCap()
+            }
+        }
+
+    /** The time from a tap to the first frame of what it brings, and to its last. */
+    private fun answer(
+        mark: String,
+        setup: MacrobenchmarkScope.() -> Unit,
+        body: MacrobenchmarkScope.() -> Unit,
+    ) =
+        measure(
+            listOf(
+                TapToMetric("tapToFirstFrame", mark, wholeFrame = true),
+                TapToRestMetric("tapToRest", mark),
+                FrameWorkMetric(),
+            ),
+            iterations = 10,
+            setup = setup,
+        ) {
+            body()
+            SystemClock.sleep(ANSWER_WINDOW)
+        }
+
     private fun settled(name: String, slice: String, tap: String) =
         TapToMetric(name, slice, wholeFrame = true, tap = tap)
 
@@ -155,6 +268,8 @@ class ScreenBenchmark {
 
     private companion object {
         const val TRACE_WINDOW = 3_000L
+        // Shorter than a toast stays.
+        const val ANSWER_WINDOW = 1_500L
         const val PAGE_WINDOW = 1_000L
         const val FIRST_VIDEO_FRAME = "releaseOutputBuffer"
     }

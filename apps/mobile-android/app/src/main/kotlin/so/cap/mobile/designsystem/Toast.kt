@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import so.cap.mobile.R
+import so.cap.mobile.app.ContentMark
 import so.cap.mobile.app.Toast
 import so.cap.mobile.app.ToastCenter
 
@@ -129,6 +131,7 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
 
 @Composable
 fun CapToast(toast: Toast, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    key(toast.id) { ContentMark("toast") }
     val dark = CapTheme.isDark
     val pull = remember(toast.id) { Animatable(0f) }
     val scope = rememberCoroutineScope()

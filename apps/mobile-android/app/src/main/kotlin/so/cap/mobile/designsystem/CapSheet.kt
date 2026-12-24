@@ -52,6 +52,7 @@ import androidx.core.view.WindowCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import so.cap.mobile.R
+import so.cap.mobile.app.ContentMark
 
 enum class CapSheetDetents {
     Fit,
@@ -151,6 +152,7 @@ fun CapSheet(
                 ),
         ) {
             val sheet = remember(this, state) { CapSheetScope(this, state, scope, onDismiss) }
+            ContentMark("sheet")
             Grabber()
             if (title != null || action != null) {
                 Row(

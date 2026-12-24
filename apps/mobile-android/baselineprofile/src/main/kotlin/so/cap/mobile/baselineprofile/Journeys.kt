@@ -116,6 +116,54 @@ internal object Journeys {
         }
     }
 
+    /** Settings, scrolled down to Sign out, whose question is the sheet every question uses. */
+    fun MacrobenchmarkScope.awaitSignOut() {
+        tapSettings()
+        val page = find(listOf(By.scrollable(true)))
+        page.scrollUntil(Direction.DOWN, Until.hasObject(signOut))
+        device.waitForIdle()
+    }
+
+    fun MacrobenchmarkScope.tapSignOut() = tap(listOf(signOut))
+
+    fun MacrobenchmarkScope.tapViewOptions() = tap(listOf(By.desc("View options")))
+
+    /** Copies nothing and leaves nothing behind, and its toast comes with the tap. */
+    fun MacrobenchmarkScope.tapFeedback() = tap(listOf(By.text("Send feedback")))
+
+    fun MacrobenchmarkScope.tapShare() = tap(listOf(By.desc("Share")))
+
+    /** Pulls the open sheet down and back twice without letting go, then throws it away. */
+    fun MacrobenchmarkScope.dragSheet(title: String) {
+        val bounds = find(listOf(By.text(title))).visibleBounds
+        val x = bounds.centerX()
+        val top = bounds.centerY()
+        val low = top + device.displayHeight / 5
+        device.swipe(
+            arrayOf(Point(x, top), Point(x, low), Point(x, top), Point(x, low), Point(x, top)),
+            DRAG_STEPS,
+        )
+        device.waitForIdle()
+        device.swipe(x, top, x, device.displayHeight - 1, FLING_STEPS)
+        device.waitForIdle()
+    }
+
+    /** Two settings pages, in and out again. */
+    fun MacrobenchmarkScope.turnPages() {
+        listOf(SettingsPage.Recording, SettingsPage.Notifications).forEach {
+            tapSettingsPage(it)
+            device.waitForIdle()
+            device.pressBack()
+            device.waitForIdle()
+        }
+    }
+
+    fun MacrobenchmarkScope.closeCap() {
+        device.pressBack()
+        find(listOf(By.res("library")))
+        device.waitForIdle()
+    }
+
     fun MacrobenchmarkScope.switchModes() {
         listOf(studio, screenshot, instant).forEach {
             tap(it)
@@ -176,7 +224,9 @@ internal object Journeys {
         find(library)
     }
 
+    private val signOut = By.text("Sign out")
     private const val FLING_STEPS = 8
+    private const val DRAG_STEPS = 40
     private const val MOST_BACKS = 4
     private const val BACK_TIMEOUT = 2_000L
 }

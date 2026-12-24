@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import so.cap.mobile.app.ContentMark
 
 @Composable
 fun CapMenu(
@@ -82,6 +83,7 @@ fun CapMenu(
             transition.animateFloat({ tween(FADE_MILLIS) }, label = "menuAlpha") {
                 if (it) 1f else 0f
             }
+        ContentMark("menu")
         CapRaisedTheme {
             val colors = CapTheme.colors
             val shape = RoundedCornerShape(18.dp)
