@@ -49,6 +49,25 @@ fn succeeded(action: &Action) -> Option<PrecedingAction<'_>> {
     })
 }
 
+#[tokio::test]
+async fn rules_do_not_export_what_auto_redact_could_not_scan() {
+    let project = tempfile::tempdir().unwrap();
+    let mut config = cap_project::ProjectConfiguration::default();
+    config.auto_redact.enabled = true;
+    config.write(project.path()).unwrap();
+    let Action::Export {
+        profile,
+        destination,
+    } = export_action()
+    else {
+        unreachable!()
+    };
+    let error = render(project.path(), &profile, &destination)
+        .await
+        .unwrap_err();
+    assert_eq!(error, tr::editor::redact::export_failed());
+}
+
 #[test]
 fn rules_saved_by_the_settings_page_keep_their_enabled_state() {
     let dir = tempfile::tempdir().unwrap();

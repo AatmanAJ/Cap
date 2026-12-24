@@ -1098,6 +1098,11 @@ pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, St
     if matches!(&meta.inner, RecordingMetaInner::Instant(_)) {
         return prepare_instant_output(project_path).await;
     }
+    if let Some(reason) =
+        cap_project::redaction::export_blocker(&project_path, &meta.project_config().auto_redact)
+    {
+        return Err(reason.to_string());
+    }
 
     let exporter = settings
         .prepare(
@@ -1328,6 +1333,23 @@ mod tests {
         assert_eq!(std::fs::read(&output).unwrap(), before);
         assert_eq!(std::fs::read(&exported).unwrap(), before);
         assert!(!project.path().join(".recovery.lock").exists());
+    }
+
+    #[tokio::test]
+    async fn default_export_waits_for_auto_redact() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(
+            project.path().join("recording-meta.json"),
+            r#"{"pretty_name":"Unscanned","segments":[{"display":{"path":"display.mp4","fps":30}}]}"#,
+        )
+        .unwrap();
+        let mut config = cap_project::ProjectConfiguration::default();
+        config.auto_redact.enabled = true;
+        config.write(project.path()).unwrap();
+        let error = export_project_default(project.path().to_path_buf())
+            .await
+            .unwrap_err();
+        assert!(error.starts_with("Auto redact is on"), "{error}");
     }
 
     fn playable_studio_project() -> tempfile::TempDir {

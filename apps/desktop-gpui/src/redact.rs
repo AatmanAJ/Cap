@@ -15,8 +15,13 @@ use std::{
     time::Duration,
 };
 
-use cap_project::redaction::{REDACTIONS_FILE, Redactions, ScanMode};
+use cap_project::{
+    AutoRedactConfiguration,
+    redaction::{REDACTIONS_FILE, Redactions, ScanMode, export_blocker},
+};
 use sha2::Digest;
+
+use crate::i18n::tr;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod live;
@@ -260,6 +265,30 @@ pub fn start_background(project: PathBuf) {
         return;
     };
     scan_for(project, None, true, mode);
+}
+
+/// Waits for the scan an export renders from, starting one if none runs, so
+/// an export outside the editor never leaves out what the scan would hide.
+pub async fn finish_scan(
+    project: &Path,
+    config: &AutoRedactConfiguration,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if export_blocker(project, config).is_none() {
+        return Ok(());
+    }
+    let mode = ScanMode::for_categories(&config.categories);
+    let scan = scan_for(project.to_path_buf(), None, true, mode);
+    while matches!(scan.lock().phase, JobPhase::Preparing | JobPhase::Scanning) {
+        if cancel.load(Ordering::Acquire) {
+            return Err("Export cancelled".into());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    match export_blocker(project, config) {
+        Some(_) => Err(tr::editor::redact::export_failed().into()),
+        None => Ok(()),
+    }
 }
 
 fn project_mode(
@@ -680,6 +709,45 @@ mod tests {
         assert!(Arc::ptr_eq(&job.scan, &editor_scan));
         drop(job);
         assert!(editor_scan.cancel.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn exports_wait_for_the_scan_and_fail_without_one() {
+        let config = AutoRedactConfiguration {
+            enabled: true,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        for phase in [JobPhase::Done, JobPhase::Failed("no model".into())] {
+            let dir = tempfile::tempdir().unwrap();
+            let running = test_scan(dir.path(), true);
+            let finish = async {
+                if phase == JobPhase::Done {
+                    Redactions {
+                        version: cap_project::redaction::REDACTIONS_VERSION,
+                        segments: vec![cap_project::redaction::RedactionSegment {
+                            index: 0,
+                            source_frames: 30,
+                            fps: 30.0,
+                            width: 1920,
+                            height: 1080,
+                            fingerprint: "1-2-3".into(),
+                            complete: true,
+                        }],
+                        ..Default::default()
+                    }
+                    .save(dir.path())
+                    .unwrap();
+                }
+                running.lock().phase = phase.clone();
+            };
+            let (exported, ()) = tokio::join!(finish_scan(dir.path(), &config, &cancel), finish);
+            assert_eq!(exported.is_ok(), phase == JobPhase::Done, "{exported:?}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let _running = test_scan(dir.path(), true);
+        cancel.store(true, Ordering::Release);
+        assert!(finish_scan(dir.path(), &config, &cancel).await.is_err());
     }
 
     /// Turning auto redact off in the editor stops a background scan too.
