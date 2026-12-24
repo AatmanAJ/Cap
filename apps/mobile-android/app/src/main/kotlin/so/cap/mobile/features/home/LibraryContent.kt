@@ -727,7 +727,7 @@ internal fun LibraryContent(
                         if (folder != null) R.string.library_search_folder
                         else R.string.library_search_all
                     ),
-                modifier = Modifier.toastsStandHere(),
+                modifier = if (peek.isOpen) Modifier else Modifier.toastsStandHere(),
                 onSearch = search,
                 selection = selection,
                 onCopy = {
