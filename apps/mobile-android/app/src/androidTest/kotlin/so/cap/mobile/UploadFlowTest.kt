@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.test.IdlingResource
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -41,7 +42,6 @@ import so.cap.mobile.app.MediaProbe
 import so.cap.mobile.app.SessionHolder
 import so.cap.mobile.app.UploadPhase
 import so.cap.mobile.app.UploadSource
-import so.cap.mobile.services.CapDeletionWorker
 import so.cap.mobile.services.UploadActions
 import so.cap.mobile.services.UploadWorker
 
@@ -249,6 +249,10 @@ class UploadFlowTest {
 
     private fun startAStuckUpload(): String {
         relay.storageStatus = 503
+        return startAnUpload()
+    }
+
+    private fun startAnUpload(): String {
         launch()
         val uploads = app.services.uploadCenter
         val picked = pickedPhoto()
@@ -259,21 +263,46 @@ class UploadFlowTest {
         return checkNotNull(uploads.visibleJob?.capId)
     }
 
-    private fun deletion(capId: String): WorkInfo? =
-        WorkManager.getInstance(app)
-            .getWorkInfosForUniqueWork(CapDeletionWorker.workName(capId))
-            .get()
-            .singleOrNull()
-
     @Test
     fun cancellingAnUploadDeletesItsCapInWorkThatOutlivesTheNotification() {
         val capId = startAStuckUpload()
 
         UploadActions.cancelUpload(app, capId).send()
 
-        await { deletion(capId)?.state == WorkInfo.State.SUCCEEDED }
-        assertTrue(relay.requests.toString(), "DELETE /api/mobile/caps/$capId" in relay.requests)
+        await { "DELETE /api/mobile/caps/$capId" in relay.requests }
+        await { capId !in app.services.deletions.kept }
         assertNull(app.services.pendingUploads.ofCap(capId))
+    }
+
+    @Test
+    fun aStoppedUploadGoesOnWithUndo() {
+        relay.storageHold = FixtureRelay.Hold()
+        startAnUpload()
+        val uploads = app.services.uploadCenter
+
+        compose.onNode(hasContentDescription("Stop upload")).performClick()
+        compose.onNode(hasText("Upload stopped")).assertIsDisplayed()
+        compose.onAllNodes(hasContentDescription("Stop upload")).assertCountEquals(0)
+
+        relay.storageHold = null
+        compose.onNode(hasText("Undo") and hasClickAction()).performClick()
+
+        await { uploads.visibleJob?.phase is UploadPhase.Done }
+        assertTrue(app.services.pendingUploads.records.isEmpty())
+    }
+
+    @Test
+    fun aStoppedUploadIsGivenUpOnceTheOfferHasGone() {
+        relay.storageHold = FixtureRelay.Hold()
+        val capId = startAnUpload()
+
+        compose.onNode(hasContentDescription("Stop upload")).performClick()
+        await { "Upload stopped" in shownToasts }
+        assertFalse(capId in app.services.deletions.kept)
+
+        await { "DELETE /api/mobile/caps/$capId" in relay.requests }
+        await { capId !in app.services.deletions.kept }
+        assertTrue(app.services.pendingUploads.records.isEmpty())
     }
 
     @Test
@@ -284,14 +313,11 @@ class UploadFlowTest {
         try {
             UploadActions.cancelUpload(app, capId).send()
 
-            await { deletion(capId) != null }
+            await { capId in app.services.deletions.kept }
         } finally {
             queue.setWritable(true, false)
         }
-        WorkManager.getInstance(app)
-            .cancelUniqueWork(CapDeletionWorker.workName(capId))
-            .result
-            .get()
+        app.services.deletions.remove(listOf(capId))
     }
 
     @Test

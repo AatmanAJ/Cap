@@ -645,6 +645,26 @@ class RecordingUploadTest {
     }
 
     @Test
+    fun aCapStillKnowsItsRecordingOnceAllOfItIsSent() = runTest {
+        world().use { world ->
+            val uploads = world.uploads(backgroundScope)
+            val recording = recording(hasAudio = false)
+            uploads.begin(recording)
+            write(uploads, recording.id, video(0))
+            write(uploads, recording.id, video(1))
+            uploads.awaitJob(recording.id) { it.capId != null }
+            val capId = checkNotNull(uploads.job(recording.id)?.capId)
+            assertEquals(recording.id, uploads.recordingOf(capId))
+
+            uploads.finish(recording.id, durationSeconds = 2.0)
+            uploads.awaitNoUnfinishedJobs()
+
+            assertNull(uploads.job(recording.id))
+            assertEquals(recording.id, uploads.recordingOf(capId))
+        }
+    }
+
+    @Test
     fun aRecordingThatCannotReachCapWaitsForANetwork() = runTest {
         world().use { world ->
             world.api.close()
@@ -1603,13 +1623,17 @@ class RecordingUploadTest {
             try {
                 val uploads = world.uploads(threads)
                 val recording = recording(hasAudio = true)
+                val completed =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        uploads.events.first { it is RecordingUploadEvent.Completed }
+                    }
                 uploads.begin(recording)
                 for (index in 0..40) {
                     write(uploads, recording.id, video(index))
                     write(uploads, recording.id, audio(index))
                 }
                 uploads.finish(recording.id, durationSeconds = 80.0)
-                uploads.events.first { it is RecordingUploadEvent.Completed }
+                completed.await()
                 val completion: RecordingCompletion =
                     CapJson.json.decodeFromJsonElement(world.completed.single())
                 assertEquals((1..40).toList(), completion.videoSegments.map { it.index })

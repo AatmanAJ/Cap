@@ -27,6 +27,7 @@ import okhttp3.OkHttpClient
 import so.cap.kit.CapApi
 import so.cap.kit.CapEnvironment
 import so.cap.kit.CredentialSnapshot
+import so.cap.kit.PendingDeletions
 import so.cap.kit.PendingUpload
 import so.cap.kit.PendingUploads
 import so.cap.kit.RecordingJob
@@ -41,6 +42,7 @@ import so.cap.mobile.features.permissions.RuntimeAppPermission
 import so.cap.mobile.features.permissions.granted
 import so.cap.mobile.features.screenshot.ScreenshotAhead
 import so.cap.mobile.features.studio.StudioExports
+import so.cap.mobile.services.CapDeletionQueue
 import so.cap.mobile.services.RecorderWidgetProvider
 import so.cap.mobile.services.RecordingUploadWorker
 import so.cap.mobile.services.ScreenRecordingService
@@ -100,7 +102,7 @@ class AppServices(
         mediaHttpClient(http.value, MediaRequestInterceptor(environment, api::mediaHeaders))
     }
 
-    val cache = SnapshotCache(context.cacheDir.resolve("snapshots"))
+    val cache = SnapshotCache(context.noBackupFilesDir.resolve("snapshots"))
 
     val editFiles = EditFiles(context.cacheDir)
 
@@ -111,6 +113,12 @@ class AppServices(
     private val work = lazy { WorkManager.getInstance(context) }
 
     val workManager by work
+
+    val deletions =
+        CapDeletionQueue(
+            PendingDeletions(context.noBackupFilesDir.resolve("deletions.json")),
+            workManager = { workManager },
+        )
 
     val notifications by lazy { Notifications(context) }
 
@@ -228,7 +236,6 @@ class AppServices(
                     speech = files.resolve("models"),
                     images = imageCache.directory.toFile(),
                     cache = context.cacheDir,
-                    kept = setOf(context.cacheDir.resolve("snapshots")),
                 ),
             projects = studioProjects,
             screenshots = screenshotProjects,
@@ -258,7 +265,10 @@ class AppServices(
             cache,
             images,
             userId = { vault.credentials?.userId },
-            takenHere = { notifications.art.of(it) },
+            takenHere = { capId ->
+                recordingUploads.recordingOf(capId)?.let { notifications.art.latest(it) }
+                    ?: notifications.art.of(capId)
+            },
             wanted = { RecorderWidgetProvider.capsShown(context) },
         )
 
