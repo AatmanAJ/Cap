@@ -127,7 +127,7 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
             val stands by
                 animateFloatAsState(
                     bottom,
-                    if (stand.targetState) CapMotion.snappy() else snap(),
+                    if (stand.currentState && stand.targetState) CapMotion.snappy() else snap(),
                     label = "toast floor",
                 )
             val left = maxOf(bar?.left ?: 0f, safe.getLeft(density, direction).toFloat())
