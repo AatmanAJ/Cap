@@ -27,6 +27,7 @@ internal object Journeys {
     private val library = listOf(By.res("recorder-library"), By.desc("Library"), By.text("Library"))
     private val list = listOf(By.res("library"), By.scrollable(true))
     private val firstCap = listOf(By.textStartsWith("Product update:"))
+    private val undo = listOf(By.text("Undo"))
     private val settings = listOf(By.desc("Settings"), By.descContains("ettings"))
     private val resume =
         listOf(By.res("studio-resume"), By.textStartsWith("Continue"), By.textStartsWith("Resume"))
@@ -139,6 +140,17 @@ internal object Journeys {
 
     /** Its toast, with Undo, comes with the tap. */
     fun MacrobenchmarkScope.tapDelete() = tap(listOf(delete))
+
+    /** The next round looks for the same Cap, so it is taken back before the delete is sent. */
+    fun MacrobenchmarkScope.tapUndo() {
+        find(undo).click()
+        awaitLibrary()
+    }
+
+    /** The first round has nothing to take back. */
+    fun MacrobenchmarkScope.undoLastRound() {
+        if (undo.any(device::hasObject)) tapUndo()
+    }
 
     fun MacrobenchmarkScope.tapShare() = tap(listOf(By.text("Share")))
 

@@ -24,6 +24,7 @@ import so.cap.mobile.baselineprofile.Journeys.scrollLibrary
 import so.cap.mobile.baselineprofile.Journeys.scrollPage
 import so.cap.mobile.baselineprofile.Journeys.switchModes
 import so.cap.mobile.baselineprofile.Journeys.tapDelete
+import so.cap.mobile.baselineprofile.Journeys.undoLastRound
 import so.cap.mobile.baselineprofile.Journeys.tapFirstCap
 import so.cap.mobile.baselineprofile.Journeys.tapLibrary
 import so.cap.mobile.baselineprofile.Journeys.tapResume
@@ -172,6 +173,7 @@ class ScreenBenchmark {
         answer(
             "cap:toast",
             setup = {
+                undoLastRound()
                 freshHome()
                 tapLibrary()
                 awaitLibrary()

@@ -22,6 +22,7 @@ import so.cap.mobile.baselineprofile.Journeys.returnHome
 import so.cap.mobile.baselineprofile.Journeys.scrollLibrary
 import so.cap.mobile.baselineprofile.Journeys.switchModes
 import so.cap.mobile.baselineprofile.Journeys.tapDelete
+import so.cap.mobile.baselineprofile.Journeys.tapUndo
 import so.cap.mobile.baselineprofile.Journeys.tapLibrary
 import so.cap.mobile.baselineprofile.Journeys.tapShare
 import so.cap.mobile.baselineprofile.Journeys.tapSignOut
@@ -47,7 +48,7 @@ class BaselineProfileGenerator {
             awaitLibrary()
             holdFirstCap()
             tapDelete()
-            device.waitForIdle()
+            tapUndo()
             openFirstCap()
             tapShare()
             dragShareSheet()
