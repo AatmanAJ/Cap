@@ -1000,9 +1000,9 @@ private fun seconds(resources: Resources, value: Double): String {
 }
 
 private const val WORTH_SAYING = 60L
-private const val FOOT_OUT = 100
-private const val FOOT_IN = 140
-private const val FOOT_IN_AFTER = 50
+private const val FOOT_OUT = 110
+private const val FOOT_IN = 130
+private const val FOOT_IN_AFTER = 20
 private const val ROOM_MILLIS = 80
 private const val SETTLING_FRAMES = 2
 private val KEYBOARD_NEAR = 160.dp

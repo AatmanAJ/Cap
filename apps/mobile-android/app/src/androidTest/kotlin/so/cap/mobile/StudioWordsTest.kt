@@ -212,9 +212,9 @@ class StudioWordsTest {
                 checkNotNull(page).shows(it) && words.page.tokens[it].text.startsWith("word")
             }
         }
+        assertTrue(place(token).y > foot / 2)
         compose.runOnIdle { words.select(token..token) }
         compose.onNodeWithTag("words-fix").performClick()
-        assertTrue(place(token).y > foot / 2)
 
         while (height > 220.dp) {
             compose.runOnIdle { height -= 20.dp }
