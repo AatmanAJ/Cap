@@ -50,11 +50,10 @@ fn succeeded(action: &Action) -> Option<PrecedingAction<'_>> {
 }
 
 #[tokio::test]
-async fn rules_do_not_export_what_auto_redact_could_not_scan() {
+async fn only_faces_hold_back_a_rule_export() {
     let project = tempfile::tempdir().unwrap();
     let mut config = cap_project::ProjectConfiguration::default();
     config.auto_redact.enabled = true;
-    config.write(project.path()).unwrap();
     let Action::Export {
         profile,
         destination,
@@ -62,10 +61,23 @@ async fn rules_do_not_export_what_auto_redact_could_not_scan() {
     else {
         unreachable!()
     };
-    let error = render(project.path(), &profile, &destination)
-        .await
-        .unwrap_err();
-    assert_eq!(error, tr::editor::redact::export_failed());
+    for faces in [false, true] {
+        if faces {
+            config
+                .auto_redact
+                .categories
+                .push(cap_project::RedactCategory::Face);
+        }
+        config.write(project.path()).unwrap();
+        let error = render(project.path(), &profile, &destination)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error == tr::editor::redact::export_failed(),
+            faces,
+            "{error}"
+        );
+    }
 }
 
 #[test]

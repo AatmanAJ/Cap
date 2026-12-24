@@ -17,7 +17,7 @@ use std::{
 
 use cap_project::{
     AutoRedactConfiguration,
-    redaction::{REDACTIONS_FILE, Redactions, ScanMode, export_blocker},
+    redaction::{REDACTIONS_FILE, Redactions, ScanMode, face_export_blocker},
 };
 use sha2::Digest;
 
@@ -268,13 +268,14 @@ pub fn start_background(project: PathBuf) {
 }
 
 /// Waits for the scan an export renders from, starting one if none runs, so
-/// an export outside the editor never leaves out what the scan would hide.
+/// an export outside the editor never leaves a face visible that the scan
+/// would hide.
 pub async fn finish_scan(
     project: &Path,
     config: &AutoRedactConfiguration,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    if export_blocker(project, config).is_none() {
+    if face_export_blocker(project, config).is_none() {
         return Ok(());
     }
     let mode = ScanMode::for_categories(&config.categories);
@@ -285,7 +286,7 @@ pub async fn finish_scan(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    match export_blocker(project, config) {
+    match face_export_blocker(project, config) {
         Some(_) => Err(tr::editor::redact::export_failed().into()),
         None => Ok(()),
     }
@@ -671,9 +672,13 @@ mod tests {
     }
 
     fn test_scan(project: &Path, background: bool) -> Arc<Scan> {
+        test_scan_for(project, background, ScanMode::Text)
+    }
+
+    fn test_scan_for(project: &Path, background: bool, mode: ScanMode) -> Arc<Scan> {
         let scan = Arc::new(Scan {
             project: project.to_path_buf(),
-            mode: ScanMode::Text,
+            mode,
             shared: Mutex::new(Shared {
                 phase: JobPhase::Scanning,
                 progress: 0.25,
@@ -712,19 +717,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn exports_wait_for_the_scan_and_fail_without_one() {
-        let config = AutoRedactConfiguration {
+    async fn exports_with_faces_wait_for_the_scan_and_fail_without_one() {
+        let mut config = AutoRedactConfiguration {
             enabled: true,
+            categories: vec![cap_project::RedactCategory::Face],
             ..Default::default()
         };
         let cancel = AtomicBool::new(false);
         for phase in [JobPhase::Done, JobPhase::Failed("no model".into())] {
             let dir = tempfile::tempdir().unwrap();
-            let running = test_scan(dir.path(), true);
+            let running = test_scan_for(dir.path(), true, ScanMode::Faces);
             let finish = async {
                 if phase == JobPhase::Done {
                     Redactions {
                         version: cap_project::redaction::REDACTIONS_VERSION,
+                        mode: ScanMode::Faces,
                         segments: vec![cap_project::redaction::RedactionSegment {
                             index: 0,
                             source_frames: 30,
@@ -745,9 +752,11 @@ mod tests {
             assert_eq!(exported.is_ok(), phase == JobPhase::Done, "{exported:?}");
         }
         let dir = tempfile::tempdir().unwrap();
-        let _running = test_scan(dir.path(), true);
+        let _running = test_scan_for(dir.path(), true, ScanMode::Faces);
         cancel.store(true, Ordering::Release);
         assert!(finish_scan(dir.path(), &config, &cancel).await.is_err());
+        config.categories = cap_project::RedactCategory::DEFAULTS.to_vec();
+        assert!(finish_scan(dir.path(), &config, &cancel).await.is_ok());
     }
 
     /// Turning auto redact off in the editor stops a background scan too.

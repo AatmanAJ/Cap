@@ -119,7 +119,7 @@ impl AutomationHost for CliAutomationHost {
             .ok_or("No project path available for export")?;
         let config = cap_project::ProjectConfiguration::load(project_path).unwrap_or_default();
         if let Some(reason) =
-            cap_project::redaction::export_blocker(project_path, &config.auto_redact)
+            cap_project::redaction::face_export_blocker(project_path, &config.auto_redact)
         {
             return Err(reason.to_string());
         }
@@ -670,18 +670,26 @@ mod tests {
     use cap_automation::{Action, AutomationRule, MatchMode};
 
     #[tokio::test]
-    async fn rules_do_not_export_before_auto_redact_has_scanned() {
+    async fn only_faces_hold_back_a_rule_export() {
         let project = tempfile::tempdir().unwrap();
         let mut config = cap_project::ProjectConfiguration::default();
         config.auto_redact.enabled = true;
-        config.write(project.path()).unwrap();
         let profile = serde_json::from_value(serde_json::json!({ "format": "mp4" })).unwrap();
         let ctx = TriggerContext::new().with_project_path(project.path().to_path_buf());
-        let error = CliAutomationHost
-            .export(&ctx, &profile, &ExportDestination::ProjectFolder)
-            .await
-            .unwrap_err();
-        assert!(error.starts_with("Auto redact is on"), "{error}");
+        for faces in [false, true] {
+            if faces {
+                config
+                    .auto_redact
+                    .categories
+                    .push(cap_project::RedactCategory::Face);
+            }
+            config.write(project.path()).unwrap();
+            let error = CliAutomationHost
+                .export(&ctx, &profile, &ExportDestination::ProjectFolder)
+                .await
+                .unwrap_err();
+            assert_eq!(error.starts_with("Auto redact is on"), faces, "{error}");
+        }
     }
 
     #[tokio::test]

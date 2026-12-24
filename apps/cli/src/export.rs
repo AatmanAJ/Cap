@@ -1098,9 +1098,10 @@ pub async fn export_project_default(project_path: PathBuf) -> Result<PathBuf, St
     if matches!(&meta.inner, RecordingMetaInner::Instant(_)) {
         return prepare_instant_output(project_path).await;
     }
-    if let Some(reason) =
-        cap_project::redaction::export_blocker(&project_path, &meta.project_config().auto_redact)
-    {
+    if let Some(reason) = cap_project::redaction::face_export_blocker(
+        &project_path,
+        &meta.project_config().auto_redact,
+    ) {
         return Err(reason.to_string());
     }
 
@@ -1336,7 +1337,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_export_waits_for_auto_redact() {
+    async fn only_faces_hold_back_a_default_export() {
         let project = tempfile::tempdir().unwrap();
         std::fs::write(
             project.path().join("recording-meta.json"),
@@ -1345,11 +1346,19 @@ mod tests {
         .unwrap();
         let mut config = cap_project::ProjectConfiguration::default();
         config.auto_redact.enabled = true;
-        config.write(project.path()).unwrap();
-        let error = export_project_default(project.path().to_path_buf())
-            .await
-            .unwrap_err();
-        assert!(error.starts_with("Auto redact is on"), "{error}");
+        for faces in [false, true] {
+            if faces {
+                config
+                    .auto_redact
+                    .categories
+                    .push(cap_project::RedactCategory::Face);
+            }
+            config.write(project.path()).unwrap();
+            let error = export_project_default(project.path().to_path_buf())
+                .await
+                .unwrap_err();
+            assert_eq!(error.starts_with("Auto redact is on"), faces, "{error}");
+        }
     }
 
     fn playable_studio_project() -> tempfile::TempDir {

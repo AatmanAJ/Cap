@@ -377,6 +377,18 @@ pub fn export_blocker(
     )
 }
 
+/// [`export_blocker`] for exports outside the editor, which wait only when the
+/// scan hides faces.
+pub fn face_export_blocker(
+    project_path: &Path,
+    config: &AutoRedactConfiguration,
+) -> Option<&'static str> {
+    config
+        .has_category(RedactCategory::Face)
+        .then(|| export_blocker(project_path, config))
+        .flatten()
+}
+
 const BUCKET_SECONDS: f64 = 0.5;
 
 /// Regions of the enabled categories, bucketed by source time so a frame
@@ -719,6 +731,20 @@ mod tests {
         assert!(export_blocker(dir.path(), &config).is_none());
         config.categories.push(RedactCategory::Face);
         assert!(export_blocker(dir.path(), &config).is_some());
+    }
+
+    #[test]
+    fn only_faces_hold_back_exports_outside_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = AutoRedactConfiguration {
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(face_export_blocker(dir.path(), &config).is_none());
+        config.categories.push(RedactCategory::Face);
+        assert!(face_export_blocker(dir.path(), &config).is_some());
+        config.enabled = false;
+        assert!(face_export_blocker(dir.path(), &config).is_none());
     }
 
     #[test]
