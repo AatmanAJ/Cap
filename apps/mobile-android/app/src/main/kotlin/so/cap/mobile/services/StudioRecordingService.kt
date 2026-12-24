@@ -327,7 +327,7 @@ class StudioRecordingService : Service() {
                 delay(countdown.left())
                 prepared = null
                 preparing = null
-                begin(intent, opened, countdown.start(readyNs))
+                begin(intent, opened, countdown.start(readyNs, cleared = !window.shows.value))
             } catch (failure: SegmentWriterException) {
                 preparing = null
                 fail(

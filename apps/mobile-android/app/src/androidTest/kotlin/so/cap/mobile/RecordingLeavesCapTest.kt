@@ -136,6 +136,7 @@ class RecordingLeavesCapTest {
         recordOverCap(floating = true, countdown = 3)
         startStudio()
         assertOpensOnBlue(studioFilm())
+        assertTheFirstPictureStandsForIt()
     }
 
     @Test
@@ -143,6 +144,7 @@ class RecordingLeavesCapTest {
         recordOverCap(floating = false, countdown = 3)
         startStudio()
         assertOpensOnBlue(studioFilm())
+        assertTheFirstPictureStandsForIt()
     }
 
     @Test
@@ -150,6 +152,7 @@ class RecordingLeavesCapTest {
         recordOverCap(floating = false, countdown = 0)
         startStudio()
         assertOpensOnBlue(studioFilm())
+        assertTheFirstPictureStandsForIt()
     }
 
     @Test
@@ -225,6 +228,16 @@ class RecordingLeavesCapTest {
         val film = screen.copyTo(film(), overwrite = true)
         TrackFile.finish(film)
         return film
+    }
+
+    private fun assertTheFirstPictureStandsForIt() {
+        StudioRecordingService.stop(app)
+        val saved = await {
+            StudioRecordingService.current.first { it is StudioRecordingState.Saved }
+        }
+        val project =
+            app.services.studioProjects.load((saved as StudioRecordingState.Saved).projectId)
+        assertEquals(0.0, checkNotNull(project).recording.cover, 0.0)
     }
 
     private fun film() = File(app.cacheDir, "leaves-cap-${test.methodName}.mp4")

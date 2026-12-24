@@ -87,16 +87,22 @@ internal class RecordingCountdown(private val length: Duration) {
 
     // Prepared late, or not counted down at all: recording begins now. Otherwise it begins at
     // zero, however late this code runs, because pictures and sound were already being held.
-    fun start(readyNs: Long): RecordingStart =
-        RecordingStart(if (counts) maxOf(zeroNs, readyNs) else readyNs, SCREEN_CLEARS_NS)
+    // With a countdown, and Cap known to be off the screen ([cleared]), the first picture is
+    // already clean.
+    fun start(readyNs: Long, cleared: Boolean): RecordingStart =
+        RecordingStart(
+            atNs = if (counts) maxOf(zeroNs, readyNs) else readyNs,
+            settleNs = if (counts && cleared) 0 else SCREEN_CLEARS_NS,
+        )
 
     companion object {
         private val MICROPHONE_LEAD = 700.milliseconds
         private val NOTICE_LEAD = 1_300.milliseconds
         val OVERLAY_LEAD = 600.milliseconds
         // When recording begins Cap's own page may still be changing from its countdown, or
-        // Android's question is still fading. Either takes a few frames. Until then the first clean
-        // picture stands in, stamped at zero, so no time and no sound is lost.
+        // Android's question is still fading. Either takes a few frames, and nothing says when they
+        // are over. Until then the first clean picture stands in, stamped at zero, so no time and
+        // no sound is lost.
         private const val SCREEN_CLEARS_NS = 250_000_000L
     }
 }

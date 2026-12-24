@@ -321,7 +321,7 @@ class ScreenRecordingService : Service() {
                 delay(countdown.left())
                 prepared = null
                 preparing = null
-                begin(intent, opened, countdown.start(readyNs))
+                begin(intent, opened, countdown.start(readyNs, cleared = !window.shows.value))
             } catch (_: SegmentWriterException) {
                 preparing = null
                 fail(RecordingBlocker.NO_ENCODER)
