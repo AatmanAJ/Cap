@@ -2,13 +2,15 @@ package so.cap.mobile.designsystem
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,11 +20,15 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -38,11 +44,16 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalDensity
@@ -58,8 +69,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import java.util.UUID
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import so.cap.mobile.R
 import so.cap.mobile.app.ContentMark
 import so.cap.mobile.app.Toast
@@ -89,18 +105,18 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
         }
     }
 
-    val slide = with(LocalDensity.current) { 24.dp.roundToPx() }
+    val stand = remember { MutableTransitionState(false) }
+    stand.targetState = isHere && !waitsForKeyboard(current?.id, isHere, stand.targetState)
+    val coming = rememberTransition(stand, label = "toast")
+    val alpha by coming.animateFloat({ CapMotion.fade() }) { if (it) 1f else 0f }
+    val low by
+        coming.animateFloat({
+            if (targetState) CapMotion.bouncy(ONE_PIXEL) else CapMotion.snappy(ONE_PIXEL)
+        }) {
+            if (it) 0f else 1f
+        }
     BoxWithConstraints(modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = isHere,
-            modifier = Modifier.fillMaxSize(),
-            enter =
-                slideInVertically(CapMotion.bouncy(IntOffset(1, 1))) { slide } +
-                    fadeIn(CapMotion.fade()),
-            exit =
-                slideOutVertically(CapMotion.snappy(IntOffset(1, 1))) { slide } +
-                    fadeOut(CapMotion.fade()),
-        ) {
+        if (isHere || stand.currentState) {
             val density = LocalDensity.current
             val safe = WindowInsets.safeDrawing
             val direction = LocalLayoutDirection.current
@@ -109,7 +125,12 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
             val gap = edge?.gap ?: ToastGap
             val ground = constraints.maxHeight - safe.getBottom(density).toFloat()
             val bottom = minOf(ground, bar?.top ?: ground)
-            val stands by animateFloatAsState(bottom, CapMotion.snappy(), label = "toast floor")
+            val stands by
+                animateFloatAsState(
+                    bottom,
+                    if (stand.targetState) CapMotion.snappy() else snap(),
+                    label = "toast floor",
+                )
             val left = maxOf(bar?.left ?: 0f, safe.getLeft(density, direction).toFloat())
             val right =
                 minOf(
@@ -117,19 +138,22 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
                     constraints.maxWidth - safe.getRight(density, direction).toFloat(),
                 )
             Box(
-                Modifier.layout { measurable, room ->
-                    val margin = 20.dp.toPx()
-                    val width = (right - left - margin * 2).roundToInt().coerceAtLeast(0)
-                    val placeable = measurable.measure(Constraints(maxWidth = width))
-                    layout(room.maxWidth, room.maxHeight) {
-                        placeable.place(
-                            ((left + right - placeable.width) / 2).roundToInt(),
-                            ((stands - gap.toPx()).roundToInt() - placeable.height).coerceAtLeast(
-                                safe.getTop(density)
-                            ),
-                        )
+                Modifier.graphicsLayer {
+                        this.alpha = alpha.coerceIn(UNSEEN, 1f)
+                        translationY = low * SLIDE.toPx()
                     }
-                }
+                    .layout { measurable, room ->
+                        val margin = 20.dp.toPx()
+                        val width = (right - left - margin * 2).roundToInt().coerceAtLeast(0)
+                        val placeable = measurable.measure(Constraints(maxWidth = width))
+                        layout(room.maxWidth, room.maxHeight) {
+                            placeable.place(
+                                ((left + right - placeable.width) / 2).roundToInt(),
+                                ((stands - gap.toPx()).roundToInt() - placeable.height)
+                                    .coerceAtLeast(safe.getTop(density)),
+                            )
+                        }
+                    }
             ) {
                 if (toast != null) CapToast(toast, onDismiss = { center.dismiss(toast.id) })
             }
@@ -161,6 +185,40 @@ internal fun SheetToast() {
             if (toast != null) CapToast(toast, onDismiss = { center.dismiss(toast.id) })
         }
     }
+}
+
+/**
+ * A toast that comes while the keyboard is leaving waits until it has gone, so it stands still from
+ * the start.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun waitsForKeyboard(toast: UUID?, isHere: Boolean, stands: Boolean): Boolean {
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime
+    val goal = WindowInsets.imeAnimationTarget
+    val gone = WindowInsets.navigationBars
+    fun isUp() = keyboard.getBottom(density) > gone.getBottom(density)
+    var waits by
+        remember(toast, isHere) {
+            mutableStateOf(isHere && !stands && Snapshot.withoutReadObservation { isUp() })
+        }
+    LaunchedEffect(toast, isHere) {
+        if (!waits) return@LaunchedEffect
+        untilKeyboardIsDecided(
+            isUp = ::isUp,
+            isLeaving = { goal.getBottom(density) < keyboard.getBottom(density) },
+        )
+        waits = false
+    }
+    return waits
+}
+
+/** Returns once the keyboard has gone, or soon if nothing sends it away. */
+internal suspend fun untilKeyboardIsDecided(isUp: () -> Boolean, isLeaving: () -> Boolean) {
+    withTimeoutOrNull(KEYBOARD_DECIDES) { snapshotFlow { isLeaving() || !isUp() }.first { it } }
+        ?: return
+    withTimeoutOrNull(KEYBOARD_LEAVES) { snapshotFlow(isUp).first { !it } }
 }
 
 /** Keeps what a toast said until it has left the screen. */
@@ -262,6 +320,12 @@ fun CapToast(toast: Toast, onDismiss: () -> Unit, modifier: Modifier = Modifier)
     }
 }
 
+// A screen reader passes over what has no alpha at all. This much is read out and not seen.
+private const val UNSEEN = 0.001f
+private val SLIDE = 24.dp
+private const val ONE_PIXEL = 0.015f
+private val KEYBOARD_DECIDES = 150.milliseconds
+private val KEYBOARD_LEAVES = 1.seconds
 private const val HIGHEST_BAR = 0.3f
 private val ToastNight = Color(0xFF242D3C)
 private const val FLING = 800f

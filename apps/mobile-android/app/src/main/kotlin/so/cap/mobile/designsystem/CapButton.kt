@@ -1,8 +1,8 @@
 package so.cap.mobile.designsystem
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +24,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -100,9 +99,9 @@ fun CapButton(
     val colors = CapTheme.colors
     val container =
         when {
-            style == CapButtonStyle.Plain || dimmed -> Color.Transparent
+            style == CapButtonStyle.Plain -> Color.Transparent
+            dimmed || style == CapButtonStyle.Quiet -> colors.quietFill
             style == CapButtonStyle.Primary -> colors.action
-            style == CapButtonStyle.Quiet -> colors.quietFill
             else -> colors.onCanvas
         }
     val label =
@@ -119,12 +118,11 @@ fun CapButton(
             modifier
                 .defaultMinSize(minWidth = CapTheme.touchTarget, minHeight = size.height)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .background(container, shape)
-                .switchedOff(dimmed && style != CapButtonStyle.Plain, shape),
+                .background(faded(container), shape),
         contentAlignment = Alignment.Center,
         propagateMinConstraints = false,
     ) {
-        CompositionLocalProvider(LocalContentColor provides label) {
+        CompositionLocalProvider(LocalContentColor provides faded(label)) {
             ProvideTextStyle(CapType.control) {
                 Row(
                     modifier =
@@ -157,9 +155,9 @@ fun CapIconButton(
     val colors = CapTheme.colors
     val container =
         when {
-            style == CapButtonStyle.Plain || !enabled -> Color.Transparent
+            style == CapButtonStyle.Plain -> Color.Transparent
+            !enabled || style == CapButtonStyle.Quiet -> colors.quietFill
             style == CapButtonStyle.Primary -> colors.action
-            style == CapButtonStyle.Quiet -> colors.quietFill
             else -> colors.onCanvas
         }
     val glyph =
@@ -177,11 +175,7 @@ fun CapIconButton(
         contentAlignment = Alignment.Center,
     ) {
         if (style != CapButtonStyle.Plain) {
-            Box(
-                Modifier.size(40.dp)
-                    .background(container, CircleShape)
-                    .switchedOff(!enabled, CircleShape)
-            )
+            Box(Modifier.size(40.dp).background(faded(container), CircleShape))
         }
         Icon(
             painter = painterResource(icon),
@@ -192,10 +186,10 @@ fun CapIconButton(
     }
 }
 
-// A fill means the button works. Switched off it keeps its outline and a label that can be read.
+// Only what can be typed in has a border, so a button that is off keeps its shape in a quiet fill.
 @Composable
-private fun Modifier.switchedOff(off: Boolean, shape: Shape): Modifier =
-    if (off) border(CapTheme.hairline, CapTheme.colors.hairline, shape) else this
+private fun faded(color: Color): Color =
+    animateColorAsState(color, CapMotion.fade(), label = "button colour").value
 
 @Composable
 fun CapSpinner(modifier: Modifier = Modifier, size: Dp = 20.dp) {
