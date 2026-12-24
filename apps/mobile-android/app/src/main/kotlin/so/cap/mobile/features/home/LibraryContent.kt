@@ -112,6 +112,7 @@ import so.cap.mobile.designsystem.CapSpinner
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.LocalCapEnvironment
+import so.cap.mobile.designsystem.capAboveFlights
 import so.cap.mobile.designsystem.openInBrowser
 import so.cap.mobile.designsystem.rememberCapHaptics
 import so.cap.mobile.designsystem.thumbnailBucket
@@ -750,6 +751,7 @@ internal fun LibraryContent(
         Box(
             Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .capAboveFlights()
                 .dockGround(isSolid = searching, isNarrow = maxWidth > DOCK_WIDTH + 96.dp)
                 .windowInsetsPadding(
                     dockEdge.union(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))

@@ -1,9 +1,11 @@
 package so.cap.mobile.designsystem
 
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -79,6 +82,31 @@ fun Modifier.capShared(
             boundsTransform = { _, _ -> CapMotion.smooth(Rect(1f, 1f, 1f, 1f)) },
             clipInOverlayDuringTransition = OverlayClip(shape),
         )
+    }
+}
+
+/**
+ * Keeps a bar above the pictures that fly between pages, which are drawn over everything else. It
+ * comes and goes with its page all the same.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.capAboveFlights(): Modifier {
+    val shared = LocalCapSharedScope.current ?: return this
+    val visibility = LocalCapSharedVisibility.current ?: return this
+    val alpha =
+        visibility.transition.animateFloat(
+            {
+                if (targetState == EnterExitState.Visible) CapNavMotion.comes()
+                else CapNavMotion.goes()
+            },
+            label = "bar above flights",
+        ) {
+            if (it == EnterExitState.Visible) 1f else 0f
+        }
+    return with(shared) {
+        this@capAboveFlights.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 2f)
+            .graphicsLayer { this.alpha = if (isTransitionActive) alpha.value else 1f }
     }
 }
 

@@ -108,10 +108,14 @@ object CapNavMotion {
                 appear() + scaleIn(followFinger(), OPENED_SCALE) togetherWith disappear()
             }
 
-    private fun disappear() = fadeOut(tween(AWAY_MILLIS, easing = LinearEasing))
+    private fun disappear() = fadeOut(goes())
 
-    private fun appear() =
-        fadeIn(tween(FOLLOW_MILLIS - AWAY_MILLIS, AWAY_MILLIS, easing = LinearEasing))
+    private fun appear() = fadeIn(comes())
+
+    internal fun goes(): FiniteAnimationSpec<Float> = tween(AWAY_MILLIS, easing = LinearEasing)
+
+    internal fun comes(): FiniteAnimationSpec<Float> =
+        tween(FOLLOW_MILLIS - AWAY_MILLIS, AWAY_MILLIS, easing = LinearEasing)
 
     private fun page() = CapMotion.across(IntOffset(1, 1))
 
