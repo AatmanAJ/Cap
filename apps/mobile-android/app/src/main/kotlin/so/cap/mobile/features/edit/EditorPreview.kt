@@ -1,6 +1,7 @@
 package so.cap.mobile.features.edit
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -19,6 +20,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
@@ -38,6 +40,7 @@ import so.cap.kit.EditTimeline
 import so.cap.kit.HiddenArea
 import so.cap.mobile.features.cap.FailedDecoderTracker
 import so.cap.mobile.features.studio.HidePreview
+import so.cap.mobile.features.studio.playedColours
 
 @OptIn(UnstableApi::class)
 class EditorPreview(
@@ -54,8 +57,9 @@ class EditorPreview(
             DefaultDataSource.Factory(context, OkHttpDataSource.Factory(client))
         )
 
-    private val cover = HidePreview(context)
-    private val sourceCover = HidePreview(context)
+    private val colours = lazy { playedColours(context, File(checkNotNull(Uri.parse(url).path))) }
+    private val cover = HidePreview(context) { colours.value.get() }
+    private val sourceCover = HidePreview(context) { colours.value.get() }
 
     val player: ExoPlayer = previewPlayer(context, cover, listener::previewFailed)
 
@@ -148,6 +152,7 @@ class EditorPreview(
     /** Effects only take hold when a player prepares, so both start again where they were. */
     private fun startCovering() {
         covering = true
+        colours.value
         val covers = buildList {
             add(player to cover)
             if (source.isInitialized()) add(sourcePlayer to sourceCover)

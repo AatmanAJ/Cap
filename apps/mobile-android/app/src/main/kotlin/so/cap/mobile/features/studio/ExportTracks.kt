@@ -2,11 +2,15 @@ package so.cap.mobile.features.studio
 
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.container.NalUnitUtil
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import so.cap.kit.SampleTimes
+import so.cap.media.H264
 
 /** The samples of a track, one after another. */
 internal interface Packets {
@@ -146,7 +150,7 @@ private constructor(
                 val shown = times.sorted()
                 VideoTrack(
                     file,
-                    reader.format,
+                    reader.format.withColours(),
                     SampleTimes(
                         shown.toLongArray(),
                         BooleanArray(shown.size) { shown[it] in syncs },
@@ -157,4 +161,21 @@ private constructor(
             }
         }
     }
+}
+
+/** Android only reads what a video says of its colours from its container, and not its pictures. */
+@OptIn(UnstableApi::class)
+private fun MediaFormat.withColours(): MediaFormat {
+    if (containsKey(MediaFormat.KEY_COLOR_STANDARD)) return this
+    if (getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_VIDEO_AVC) return this
+    val said = getByteBuffer("csd-0") ?: return this
+    val unit = H264.units(said.duplicate()).firstOrNull { H264.type(it) == H264.SPS } ?: return this
+    val colours = NalUnitUtil.parseSpsNalUnit(unit, 0, unit.size)
+    for ((key, value) in
+        listOf(
+            MediaFormat.KEY_COLOR_STANDARD to colours.colorSpace,
+            MediaFormat.KEY_COLOR_RANGE to colours.colorRange,
+            MediaFormat.KEY_COLOR_TRANSFER to colours.colorTransfer,
+        )) if (value > 0) setInteger(key, value)
+    return this
 }

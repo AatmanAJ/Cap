@@ -42,6 +42,34 @@ class ColourChartTest {
     }
 
     @Test
+    fun coloursReadWithTheWrongMatrixArePutRight() {
+        for (used in matrices) for (right in matrices - used) {
+            val numbers = ColourChart.colours.map { right.numbers(it) }
+            val seen = numbers.map { used.rgb(it) }
+            val fix = used.toward(right)
+
+            assertEquals(
+                used,
+                ColourChart.reader(seen) { matrix -> numbers.map { matrix.rgb(it) } },
+            )
+            assertTrue(
+                "$used to $right",
+                ColourChart.same(seen.map { fix.on(it) }, ColourChart.colours),
+            )
+        }
+    }
+
+    private fun ColourFix.on(colour: Rgb): Rgb {
+        val from = listOf(colour.red, colour.green, colour.blue)
+        val (red, green, blue) =
+            (0..2).map { row ->
+                val value = from.indices.sumOf { (columns[it * 3 + row] * from[it]).toDouble() }
+                (value + shift[row] * 255).roundToInt()
+            }
+        return Rgb(red, green, blue)
+    }
+
+    @Test
     fun aShaderGetsTheSameColours() {
         for (matrix in matrices) {
             for ((y, u, v) in

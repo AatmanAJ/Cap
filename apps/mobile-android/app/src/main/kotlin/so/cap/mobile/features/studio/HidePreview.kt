@@ -7,6 +7,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import kotlin.math.abs
+import so.cap.kit.ColourFix
 import so.cap.kit.HiddenArea
 import so.cap.kit.Hiding
 import so.cap.mobile.features.edit.ClipSpeedRenderers
@@ -18,7 +19,8 @@ import so.cap.mobile.features.edit.OwnSurfaceVideoRenderer
  * video renderer here notes which recorded moment each frame came from.
  */
 @OptIn(UnstableApi::class)
-internal class HidePreview(context: Context) : ClipSpeedRenderers(context) {
+internal class HidePreview(context: Context, colours: () -> ColourFix?) :
+    ClipSpeedRenderers(context) {
     private val shown = LongArray(REMEMBERED)
     private val recorded = LongArray(REMEMBERED)
     private var next = 0
@@ -26,15 +28,16 @@ internal class HidePreview(context: Context) : ClipSpeedRenderers(context) {
 
     @Volatile var areas: List<HiddenArea> = emptyList()
 
-    val effect = HideEffect { shownUs ->
-        val time = recordedAt(shownUs)?.let { it / 1_000_000.0 }
-        // An unknown frame gets every place an area is ever in, rather than none.
-        Hiding.covers(
-            areas,
-            time ?: Double.NEGATIVE_INFINITY,
-            time ?: Double.POSITIVE_INFINITY,
-        )
-    }
+    val effect =
+        HideEffect(colours) { shownUs ->
+            val time = recordedAt(shownUs)?.let { it / 1_000_000.0 }
+            // An unknown frame gets every place an area is ever in, rather than none.
+            Hiding.covers(
+                areas,
+                time ?: Double.NEGATIVE_INFINITY,
+                time ?: Double.POSITIVE_INFINITY,
+            )
+        }
 
     @Synchronized
     private fun remember(shownUs: Long, recordedUs: Long) {

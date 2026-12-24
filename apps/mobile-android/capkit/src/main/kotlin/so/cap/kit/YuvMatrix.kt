@@ -33,6 +33,28 @@ private constructor(
     val zero: FloatArray
         get() = floatArrayOf(offset / 255f, 128 / 255f, 128 / 255f)
 
+    /**
+     * Puts right colours that were read with this matrix although they needed [right]. What this
+     * one cut short stays short.
+     */
+    fun toward(right: YuvMatrix): ColourFix {
+        val back = inverse(columns)
+        val fixed = right.columns
+        val change =
+            FloatArray(9) { at ->
+                (0..2)
+                    .sumOf { (fixed[it * 3 + at % 3] * back[at / 3 * 3 + it]).toDouble() }
+                    .toFloat()
+            }
+        val shift =
+            FloatArray(3) { row ->
+                (0..2)
+                    .sumOf { (fixed[it * 3 + row] * (zero[it] - right.zero[it])).toDouble() }
+                    .toFloat()
+            }
+        return ColourFix(change, shift)
+    }
+
     override fun toString(): String = name
 
     companion object {
@@ -47,5 +69,29 @@ private constructor(
 
         fun of(bt601: Boolean, full: Boolean): YuvMatrix =
             if (bt601) if (full) FULL_601 else LIMITED_601 else if (full) FULL_709 else LIMITED_709
+
+        private fun inverse(m: FloatArray): FloatArray {
+            fun minor(a: Int, b: Int, c: Int, d: Int) = m[a] * m[d] - m[b] * m[c]
+            val whole =
+                m[0] * minor(4, 5, 7, 8) - m[3] * minor(1, 2, 7, 8) + m[6] * minor(1, 2, 4, 5)
+            return floatArrayOf(
+                    minor(4, 5, 7, 8),
+                    -minor(1, 2, 7, 8),
+                    minor(1, 2, 4, 5),
+                    -minor(3, 5, 6, 8),
+                    minor(0, 2, 6, 8),
+                    -minor(0, 2, 3, 5),
+                    minor(3, 4, 6, 7),
+                    -minor(0, 1, 6, 7),
+                    minor(0, 1, 3, 4),
+                )
+                .map { it / whole }
+                .toFloatArray()
+        }
     }
 }
+
+/**
+ * What to do to a colour: multiply by [columns], one each for red, green and blue, and add [shift].
+ */
+class ColourFix(val columns: FloatArray, val shift: FloatArray)

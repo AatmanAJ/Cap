@@ -1,8 +1,10 @@
 package so.cap.mobile.features.studio
 
 import android.content.Context
+import android.opengl.GLES20
 import androidx.annotation.OptIn
 import androidx.media3.common.VideoFrameProcessingException
+import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
@@ -10,6 +12,7 @@ import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import java.io.File
 import kotlin.math.roundToLong
+import so.cap.kit.ColourFix
 import so.cap.kit.ExportFrame
 import so.cap.kit.HiddenArea
 import so.cap.kit.HideCover
@@ -23,9 +26,12 @@ import so.cap.kit.onWholeFrames
  * zooming, framing and the background all happen to an already covered picture.
  */
 @OptIn(UnstableApi::class)
-internal class HideEffect(private val covers: (timeUs: Long) -> List<HideCover>) : GlEffect {
+internal class HideEffect(
+    private val colours: () -> ColourFix?,
+    private val covers: (timeUs: Long) -> List<HideCover>,
+) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram =
-        HideProgram(useHdr, covers)
+        HideProgram(useHdr, colours(), covers)
 }
 
 /**
@@ -68,10 +74,15 @@ internal fun List<HiddenArea>.onWholeFrames(screen: File): List<HiddenArea> =
     if (isEmpty()) this else FrameTimes.open(screen).use { times -> onWholeFrames(times::shownAt) }
 
 @OptIn(UnstableApi::class)
-private class HideProgram(useHdr: Boolean, private val covers: (Long) -> List<HideCover>) :
-    BaseGlShaderProgram(useHdr, 1) {
+private class HideProgram(
+    useHdr: Boolean,
+    colours: ColourFix?,
+    private val covers: (Long) -> List<HideCover>,
+) : BaseGlShaderProgram(useHdr, 1) {
+    private val fixed: FixedPicture?
     private val shader =
         try {
+            fixed = colours?.let(::FixedPicture)
             HideShader()
         } catch (failure: GlUtil.GlException) {
             throw VideoFrameProcessingException(failure)
@@ -87,7 +98,8 @@ private class HideProgram(useHdr: Boolean, private val covers: (Long) -> List<Hi
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
-            shader.draw(inputTexId, width, height, false, covers(presentationTimeUs))
+            val picture = fixed?.of(inputTexId, width, height) ?: inputTexId
+            shader.draw(picture, width, height, false, covers(presentationTimeUs))
         } catch (failure: GlUtil.GlException) {
             throw VideoFrameProcessingException(failure, presentationTimeUs)
         }
@@ -96,9 +108,81 @@ private class HideProgram(useHdr: Boolean, private val covers: (Long) -> List<Hi
     override fun release() {
         super.release()
         try {
+            fixed?.release()
             shader.release()
         } catch (failure: GlUtil.GlException) {
             throw VideoFrameProcessingException(failure)
         }
+    }
+}
+
+/** The playing picture with its colours put right, for phones that read them wrongly. */
+@OptIn(UnstableApi::class)
+private class FixedPicture(private val fix: ColourFix) {
+    private val program =
+        GlProgram(VERTEX, FRAGMENT).apply {
+            setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+            )
+        }
+    private var size = Size.UNKNOWN
+    private var texture = 0
+    private var target = 0
+
+    fun of(picture: Int, width: Int, height: Int): Int {
+        val bound = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, bound, 0)
+        if (size != Size(width, height)) {
+            delete()
+            texture = GlUtil.createTexture(width, height, false)
+            target = GlUtil.createFboForTexture(texture)
+            size = Size(width, height)
+        }
+        GlUtil.focusFramebufferUsingCurrentContext(target, width, height)
+        program.use()
+        program.setSamplerTexIdUniform("uPicture", picture, 0)
+        program.setFloatsUniform("uFix", fix.columns)
+        program.setFloatsUniform("uShift", fix.shift)
+        program.bindAttributesAndUniforms()
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GlUtil.focusFramebufferUsingCurrentContext(bound[0], width, height)
+        return texture
+    }
+
+    fun release() {
+        program.delete()
+        delete()
+    }
+
+    private fun delete() {
+        if (size == Size.UNKNOWN) return
+        GlUtil.deleteFbo(target)
+        GlUtil.deleteTexture(texture)
+    }
+
+    private companion object {
+        const val VERTEX =
+            """
+attribute vec4 aFramePosition;
+varying highp vec2 vAt;
+void main() {
+  gl_Position = aFramePosition;
+  vAt = aFramePosition.xy * 0.5 + 0.5;
+}
+"""
+
+        const val FRAGMENT =
+            """
+precision highp float;
+uniform sampler2D uPicture;
+uniform mat3 uFix;
+uniform vec3 uShift;
+varying highp vec2 vAt;
+void main() {
+  gl_FragColor = vec4(uFix * texture2D(uPicture, vAt).rgb + uShift, 1.0);
+}
+"""
     }
 }

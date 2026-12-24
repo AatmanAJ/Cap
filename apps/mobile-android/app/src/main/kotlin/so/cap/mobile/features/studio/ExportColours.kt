@@ -7,8 +7,12 @@ import android.media.MediaFormat
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Future
 import so.cap.kit.ColourChart
+import so.cap.kit.ColourFix
 import so.cap.kit.Rgb
 import so.cap.kit.StudioRect
 import so.cap.kit.YuvMatrix
@@ -45,16 +49,9 @@ internal class ColourTrial(
     fun allDrawn(track: VideoTrack, standard: Int): Reading {
         val said = track.format.yuvMatrix()
         return try {
-            chart { file ->
+            recordedAs(track) { chart ->
                 val tag = track.format.integer(MediaFormat.KEY_COLOR_STANDARD)
-                val recorder =
-                    if (tag == null) PictureFormat.Recorder.OLDER
-                    else PictureFormat.Recorder.CURRENT
-                compress(recordedFormats(track).first { it.recorder == recorder }, file) {}
-                val chart = VideoTrack.of(file)
-                val alike = TAGS.all { track.format.integer(it) == chart.format.integer(it) }
-                if (!alike) null
-                else reading(chart, encoder(chart).takeIf { tag == standard } ?: said)
+                reading(chart, encoder(chart).takeIf { tag == standard } ?: said)
             }
         } catch (error: EncoderFailed) {
             Log.i(TAG, "Can't try this phone's colours: ${error.cause?.message}")
@@ -63,6 +60,36 @@ internal class ColourTrial(
             Log.i(TAG, "Can't read a video's own numbers here: ${error.cause?.message}")
             return Reading(null)
         } ?: Reading(said)
+    }
+
+    /**
+     * What puts right the colours of [track] when the phone draws it by itself, if they are wrong.
+     */
+    fun played(track: VideoTrack): ColourFix? =
+        try {
+            recordedAs(track) { chart ->
+                val right = track.format.yuvMatrix()
+                val used = ColourChart.reader(drawn(chart, null)) { drawn(chart, it) }
+                Log.i(TAG, "Played colours are read as $used and are $right")
+                used?.takeIf { it !== right }?.toward(right)
+            }
+        } catch (error: EncoderFailed) {
+            Log.i(TAG, "Can't try this phone's colours: ${error.cause?.message}")
+            null
+        } catch (error: DecoderFailed) {
+            Log.i(TAG, "Can't read a video's own numbers here: ${error.cause?.message}")
+            null
+        }
+
+    /** Null when the chart doesn't say the same of its colours as [track]. */
+    private fun <T> recordedAs(track: VideoTrack, use: (VideoTrack) -> T?): T? = chart { file ->
+        val recorder =
+            if (track.format.integer(MediaFormat.KEY_COLOR_STANDARD) == null)
+                PictureFormat.Recorder.OLDER
+            else PictureFormat.Recorder.CURRENT
+        compress(recordedFormats(track).first { it.recorder == recorder }, file) {}
+        val chart = VideoTrack.of(file)
+        if (TAGS.all { track.format.integer(it) == chart.format.integer(it) }) use(chart) else null
     }
 
     private fun <T> chart(use: (File) -> T): T {
@@ -154,6 +181,18 @@ internal class ColourTrial(
             )
     }
 }
+
+/** [ColourTrial.played] for a [recording], worked out beside whatever is going on. */
+internal fun playedColours(context: Context, recording: File): Future<ColourFix?> =
+    CompletableFuture.supplyAsync {
+        try {
+            ExportCanvas().use {
+                ColourTrial(context, it, softwareOnly = false).played(VideoTrack.of(recording))
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
 
 /** Pictures from an encoder that says [made] only follow a recording's own if it says the same. */
 internal fun checkContinues(recorded: MediaFormat, made: MediaFormat) {

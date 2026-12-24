@@ -40,6 +40,12 @@ object ColourChart {
         return matrix.takeIf { away <= COMPRESSED }
     }
 
+    /**
+     * The matrix that gives [seen], which a phone read by itself, if [read] finds one that does.
+     */
+    fun reader(seen: List<Rgb>, read: (YuvMatrix) -> List<Rgb>): YuvMatrix? =
+        YuvMatrix.ALL.firstOrNull { same(read(it), seen) }
+
     fun same(one: List<Rgb>, other: List<Rgb>): Boolean = away(one, other) <= ROUNDED
 
     private fun away(one: List<Rgb>, other: List<Rgb>): Int =
