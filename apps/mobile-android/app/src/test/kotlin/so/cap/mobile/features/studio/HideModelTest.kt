@@ -12,12 +12,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import so.cap.kit.HideBox
 import so.cap.kit.HideFrames
+import so.cap.kit.HideLoss
 import so.cap.kit.HideStyle
 import so.cap.kit.LumaFrame
 import so.cap.kit.Rgb
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioRecording
 import so.cap.kit.StudioTrack
+import so.cap.kit.changingHidden
 
 class HideModelTest {
     private val box = HideBox(0.25, 0.5, 0.5, 0.1)
@@ -140,17 +142,20 @@ class HideModelTest {
 
     @Test
     fun aCoverCanStartAfterItWasLostOnTheWayBack() = hiding { hide ->
-        speed = 0
-        change = { frame, luma -> covered(FRAMES - 1 - frame, luma) }
         editor.seek(1.6)
         hide.hide(box)
         hide.followed()
+        val id = hide.areas.single().id
+        editor.change(
+            editor.project.changingHidden(id) { it.copy(lost = listOf(HideLoss(0.0, 1.3))) }
+        )
         editor.check(hide.doubt as HideDoubt.At)
+        assertEquals(HideDoubt.Here(id, before = true), hide.doubt)
+        hide.leaveOutLoss(id)
         val area = hide.areas.single()
-        assertEquals(HideDoubt.Here(area.id, before = true), hide.doubt)
-        hide.leaveOutLoss(area.id)
-        hide.followed()
-        assertEquals(40 / 30.0, hide.areas.single().start, 0.1)
+        assertTrue(area.startChosen)
+        assertEquals(1.3, area.start, 0.01)
+        assertEquals(DURATION, area.end, 0.0)
         assertNull(editor.firstUnchecked)
     }
 

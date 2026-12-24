@@ -81,8 +81,11 @@ object HideFollowing {
 
         fun add(frame: LumaFrame) {
             val following = tracker ?: HideTracker(frame, start).also { tracker = it }
-            val state = if (found.isEmpty()) State.FOLLOWING else following.add(frame)
+            val seen = if (found.isEmpty()) State.FOLLOWING else following.add(frame)
             val box = following.box
+            // Under the shade of a dialog it can still be read where it was.
+            val shaded = seen == State.LOST && box == place && looked()?.isInPlace(frame) == true
+            val state = if (shaded) State.CARRIED else seen
             (edges ?: HideEdges(frame, start).also { edges = it }).add(frame, box, state)
             if (state == State.FOLLOWING) {
                 clear = frame
@@ -92,6 +95,10 @@ object HideFollowing {
                 moved = 0.0
                 fading = null
                 absence = null
+                found += Sample(frame.time, box, state)
+                return
+            }
+            if (shaded) {
                 found += Sample(frame.time, box, state)
                 return
             }

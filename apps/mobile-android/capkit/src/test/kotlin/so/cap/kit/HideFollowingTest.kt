@@ -458,6 +458,30 @@ class HideFollowingTest {
         }
     }
 
+    @Test
+    fun theShadeOfADialogBesideWhatIsHiddenIsNoLoss() = runTest {
+        val dialog = 600 / STEP..900 / STEP
+        val frames = recording {
+            val shown = page.at(it, 300.0)
+            if (it < 1.0) shown
+            else
+                LumaFrame(
+                    it,
+                    shown.width,
+                    shown.height,
+                    ByteArray(shown.luma.size) { at ->
+                        val luma = shown.luma[at].toInt() and 0xFF
+                        (if (at / shown.width in dialog) 230 else luma * 2 / 5).toByte()
+                    },
+                )
+        }
+
+        val found = follow(area(0.5, 3.0, row(7, 300.0)), frames)
+
+        assertTrue(found.lost.toString(), found.lost.isEmpty())
+        found.assertHides(0.0..3.0, row(7, 300.0))
+    }
+
     /** What can still be seen of the digits of a [row] once they were swept [by] that much. */
     private fun number(row: HideBox, by: Double) =
         HideBox.of(max(0.0, 180.0 / WIDTH - by), row.y, max(0.0, 470.0 / WIDTH - by), row.bottom)

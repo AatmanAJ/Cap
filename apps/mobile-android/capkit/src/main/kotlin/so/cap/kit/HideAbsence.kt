@@ -152,6 +152,18 @@ internal class HideAbsence(
         return false
     }
 
+    /** Whether it is where it was last, whatever its light and shade. */
+    fun isInPlace(frame: LumaFrame): Boolean {
+        val pattern = patterns.first() ?: return false
+        if (frame.width != page.width || frame.height != page.height) return false
+        val small = frame.smaller()
+        val x = placeX.roundToInt()
+        val y = placeY.roundToInt()
+        return (-1..1).any { down ->
+            (-1..1).any { across -> small.closest(pattern, x + across, y + down) >= ALIKE }
+        }
+    }
+
     /** Whether the last of it can still be seen at the left or right side of [frame]. */
     fun isAtTheSide(frame: LumaFrame): Boolean {
         val pattern = patterns.first() ?: return false
