@@ -32,7 +32,7 @@ import so.cap.mobile.designsystem.CapIcons
 import so.cap.mobile.designsystem.CapMenu
 import so.cap.mobile.designsystem.CapMenuDivider
 import so.cap.mobile.designsystem.CapMenuItem
-import so.cap.mobile.designsystem.CapTheme
+import so.cap.mobile.designsystem.CapPageTheme
 import so.cap.mobile.designsystem.openInBrowser
 import so.cap.mobile.features.home.deleteCaps
 
@@ -71,7 +71,7 @@ internal fun CapMoreActions(
         dialog = it
     }
     // The buttons sit on the video's dark bar. What they open belongs to the page.
-    CapTheme {
+    CapPageTheme {
         if (sharing) {
             ShareSheet(
                 model,
@@ -152,7 +152,7 @@ private fun MoreMenu(
             onClick = { open = true },
             tint = Color.White,
         )
-        CapTheme {
+        CapPageTheme {
             CapMenu(expanded = open, onDismiss = { open = false }) {
                 if (model.isOwner) {
                     if (!detail.viewer.isScreenshot) {

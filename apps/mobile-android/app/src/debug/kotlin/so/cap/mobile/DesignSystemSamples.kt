@@ -267,24 +267,33 @@ fun FloatingSamples(toasts: ToastCenter) {
     }
     if (renaming) {
         val name = rememberTextFieldState("Product update, week 51")
-        CapSheet({ renaming = false }, title = "Rename Cap", closeLabel = "Cancel") {
+        CapSheet(
+            { renaming = false },
+            title = "Rename Cap",
+            closeLabel = "Cancel",
+            buttons = {
+                CapButton(
+                    "Save",
+                    { close() },
+                    Modifier.fillMaxWidth(),
+                    enabled = name.text.isNotBlank(),
+                )
+            },
+        ) {
             CapField(name, "Name", showsLabel = false, clearable = true, takesFocus = true)
-            CapButton(
-                "Save",
-                { close() },
-                Modifier.fillMaxWidth().padding(top = 20.dp),
-                enabled = name.text.isNotBlank(),
-            )
         }
     }
     if (sheet) {
-        CapSheet({ sheet = false }, title = "Share this Cap") {
+        CapSheet(
+            { sheet = false },
+            title = "Share this Cap",
+            buttons = { CapButton("Export video", { close() }, Modifier.fillMaxWidth()) },
+        ) {
             CapListGroup {
                 CapListRow("Copy link", icon = CapIcons.Link, onClick = { close() })
                 CapListRow("Copy link at 0:08", icon = CapIcons.Clock, onClick = { close() })
                 CapListRow("Send to an app", icon = CapIcons.Share, onClick = { close() })
             }
-            CapButton("Export video", { close() }, Modifier.fillMaxWidth().padding(top = 16.dp))
         }
     }
     if (tall) {

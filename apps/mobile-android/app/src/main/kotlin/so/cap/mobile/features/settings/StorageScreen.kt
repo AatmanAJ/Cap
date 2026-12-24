@@ -19,7 +19,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -45,7 +44,7 @@ import so.cap.mobile.designsystem.CapMenuItem
 import so.cap.mobile.designsystem.CapMotion
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
-import so.cap.mobile.designsystem.pictureEdge
+import so.cap.mobile.designsystem.pictureShape
 
 @Composable
 fun StorageScreen(
@@ -308,13 +307,13 @@ private fun KeptRows(
 private fun KeptPicture(file: File) {
     val picture by rememberPhonePicture(file, THUMBNAIL_PIXELS)
     val shape = RoundedCornerShape(10.dp)
-    Box(Modifier.size(KeptPictureSize).clip(shape).background(CapTheme.colors.quietFill)) {
+    Box(Modifier.size(KeptPictureSize).pictureShape(shape).background(CapTheme.colors.quietFill)) {
         Crossfade(picture, animationSpec = CapMotion.fade(), label = "kept-picture") {
             if (it != null)
                 Image(
                     it,
                     null,
-                    Modifier.fillMaxSize().pictureEdge(shape),
+                    Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                 )
         }

@@ -22,6 +22,7 @@ internal fun LibrarySheet(
     closeLabel: String = stringResource(R.string.action_cancel),
     working: Boolean = false,
     closeEnabled: Boolean = !working,
+    buttons: @Composable () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     CapSheet(
@@ -37,6 +38,7 @@ internal fun LibrarySheet(
                 enabled = closeEnabled,
             )
         },
+        buttons = { buttons() },
     ) {
         content()
     }

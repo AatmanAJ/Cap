@@ -640,7 +640,21 @@ private fun ProblemLine(model: EditorModel, problem: EditorModel.Problem) {
 
 @Composable
 private fun Facts(model: EditorModel, onRestore: () -> Unit, onDismiss: () -> Unit) {
-    CapSheet(onDismiss, title = stringResource(R.string.remote_edit_facts)) {
+    CapSheet(
+        onDismiss,
+        title = stringResource(R.string.remote_edit_facts),
+        buttons =
+            if (!model.state.hasEdits) null
+            else
+                ({
+                    CapButton(
+                        stringResource(R.string.editor_restore),
+                        { close(onRestore) },
+                        Modifier.fillMaxWidth(),
+                        style = CapButtonStyle.Quiet,
+                    )
+                }),
+    ) {
         Fact(
             CapIcons.Link,
             stringResource(R.string.remote_edit_fact_link),
@@ -666,14 +680,6 @@ private fun Facts(model: EditorModel, onRestore: () -> Unit, onDismiss: () -> Un
             stringResource(R.string.remote_edit_fact_original),
             stringResource(R.string.remote_edit_fact_original_body),
         )
-        if (model.state.hasEdits) {
-            CapButton(
-                stringResource(R.string.editor_restore),
-                { close(onRestore) },
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                style = CapButtonStyle.Plain,
-            )
-        }
     }
 }
 

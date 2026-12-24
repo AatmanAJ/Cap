@@ -8,7 +8,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
@@ -36,7 +35,7 @@ fun OrganizationIcon(
         }
     RemoteImage(
         request = request,
-        modifier = modifier.size(size).clip(shape).pictureEdge(shape).clearAndSetSemantics {},
+        modifier = modifier.size(size).pictureShape(shape).clearAndSetSemantics {},
     ) {
         Box(
             modifier = Modifier.background(CapTheme.colors.quietFill),

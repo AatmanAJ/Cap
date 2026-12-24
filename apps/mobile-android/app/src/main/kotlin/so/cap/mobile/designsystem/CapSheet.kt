@@ -1,7 +1,11 @@
 package so.cap.mobile.designsystem
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -9,7 +13,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
@@ -35,14 +38,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +84,11 @@ internal constructor(
     }
 }
 
+/**
+ * Every sheet and every question. [buttons] stay at the bottom while a long [content] scrolls away
+ * above them. A toast that comes while it is open is said in it, on a line of its own above the
+ * buttons. What goes wrong with what the sheet is for is said in [content] instead.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CapSheet(
@@ -92,6 +103,7 @@ fun CapSheet(
     closeLabel: String? = stringResource(R.string.action_done),
     contentPadding: PaddingValues = PaddingValues(horizontal = CapTheme.compactMargin),
     action: (@Composable CapSheetScope.() -> Unit)? = null,
+    buttons: (@Composable CapSheetScope.() -> Unit)? = null,
     content: @Composable CapSheetScope.() -> Unit,
 ) {
     val canDismiss by rememberUpdatedState(dismissible)
@@ -116,10 +128,6 @@ fun CapSheet(
         remember(state, statusBar) {
             derivedStateOf { state.top()?.let { it < statusBar / 2f } == true }
         }
-    val window = LocalWindowInfo.current
-    ToastEdge(isSheet = true) {
-        state.top()?.let { Rect(0f, it, window.containerSize.width.toFloat(), Float.MAX_VALUE) }
-    }
     CapRaisedTheme {
         val colors = CapTheme.colors
         val lightAtTop = if (underStatusBar) !colors.isDark else null
@@ -155,26 +163,27 @@ fun CapSheet(
             ContentMark("sheet")
             Grabber()
             if (title != null || action != null) {
-                Row(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .defaultMinSize(minHeight = CapTheme.touchTarget)
-                            .padding(start = CapTheme.compactMargin, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Row(Modifier.fillMaxWidth().padding(start = CapTheme.compactMargin, end = 8.dp)) {
                     Text(
                         text = title.orEmpty(),
-                        modifier = Modifier.weight(1f).semantics { heading() },
+                        modifier =
+                            Modifier.weight(1f)
+                                .alignByBaseline()
+                                .padding(vertical = 10.dp)
+                                .semantics {
+                                    heading()
+                                },
                         style = CapType.heading,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (action != null) {
-                        sheet.action()
+                        Box(Modifier.alignByBaseline()) { sheet.action() }
                     } else if (closeLabel != null) {
                         CapButton(
                             text = closeLabel,
                             onClick = { sheet.close() },
+                            modifier = Modifier.alignByBaseline(),
                             style = CapButtonStyle.Plain,
                             size = CapButtonSize.Medium,
                             enabled = dismissible,
@@ -183,23 +192,116 @@ fun CapSheet(
                 }
             }
             val scroll = rememberScrollState()
-            Column(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .then(
-                            if (scrollable) Modifier.fadingTop(scroll).verticalScroll(scroll)
-                            else Modifier
-                        )
-                        .padding(contentPadding)
-                        .padding(top = 8.dp, bottom = 20.dp)
-            ) {
-                val body = remember(this, state) { CapSheetScope(this, state, scope, onDismiss) }
-                body.content()
+            SheetBody(
+                scroll.takeIf { scrollable },
+                Modifier.weight(1f, fill = false),
+                buttons = {
+                    if (buttons != null)
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = CapTheme.compactMargin)
+                                .padding(bottom = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val row =
+                                remember(this, state) {
+                                    CapSheetScope(this, state, scope, onDismiss)
+                                }
+                            row.buttons()
+                        }
+                },
+            ) { room ->
+                Column(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .then(
+                                if (scrollable) Modifier.fadingEnds(scroll).verticalScroll(scroll)
+                                else Modifier
+                            )
+                            .then(room)
+                            .padding(contentPadding)
+                            .padding(top = 8.dp, bottom = if (buttons == null) 20.dp else 24.dp)
+                ) {
+                    val body =
+                        remember(this, state) { CapSheetScope(this, state, scope, onDismiss) }
+                    body.content()
+                }
             }
         }
     }
 }
+
+/**
+ * [content] scrolls above [buttons] that stay where they are. Where so little would be left that a
+ * field wouldn't fit, sideways with the keyboard up, they scroll along at its end instead.
+ */
+@Composable
+private fun SheetBody(
+    scroll: ScrollState?,
+    modifier: Modifier,
+    buttons: @Composable () -> Unit,
+    content: @Composable (room: Modifier) -> Unit,
+) {
+    val along = remember { mutableIntStateOf(0) }
+    val room = remember {
+        Modifier.layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height + along.intValue) { placeable.place(0, 0) }
+        }
+    }
+    Layout(
+        contents =
+            listOf(
+                { content(room) },
+                {
+                    Box(
+                        if (scroll == null) Modifier
+                        else
+                            Modifier.scrollable(
+                                scroll,
+                                Orientation.Vertical,
+                                enabled = along.intValue > 0,
+                                reverseDirection = true,
+                            )
+                    ) {
+                        buttons()
+                    }
+                },
+                { SheetToast() },
+            ),
+        modifier.clipToBounds(),
+    ) { (contents, rows, toasts), constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val row = rows.first().measure(loose)
+        val toast = toasts.firstOrNull()?.measure(loose)
+        val least = LEAST_CONTENT.roundToPx()
+        val stays = scroll == null || constraints.maxHeight - row.height >= least
+        val below = if (stays) row.height else 0
+        val said = toast?.height ?: 0
+        val makesWay = constraints.maxHeight - below - said >= least
+        along.intValue = row.height - below
+        val body =
+            contents
+                .first()
+                .measure(
+                    loose.copy(
+                        maxHeight = constraints.maxHeight - below - if (makesWay) said else 0
+                    )
+                )
+        val height = body.height + below + if (makesWay) said else 0
+        layout(constraints.maxWidth, height) {
+            body.place(0, 0)
+            row.place(
+                0,
+                if (stays) height - row.height
+                else body.height + scroll.maxValue - scroll.value - row.height,
+            )
+            toast?.place(0, height - below - toast.height)
+        }
+    }
+}
+
+private val LEAST_CONTENT = 96.dp
 
 // A restored sheet is open before it has been laid out, and has no place until then.
 @OptIn(ExperimentalMaterial3Api::class)
@@ -223,5 +325,6 @@ private fun ColumnScope.Grabber() {
             .padding(top = 8.dp, bottom = 8.dp)
             .size(width = 36.dp, height = 4.dp)
             .background(CapTheme.colors.mutedControl, CircleShape)
+            .testTag("sheet-handle")
     )
 }

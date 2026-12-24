@@ -92,6 +92,7 @@ import so.cap.mobile.designsystem.CapIcons
 import so.cap.mobile.designsystem.CapListGroup
 import so.cap.mobile.designsystem.CapListRow
 import so.cap.mobile.designsystem.CapMotion
+import so.cap.mobile.designsystem.CapPageTheme
 import so.cap.mobile.designsystem.CapSegmented
 import so.cap.mobile.designsystem.CapSheet
 import so.cap.mobile.designsystem.CapSwitchRow
@@ -174,7 +175,10 @@ internal fun PlayerOverlay(
             .collect { viewer.controlsAlpha = it }
     }
     var options by remember { mutableStateOf(false) }
-    if (options) PlaybackOptions(player, hasCaptions) { options = false }
+    if (options) {
+        val sheet = @Composable { PlaybackOptions(player, hasCaptions) { options = false } }
+        if (full) sheet() else CapPageTheme(sheet)
+    }
     if (viewer.isStrip) return
     val shows by remember { derivedStateOf { alpha > 0.01f } }
     val open = { (1f - viewer.shrunk * 4f).coerceIn(0f, 1f) }

@@ -3,11 +3,14 @@ package so.cap.mobile.designsystem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -28,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -67,12 +72,13 @@ import so.cap.mobile.app.ToastCenter
 @Composable
 fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
     val current by center.current.collectAsState()
-    val last = remember { Ref<Toast>() }
-    val toast = current ?: last.value
-    last.value = toast
-
+    val toast = latest(current)
     val floor = LocalToastFloor.current
-    SideEffect { floor?.isTaken = current != null }
+    val isHere = current != null && floor?.hasSheet != true
+    SideEffect {
+        floor?.center = center
+        floor?.isTaken = isHere
+    }
     val haptics = rememberCapHaptics()
     LaunchedEffect(current?.id) {
         val shown = current ?: return@LaunchedEffect
@@ -86,7 +92,7 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
     val slide = with(LocalDensity.current) { 24.dp.roundToPx() }
     BoxWithConstraints(modifier.fillMaxSize()) {
         AnimatedVisibility(
-            visible = current != null,
+            visible = isHere,
             modifier = Modifier.fillMaxSize(),
             enter =
                 slideInVertically(CapMotion.bouncy(IntOffset(1, 1))) { slide } +
@@ -98,7 +104,9 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
             val density = LocalDensity.current
             val safe = WindowInsets.safeDrawing
             val direction = LocalLayoutDirection.current
-            val bar = floor?.highest(limit = constraints.maxHeight * HIGHEST_BAR)
+            val edge = floor?.highest(limit = constraints.maxHeight * HIGHEST_BAR)
+            val bar = edge?.place
+            val gap = edge?.gap ?: ToastGap
             val ground = constraints.maxHeight - safe.getBottom(density).toFloat()
             val bottom = minOf(ground, bar?.top ?: ground)
             val stands by animateFloatAsState(bottom, CapMotion.snappy(), label = "toast floor")
@@ -116,7 +124,7 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
                     layout(room.maxWidth, room.maxHeight) {
                         placeable.place(
                             ((left + right - placeable.width) / 2).roundToInt(),
-                            ((stands - GAP.toPx()).roundToInt() - placeable.height).coerceAtLeast(
+                            ((stands - gap.toPx()).roundToInt() - placeable.height).coerceAtLeast(
                                 safe.getTop(density)
                             ),
                         )
@@ -127,6 +135,40 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/** The toast while its sheet is open. The sheet makes room for it, so it covers nothing there. */
+@Composable
+internal fun SheetToast() {
+    val floor = LocalToastFloor.current ?: return
+    val center = floor.center ?: return
+    val sheet = remember { Any() }
+    DisposableEffect(floor) {
+        floor.open(sheet)
+        onDispose { floor.close(sheet) }
+    }
+    val current by center.current.collectAsState()
+    val toast = latest(current)
+    AnimatedVisibility(
+        visible = current != null && floor.isTop(sheet),
+        enter = expandVertically(CapMotion.snappy(), clip = false) + fadeIn(CapMotion.fade()),
+        exit = shrinkVertically(CapMotion.snappy(), clip = false) + fadeOut(CapMotion.fade()),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = ToastGap),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (toast != null) CapToast(toast, onDismiss = { center.dismiss(toast.id) })
+        }
+    }
+}
+
+/** Keeps what a toast said until it has left the screen. */
+@Composable
+private fun latest(current: Toast?): Toast? {
+    val last = remember { Ref<Toast>() }
+    if (current != null) last.value = current
+    return last.value
 }
 
 @Composable
@@ -156,6 +198,7 @@ fun CapToast(toast: Toast, onDismiss: () -> Unit, modifier: Modifier = Modifier)
                 .widthIn(max = 520.dp)
                 .capFloatingShadow(shape)
                 .background(if (dark) ToastNight else CapColorTokens.Midnight, shape)
+                .border(CapTheme.hairline, Color.White.copy(alpha = 0.12f), shape)
                 .clickable(
                     onClickLabel = stringResource(R.string.toast_dismiss),
                     onClick = onDismiss,
@@ -219,7 +262,6 @@ fun CapToast(toast: Toast, onDismiss: () -> Unit, modifier: Modifier = Modifier)
     }
 }
 
-private val GAP = 12.dp
 private const val HIGHEST_BAR = 0.3f
 private val ToastNight = Color(0xFF242D3C)
 private const val FLING = 800f

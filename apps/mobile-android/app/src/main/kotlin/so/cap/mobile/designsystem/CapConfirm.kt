@@ -1,15 +1,11 @@
 package so.cap.mobile.designsystem
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import so.cap.mobile.R
 
 /**
@@ -55,17 +51,21 @@ private fun Question(
     modifier: Modifier,
     act: (@Composable CapSheetScope.() -> Unit)? = null,
 ) {
-    CapSheet(onDismiss, modifier, title = title, closeLabel = null) {
-        val sheet = this
-        Text(body, color = CapTheme.colors.onCanvasSecondary, style = CapType.bodyText)
-        Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (act != null) sheet.act()
+    CapSheet(
+        onDismiss,
+        modifier,
+        title = title,
+        closeLabel = null,
+        buttons = {
+            act?.invoke(this)
             CapButton(
                 leave,
-                { sheet.close() },
+                { close() },
                 Modifier.fillMaxWidth().testTag("confirm-leave"),
                 style = CapButtonStyle.Quiet,
             )
-        }
+        },
+    ) {
+        Text(body, color = CapTheme.colors.onCanvasSecondary, style = CapType.bodyText)
     }
 }

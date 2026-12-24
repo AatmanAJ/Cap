@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Shape
@@ -77,7 +78,14 @@ fun Modifier.capCardBackground(): Modifier =
 
 @Composable
 fun CapTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CapColorTheme(if (darkTheme) DarkCapColors else LightCapColors, content)
+    val colors = if (darkTheme) DarkCapColors else LightCapColors
+    CompositionLocalProvider(LocalPageColors provides colors) { CapColorTheme(colors, content) }
+}
+
+/** The page's own colours, for what a control on a dark picture opens over the page. */
+@Composable
+fun CapPageTheme(content: @Composable () -> Unit) {
+    CapColorTheme(LocalPageColors.current, content)
 }
 
 @Composable
@@ -113,3 +121,5 @@ private fun CapColorTheme(colors: CapColors, content: @Composable () -> Unit) {
         }
     }
 }
+
+private val LocalPageColors = staticCompositionLocalOf { LightCapColors }

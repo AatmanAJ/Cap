@@ -3,7 +3,6 @@ package so.cap.mobile.features.sharein
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -29,7 +28,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -56,6 +54,7 @@ import so.cap.mobile.designsystem.CapSheetScope
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.clearOfCursor
+import so.cap.mobile.designsystem.pictureShape
 import so.cap.mobile.designsystem.rememberCapHaptics
 
 @Composable
@@ -76,6 +75,7 @@ internal fun ShareInSheet(
             ),
         closeLabel = null,
         dismissible = !sending,
+        buttons = if (choosing) null else ({ Buttons(model, sending, onOpenCap) }),
     ) {
         val haptics = rememberCapHaptics()
         LaunchedEffect(model.status) {
@@ -84,15 +84,32 @@ internal fun ShareInSheet(
             close { onSent(sent.count) }
         }
         when (model.status) {
-            ShareInStatus.SignedOut ->
-                Message(R.string.share_in_signed_out, R.string.share_in_open_cap) {
-                    close(onOpenCap)
-                }
-            ShareInStatus.Unreadable ->
-                Message(R.string.share_in_unreadable, R.string.action_done) { close() }
+            ShareInStatus.SignedOut -> Message(R.string.share_in_signed_out)
+            ShareInStatus.Unreadable -> Message(R.string.share_in_unreadable)
             else ->
                 if (choosing) Folders(model) { choosing = false }
                 else Form(model, sending) { choosing = true }
+        }
+    }
+}
+
+@Composable
+private fun CapSheetScope.Buttons(model: ShareInModel, sending: Boolean, onOpenCap: () -> Unit) {
+    val wide = Modifier.fillMaxWidth()
+    when (model.status) {
+        ShareInStatus.SignedOut ->
+            CapButton(stringResource(R.string.share_in_open_cap), { close(onOpenCap) }, wide)
+        ShareInStatus.Unreadable ->
+            CapButton(stringResource(R.string.action_done), { close() }, wide)
+        else -> {
+            val count = model.items.size
+            CapButton(
+                if (count == 1) stringResource(R.string.share_in_upload)
+                else pluralStringResource(R.plurals.share_in_upload_many, count, count),
+                model::send,
+                wide,
+                loading = sending,
+            )
         }
     }
 }
@@ -137,14 +154,6 @@ private fun Form(model: ShareInModel, sending: Boolean, onChooseFolder: () -> Un
                 color = CapTheme.colors.warning,
             )
         }
-        val count = model.items.size
-        CapButton(
-            if (single != null) stringResource(R.string.share_in_upload)
-            else pluralStringResource(R.plurals.share_in_upload_many, count, count),
-            model::send,
-            Modifier.fillMaxWidth(),
-            loading = sending,
-        )
     }
 }
 
@@ -154,7 +163,7 @@ private fun Preview(item: SharedItem) {
     Box(
         Modifier.height(PREVIEW_HEIGHT)
             .aspectRatio((picture.width.toFloat() / picture.height).coerceIn(NARROWEST, WIDEST))
-            .clip(PREVIEW_SHAPE)
+            .pictureShape(PREVIEW_SHAPE)
             .background(CapTheme.colors.panel)
     ) {
         Image(
@@ -164,18 +173,8 @@ private fun Preview(item: SharedItem) {
             alignment = Alignment.TopCenter,
             contentScale = ContentScale.Crop,
         )
-        PreviewEdge()
         item.duration?.let { Length(it) }
     }
-}
-
-// A picture of a white page would run into the white sheet.
-@Composable
-private fun BoxScope.PreviewEdge() {
-    Box(
-        Modifier.matchParentSize()
-            .border(1.dp, CapTheme.colors.onCanvas.copy(alpha = 0.1f), PREVIEW_SHAPE)
-    )
 }
 
 @Composable
@@ -206,7 +205,7 @@ private fun Previews(items: List<SharedItem>) {
             Box(
                 Modifier.weight(1f)
                     .height(96.dp)
-                    .clip(PREVIEW_SHAPE)
+                    .pictureShape(PREVIEW_SHAPE)
                     .background(CapTheme.colors.panel),
                 contentAlignment = Alignment.Center,
             ) {
@@ -218,7 +217,6 @@ private fun Previews(items: List<SharedItem>) {
                         contentScale = ContentScale.Crop,
                     )
                 }
-                PreviewEdge()
                 val hidden = items.size - SHOWN
                 if (index != shown.lastIndex || hidden <= 0) item.duration?.let { Length(it) }
                 if (index == shown.lastIndex && hidden > 0) {
@@ -301,15 +299,12 @@ private fun Folders(model: ShareInModel, onDone: () -> Unit) {
 }
 
 @Composable
-private fun CapSheetScope.Message(message: Int, action: Int, onAction: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Text(
-            stringResource(message),
-            style = CapType.bodyText,
-            color = CapTheme.colors.onCanvasSecondary,
-        )
-        CapButton(stringResource(action), onAction, Modifier.fillMaxWidth())
-    }
+private fun Message(message: Int) {
+    Text(
+        stringResource(message),
+        style = CapType.bodyText,
+        color = CapTheme.colors.onCanvasSecondary,
+    )
 }
 
 private const val SHOWN = 4

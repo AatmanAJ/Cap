@@ -38,30 +38,50 @@ internal fun Modifier.fadingSides(scroll: ScrollState): Modifier = graphicsLayer
         }
     }
 
-/** Text that scrolls up under a heading or a handle fades before it instead of being cut there. */
-internal fun Modifier.fadingTop(scroll: ScrollState): Modifier = fadingTop { scroll.value }
+/**
+ * What scrolls under a heading or behind buttons fades before it gets there, and is gone while it
+ * would still touch.
+ */
+internal fun Modifier.fadingEnds(scroll: ScrollState): Modifier =
+    fadingEnds(
+        { scroll.value },
+        { if (scroll.maxValue == Int.MAX_VALUE) 0 else scroll.maxValue - scroll.value },
+    )
 
-internal fun Modifier.fadingTop(list: LazyListState): Modifier = fadingTop {
-    if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
-}
+internal fun Modifier.fadingEnds(list: LazyListState): Modifier =
+    fadingEnds(
+        {
+            if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
+        },
+        { if (list.canScrollForward) Int.MAX_VALUE else 0 },
+    )
 
-private fun Modifier.fadingTop(passed: () -> Int): Modifier = graphicsLayer {
+private fun Modifier.fadingEnds(above: () -> Int, below: () -> Int): Modifier = graphicsLayer {
     compositingStrategy =
-        if (passed() > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        if (above() > 0 || below() > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto
 }
     .drawWithContent {
         drawContent()
         val reach = 24.dp.toPx()
-        val gone = (passed() / reach).coerceIn(0f, 1f)
-        if (gone > 0f) {
+        fun fade(hidden: Int, from: Float, to: Float) {
+            val gone = (hidden / reach).coerceIn(0f, 1f)
+            if (gone == 0f) return
+            val edge = Color.Black.copy(alpha = 1f - gone)
             drawRect(
                 Brush.verticalGradient(
-                    listOf(Color.Black.copy(alpha = 1f - gone), Color.Black),
-                    0f,
-                    reach,
+                    0f to edge,
+                    CLEAR to edge,
+                    1f to Color.Black,
+                    startY = from,
+                    endY = to,
                 ),
+                topLeft = Offset(0f, minOf(from, to)),
                 size = Size(size.width, reach),
                 blendMode = BlendMode.DstIn,
             )
         }
+        fade(above(), 0f, reach)
+        fade(below(), size.height, size.height - reach)
     }
+
+private const val CLEAR = 0.3f

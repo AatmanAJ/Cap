@@ -3,7 +3,6 @@ package so.cap.mobile.features.home
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -21,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -53,6 +51,7 @@ import so.cap.mobile.designsystem.LocalCapEnvironment
 import so.cap.mobile.designsystem.RemoteImage
 import so.cap.mobile.designsystem.RemoteImageRequest
 import so.cap.mobile.designsystem.monospacedDigit
+import so.cap.mobile.designsystem.pictureShape
 
 @Immutable
 internal data class CapProgress(val fraction: Float?, val failed: Boolean = false) {
@@ -99,7 +98,7 @@ internal fun CapPicture(
         }
     var isMissing by remember(request) { mutableStateOf(request == null) }
     val isBlank = isMissing && ownFrame == null
-    Box(modifier.clip(PictureShape)) {
+    Box(modifier.pictureShape(PictureShape)) {
         RemoteImage(
             request,
             Modifier.fillMaxSize().pictureProgress(progress.takeUnless { isBlank }),
@@ -111,15 +110,9 @@ internal fun CapPicture(
                 Image(ownFrame, contentDescription = null, contentScale = ContentScale.Crop)
             }
         }
-        Box(Modifier.matchParentSize().border(1.dp, pictureEdge(), PictureShape))
         if (showsLabels) PictureLabels(cap, progress, labels.align(Alignment.BottomEnd))
     }
 }
-
-// Many recordings are a white page, which has no edge of its own on the white canvas.
-@Composable
-internal fun pictureEdge() =
-    if (CapTheme.isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f)
 
 internal val PictureShape = RoundedCornerShape(CapTheme.thumbnailRadius)
 

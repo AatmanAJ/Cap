@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -37,16 +38,21 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
@@ -61,9 +67,12 @@ import org.junit.Rule
 import org.junit.Test
 import so.cap.mobile.app.Toast
 import so.cap.mobile.app.ToastCenter
+import so.cap.mobile.designsystem.CapButton
 import so.cap.mobile.designsystem.CapColorSwatch
 import so.cap.mobile.designsystem.CapConfirm
 import so.cap.mobile.designsystem.CapIcons
+import so.cap.mobile.designsystem.CapMediaTheme
+import so.cap.mobile.designsystem.CapPageTheme
 import so.cap.mobile.designsystem.CapScopeSegmentedControl
 import so.cap.mobile.designsystem.CapSheet
 import so.cap.mobile.designsystem.CapSlider
@@ -405,6 +414,133 @@ class DesignSystemReviewTest {
         undo.performClick()
         compose.runOnIdle { assertTrue(undone) }
         scope.cancel()
+    }
+
+    @Test
+    fun aToastIsSaidInTheOpenSheetAndCoversNothingThere() {
+        val scope = CoroutineScope(Dispatchers.Main)
+        val toasts = ToastCenter(scope)
+        val floor = ToastFloor()
+        var open by mutableStateOf(true)
+        var undone = 0
+        compose.setContent {
+            CapTheme {
+                CompositionLocalProvider(LocalToastFloor provides floor) {
+                    ToastHost(toasts)
+                    if (open)
+                        CapSheet(
+                            { open = false },
+                            title = "Rename",
+                            buttons = { CapButton("Save", {}, Modifier.fillMaxWidth()) },
+                        ) {
+                            Text("What it says", Modifier.testTag("said"))
+                        }
+                }
+            }
+        }
+        val show = {
+            compose.runOnUiThread {
+                toasts.show(
+                    "Cap deleted",
+                    CapIcons.Delete,
+                    action = Toast.Action("Undo") { undone++ },
+                )
+            }
+        }
+        show()
+
+        val inSheet = hasAnyAncestor(isDialog())
+        val undo = compose.onNode(hasText("Undo") and inSheet)
+        val toast = undo.getUnclippedBoundsInRoot()
+        assertTrue(toast.bottom < compose.onNodeWithText("Save").getUnclippedBoundsInRoot().top)
+        assertTrue(toast.top > compose.onNodeWithTag("said").getUnclippedBoundsInRoot().bottom)
+        undo.performClick()
+        compose.runOnIdle { assertEquals(1, undone) }
+
+        show()
+        compose.runOnUiThread { open = false }
+        compose.onNode(hasText("Undo") and inSheet).assertDoesNotExist()
+        compose.onNodeWithText("Undo").performClick()
+        compose.runOnIdle { assertEquals(2, undone) }
+        scope.cancel()
+    }
+
+    @Test
+    fun theButtonsOfALongSheetStayAndItsLastLineCanStillBeReached() {
+        compose.setContent {
+            CapTheme {
+                CapSheet(
+                    {},
+                    title = "A long one",
+                    buttons = { CapButton("Go on", {}, Modifier.fillMaxWidth()) },
+                ) {
+                    repeat(60) { Text("Line $it") }
+                }
+            }
+        }
+        val button = compose.onNodeWithText("Go on").assertIsDisplayed()
+        val before = button.getUnclippedBoundsInRoot()
+        val last = compose.onNodeWithText("Line 59").performScrollTo().assertIsDisplayed()
+        assertEquals(before.top, button.getUnclippedBoundsInRoot().top)
+        assertTrue(last.getUnclippedBoundsInRoot().bottom <= before.top + 0.5.dp)
+    }
+
+    @Test
+    fun withNoRoomForAFieldTheButtonsScrollAlong() {
+        compose.setContent {
+            CapTheme {
+                CompositionLocalProvider(LocalDensity provides Density(8f, 2f)) {
+                    CapSheet({}, title = "Name", buttons = { CapButton("Save", {}) }) {
+                        Spacer(Modifier.fillMaxWidth().height(400.dp).testTag("content"))
+                    }
+                }
+            }
+        }
+        val content = compose.onNodeWithTag("content")
+        val save = compose.onNodeWithText("Save")
+        assertTrue(save.getUnclippedBoundsInRoot().top > content.getUnclippedBoundsInRoot().bottom)
+        content.performTouchInput { swipeUp(durationMillis = 300) }
+        save.assertIsDisplayed()
+        assertTrue(save.getUnclippedBoundsInRoot().top > content.getUnclippedBoundsInRoot().bottom)
+    }
+
+    @Test
+    fun aHeadingStartsAtTheSameHeightWhateverIsBesideItOrBelow() {
+        var title by mutableStateOf("Share")
+        var leave by mutableStateOf<String?>("Cancel")
+        compose.setContent {
+            CapTheme { CapSheet({}, title = title, closeLabel = leave) { Text("Said") } }
+        }
+        val handle = compose.onNodeWithTag("sheet-handle")
+        val below = { text: String ->
+            compose.onNodeWithText(text).getUnclippedBoundsInRoot().top -
+                handle.getUnclippedBoundsInRoot().bottom
+        }
+        val short = below("Share")
+        val beside = below("Cancel")
+        title = "Delete the whole recording and everything that people have said about it?"
+        assertEquals(short.value, below(title).value, 0.5f)
+        assertEquals(beside.value, below("Cancel").value, 0.5f)
+        leave = null
+        assertEquals(short.value, below(title).value, 0.5f)
+    }
+
+    @Test
+    fun whatAPictureOpensOverThePageHasThePagesColours() {
+        val seen = mutableListOf<Color>()
+        compose.setContent {
+            CapTheme(darkTheme = false) {
+                seen += CapTheme.colors.canvas
+                CapMediaTheme {
+                    seen += CapTheme.colors.canvas
+                    CapPageTheme { seen += CapTheme.colors.canvas }
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(seen[0], seen[2])
+            assertTrue(seen[0] != seen[1])
+        }
     }
 }
 

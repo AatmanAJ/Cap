@@ -220,7 +220,9 @@ fun StudioEditorScreen(
                             model,
                             full,
                             { full = !full },
-                            Modifier.toastsStandHere().fillMaxWidth().height(plan.transport),
+                            (if (plan.beside) Modifier else Modifier.toastsStandHere())
+                                .fillMaxWidth()
+                                .height(plan.transport),
                             enabled = !exporting,
                         )
                         when {
@@ -230,7 +232,15 @@ fun StudioEditorScreen(
                         }
                     }
                     if (plan.beside) {
-                        Column(Modifier.width(plan.pane).fillMaxHeight()) {
+                        Column(
+                            Modifier.toastsStandHere(
+                                    inside = true,
+                                    // Level with the player's buttons on the other side.
+                                    gap = (plan.transport - CapTheme.touchTarget) / 2,
+                                )
+                                .width(plan.pane)
+                                .fillMaxHeight()
+                        ) {
                             Header(model, export, leave, onExport, Modifier.height(plan.header))
                             if (plan.filmBesidePicture) SideFilm(plan.timeline, slots.timeline)
                             val settled = if (plan.filmBesidePicture) plan.underFilm else 0.dp

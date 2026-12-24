@@ -37,7 +37,7 @@ import so.cap.mobile.designsystem.CapMenuItem
 import so.cap.mobile.designsystem.CapMotion
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
-import so.cap.mobile.designsystem.pictureEdge
+import so.cap.mobile.designsystem.pictureShape
 
 @Composable
 internal fun SettingsPhoto(
@@ -82,7 +82,7 @@ internal fun SettingsPhoto(
                         Image(
                             local,
                             null,
-                            Modifier.matchParentSize().clip(shape).pictureEdge(shape),
+                            Modifier.matchParentSize().pictureShape(shape),
                         )
                     }
                 }

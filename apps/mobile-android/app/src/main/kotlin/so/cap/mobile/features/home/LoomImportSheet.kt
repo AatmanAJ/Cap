@@ -3,7 +3,6 @@ package so.cap.mobile.features.home
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -20,7 +19,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import java.net.URI
 import java.net.URISyntaxException
 import kotlinx.coroutines.launch
@@ -92,6 +90,27 @@ fun LoomImportSheet(uploads: UploadCenter, onImported: (CapId) -> Unit, onCancel
         title = stringResource(R.string.add_import_loom),
         onDismiss = onCancel,
         working = isImporting,
+        buttons = {
+            CapButton(
+                if (error != null && url != null) stringResource(R.string.home_try_again)
+                else stringResource(R.string.loom_import),
+                start,
+                Modifier.fillMaxWidth(),
+                enabled = url != null,
+                loading = isImporting,
+            )
+            CapButton(
+                stringResource(R.string.link_paste),
+                {
+                    val pasted = pastedText(context)
+                    if (pasted == null) error = enterALink
+                    else link.setTextAndPlaceCursorAtEnd(pasted)
+                },
+                Modifier.fillMaxWidth(),
+                style = CapButtonStyle.Quiet,
+                enabled = !isImporting,
+            )
+        },
     ) {
         LibraryField(
             state = link,
@@ -108,26 +127,6 @@ fun LoomImportSheet(uploads: UploadCenter, onImported: (CapId) -> Unit, onCancel
             onSubmit = start,
             working = isImporting,
             problem = if (input.isNotBlank() && url == null) enterALink else error,
-        )
-        val submit =
-            if (error != null && url != null) stringResource(R.string.home_try_again)
-            else stringResource(R.string.loom_import)
-        CapButton(
-            submit,
-            start,
-            Modifier.fillMaxWidth().padding(top = 20.dp),
-            enabled = url != null,
-            loading = isImporting,
-        )
-        CapButton(
-            stringResource(R.string.link_paste),
-            {
-                val pasted = pastedText(context)
-                if (pasted == null) error = enterALink else link.setTextAndPlaceCursorAtEnd(pasted)
-            },
-            Modifier.fillMaxWidth().padding(top = 8.dp),
-            style = CapButtonStyle.Quiet,
-            enabled = !isImporting,
         )
     }
 }

@@ -1,7 +1,6 @@
 package so.cap.mobile.features.home
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -16,7 +15,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import so.cap.kit.ShareLinkParser
 import so.cap.kit.ShareTarget
 import so.cap.mobile.R
@@ -33,7 +31,29 @@ fun OpenLinkSheet(onOpen: (ShareTarget) -> Unit, onCancel: () -> Unit) {
         val target = ShareLinkParser.targetFromUserInput(link.text.toString())
         if (target == null) refused = link.text.toString() else onOpen(target)
     }
-    LibrarySheet(title = stringResource(R.string.add_open_link), onDismiss = onCancel) {
+    LibrarySheet(
+        title = stringResource(R.string.add_open_link),
+        onDismiss = onCancel,
+        buttons = {
+            CapButton(
+                stringResource(R.string.link_open),
+                open,
+                Modifier.fillMaxWidth(),
+                enabled = input.isNotBlank(),
+            )
+            CapButton(
+                stringResource(R.string.link_paste),
+                {
+                    pastedText(context)?.let {
+                        link.setTextAndPlaceCursorAtEnd(it)
+                        open()
+                    }
+                },
+                Modifier.fillMaxWidth(),
+                style = CapButtonStyle.Quiet,
+            )
+        },
+    ) {
         LibraryField(
             state = link,
             label = stringResource(R.string.link_label),
@@ -48,23 +68,6 @@ fun OpenLinkSheet(onOpen: (ShareTarget) -> Unit, onCancel: () -> Unit) {
                 ),
             onSubmit = open,
             problem = if (refused == input) stringResource(R.string.link_error) else null,
-        )
-        CapButton(
-            stringResource(R.string.link_open),
-            open,
-            Modifier.fillMaxWidth().padding(top = 20.dp),
-            enabled = input.isNotBlank(),
-        )
-        CapButton(
-            stringResource(R.string.link_paste),
-            {
-                pastedText(context)?.let {
-                    link.setTextAndPlaceCursorAtEnd(it)
-                    open()
-                }
-            },
-            Modifier.fillMaxWidth().padding(top = 8.dp),
-            style = CapButtonStyle.Quiet,
         )
     }
 }

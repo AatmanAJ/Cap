@@ -70,7 +70,7 @@ import so.cap.mobile.designsystem.Avatar
 import so.cap.mobile.designsystem.CapSheet
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
-import so.cap.mobile.designsystem.fadingTop
+import so.cap.mobile.designsystem.fadingEnds
 import so.cap.mobile.designsystem.monospacedDigit
 
 /**
@@ -199,7 +199,7 @@ private fun ReactionSheet(model: CapDetailModel, player: CapPlayer?, onDismiss: 
                 }
             }
             val list = rememberLazyListState()
-            LazyColumn(Modifier.fillMaxWidth().fadingTop(list), list) {
+            LazyColumn(Modifier.fillMaxWidth().fadingEnds(list), list) {
                 items(reactions, key = { model.rowKey(it.id) }, contentType = { "reaction" }) {
                     ReactionRow(
                         model,

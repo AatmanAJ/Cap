@@ -17,12 +17,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -383,8 +380,19 @@ internal fun PermissionContextSheet(
         onDismiss = { if (declined) onNotNow() else onDismiss() },
         title = title,
         closeLabel = null,
+        buttons = {
+            CapButton(action, onAllow, Modifier.fillMaxWidth())
+            CapButton(
+                stringResource(R.string.permission_not_now),
+                {
+                    declined = true
+                    close()
+                },
+                Modifier.fillMaxWidth(),
+                style = CapButtonStyle.Quiet,
+            )
+        },
     ) {
-        val sheet = this
         AnimatedContent(
             targetState = detail,
             transitionSpec = { fadeIn(CapMotion.smooth()) togetherWith fadeOut(CapMotion.fade()) },
@@ -400,18 +408,6 @@ internal fun PermissionContextSheet(
         if (picture != null) {
             Spacer(Modifier.height(16.dp))
             picture()
-        }
-        Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CapButton(action, onAllow, Modifier.fillMaxWidth())
-            CapButton(
-                stringResource(R.string.permission_not_now),
-                {
-                    declined = true
-                    sheet.close()
-                },
-                Modifier.fillMaxWidth(),
-                style = CapButtonStyle.Quiet,
-            )
         }
     }
 }

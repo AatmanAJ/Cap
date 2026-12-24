@@ -50,6 +50,15 @@ fun NewFolderSheet(draft: FolderDraft, onSave: () -> Unit, onCancel: () -> Unit)
         onDismiss = onCancel,
         working = draft.isSaving,
         closeEnabled = true,
+        buttons = {
+            CapButton(
+                text = stringResource(R.string.library_create_folder),
+                onClick = onSave,
+                enabled = draft.name.text.isNotBlank(),
+                loading = draft.isSaving,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
     ) {
         LibraryField(
             state = draft.name,
@@ -114,13 +123,6 @@ fun NewFolderSheet(draft: FolderDraft, onSave: () -> Unit, onCancel: () -> Unit)
             Modifier.padding(top = 20.dp),
             color = CapTheme.colors.onCanvasSecondary,
             style = CapType.secondary,
-        )
-        CapButton(
-            text = stringResource(R.string.library_create_folder),
-            onClick = onSave,
-            enabled = draft.name.text.isNotBlank(),
-            loading = draft.isSaving,
-            modifier = Modifier.padding(top = 24.dp).fillMaxWidth(),
         )
     }
 }

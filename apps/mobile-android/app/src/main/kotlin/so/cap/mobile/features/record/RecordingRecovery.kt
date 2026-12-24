@@ -7,7 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -18,6 +17,7 @@ import so.cap.mobile.designsystem.CapConfirm
 import so.cap.mobile.designsystem.CapListGroup
 import so.cap.mobile.designsystem.CapListRow
 import so.cap.mobile.designsystem.CapSheet
+import so.cap.mobile.designsystem.pictureShape
 
 @Composable
 internal fun FailedRecordingsSheet(
@@ -39,7 +39,7 @@ internal fun FailedRecordingsSheet(
                             RecordingPicture(
                                 picture,
                                 cap = null,
-                                Modifier.size(24.dp, 36.dp).clip(RoundedCornerShape(6.dp)),
+                                Modifier.size(24.dp, 36.dp).pictureShape(RoundedCornerShape(6.dp)),
                             )
                         },
                     )

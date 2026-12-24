@@ -1,7 +1,6 @@
 package so.cap.mobile.designsystem
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -10,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
@@ -44,7 +42,7 @@ fun Avatar(
     val dark = CapTheme.isDark
     RemoteImage(
         request = request,
-        modifier = modifier.size(size).clip(shape).pictureEdge(shape).clearAndSetSemantics {},
+        modifier = modifier.size(size).pictureShape(shape).clearAndSetSemantics {},
     ) {
         Box(
             modifier =
@@ -72,11 +70,6 @@ fun Avatar(
         }
     }
 }
-
-/** Keeps a pale picture from running into a pale page. */
-@Composable
-internal fun Modifier.pictureEdge(shape: Shape): Modifier =
-    border(CapTheme.hairline, CapTheme.colors.onCanvas.copy(alpha = 0.12f), shape)
 
 internal fun initials(name: String): String =
     name

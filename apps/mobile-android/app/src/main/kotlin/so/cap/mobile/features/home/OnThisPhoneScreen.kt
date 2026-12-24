@@ -3,7 +3,6 @@ package so.cap.mobile.features.home
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -71,6 +69,7 @@ import so.cap.mobile.designsystem.CapMenuItem
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.capShared
+import so.cap.mobile.designsystem.pictureShape
 
 /** What is kept on this phone, and where they lead. */
 @Immutable
@@ -338,7 +337,7 @@ internal fun PhonePicture(
         produceState<Bitmap?>(phone.knownPicture(item), phone, item.pictureKey) {
             if (value == null) value = phone.picture(item)
         }
-    Box(modifier.clip(PictureShape)) {
+    Box(modifier.pictureShape(PictureShape)) {
         val shown = frame
         if (shown == null) {
             BlankPicture(Modifier.matchParentSize())
@@ -350,7 +349,6 @@ internal fun PhonePicture(
                 contentScale = ContentScale.Crop,
             )
         }
-        Box(Modifier.matchParentSize().border(1.dp, pictureEdge(), PictureShape))
         if (showsDuration) {
             CapFormat.duration(item.video?.durationSeconds)?.let {
                 PictureLabel(
