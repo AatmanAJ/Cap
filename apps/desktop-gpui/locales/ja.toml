@@ -3565,7 +3565,7 @@ scan_again = "もう一度スキャン"
 scanning = "スキャン中 {percent}%"
 style_blur = "ぼかし"
 style_pixelate = "モザイク"
-text_unavailable = "テキストモデルを利用できないため、顔のみを検出しました。"
+text_unavailable = "テキストモデルを利用できないため、顔のみをスキャンしました。"
 title = "自動で隠す"
 
 [ui]
