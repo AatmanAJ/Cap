@@ -268,6 +268,7 @@ internal fun RecordScreen(
                     framesPerSecond = defaults.framesPerSecond,
                     countdownSeconds = delaySeconds,
                     oneApp = oneApp,
+                    leaves = !oneApp,
                 )
             }
         }
@@ -324,6 +325,7 @@ internal fun RecordScreen(
                     framesPerSecond = defaults.framesPerSecond,
                     countdownSeconds = delaySeconds,
                     oneApp = oneApp,
+                    leaves = !oneApp,
                 )
             }
         }

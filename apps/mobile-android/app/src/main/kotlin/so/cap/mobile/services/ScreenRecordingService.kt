@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,8 +96,15 @@ class ScreenCaptureConsent : ActivityResultContract<SharedScreen, Intent?>() {
 sealed interface ScreenRecordingState {
     data object Idle : ScreenRecordingState
 
-    /** [floats] when the countdown stands over other apps, with its own Cancel. */
-    data class Counting(val recordingAt: Long, val floats: Boolean = false) : ScreenRecordingState
+    /**
+     * [floats] when the countdown stands over other apps, with its own Cancel, and [overCap] when
+     * it stands over Cap's own page too.
+     */
+    data class Counting(
+        val recordingAt: Long,
+        val floats: Boolean = false,
+        val overCap: Boolean = false,
+    ) : ScreenRecordingState
 
     data class Recording(
         override val startedAt: Long,
@@ -240,6 +248,10 @@ class ScreenRecordingService : Service() {
         if (microphone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
+        // Android refuses the camera to a service that asks once Cap is off the screen.
+        if (filmsPerson(intent) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        }
         val countdownSeen = intent.getBooleanExtra(EXTRA_COUNTDOWN_SEEN, true)
         val counting = { seen: Boolean ->
             notifications.recordingCountdown(recordingAt, stopFromNotification(this), seen)
@@ -254,6 +266,7 @@ class ScreenRecordingService : Service() {
             types,
         )
         val countdown = RecordingCountdown(seconds)
+        val leaves = intent.getBooleanExtra(EXTRA_LEAVES, false)
         RecordingReadiness.obstacle(this, RecordingKind.INSTANT)?.let {
             return fail(it)
         }
@@ -262,11 +275,28 @@ class ScreenRecordingService : Service() {
         if (countdown.counts) {
             live.recordingAt = recordingAt
             if (intent.getBooleanExtra(EXTRA_OVERLAY, false)) overlay = overlay(live)
-            state.value = ScreenRecordingState.Counting(recordingAt, floats = overlay != null)
+            val floats = overlay != null
+            state.value =
+                ScreenRecordingState.Counting(recordingAt, floats, overCap = floats && leaves)
         }
+        val window = (application as CapApplication).window
         preparing = scope.launch {
             var prepared: Prepared? = null
             try {
+                // With the countdown over other apps Cap can go at once: it is the time to get to
+                // the
+                // one to show. Without it the page counts, and goes when it is done.
+                val leaving = async {
+                    leaves &&
+                        (!countdown.counts || overlay?.takeOver() == true).also { early ->
+                            if (early) window.leave()
+                            else
+                                state.update {
+                                    (it as? ScreenRecordingState.Counting)?.copy(overCap = false)
+                                        ?: it
+                                }
+                        }
+                }
                 val opened =
                     opening(::abandon) { prepare(intent, projection, userId, live) }
                         .also { prepared = it }
@@ -284,7 +314,12 @@ class ScreenRecordingService : Service() {
                         opened.feed,
                     )
                 delay(countdown.untilOverlayClears())
+                val left = leaving.await()
                 overlay?.clear()
+                if (leaves && !left) {
+                    delay(countdown.left())
+                    window.leave()
+                }
                 val readyNs = CaptureClock.nowNs()
                 delay(countdown.left())
                 prepared = null
@@ -301,6 +336,12 @@ class ScreenRecordingService : Service() {
 
     private fun granted(permission: String): Boolean =
         checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun filmsPerson(intent: Intent): Boolean =
+        intent.getBooleanExtra(EXTRA_OVERLAY, false) &&
+            Settings.canDrawOverlays(this) &&
+            intent.getBooleanExtra(EXTRA_CAMERA, false) &&
+            granted(Manifest.permission.CAMERA)
 
     private fun project(intent: Intent): MediaProjection? {
         val consent = IntentCompat.getParcelableExtra(intent, EXTRA_CONSENT, Intent::class.java)
@@ -420,10 +461,7 @@ class ScreenRecordingService : Service() {
         microphoneOn.value = prepared.audio?.microphone?.on
         val withOverlay =
             intent.getBooleanExtra(EXTRA_OVERLAY, false) && Settings.canDrawOverlays(this)
-        bubble =
-            withOverlay &&
-                intent.getBooleanExtra(EXTRA_CAMERA, false) &&
-                granted(Manifest.permission.CAMERA)
+        bubble = filmsPerson(intent)
         if (bubble && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         }
@@ -714,6 +752,7 @@ class ScreenRecordingService : Service() {
         private const val EXTRA_MICROPHONE = "microphone"
         private const val EXTRA_CAMERA = "camera"
         private const val EXTRA_OVERLAY = "overlay"
+        private const val EXTRA_LEAVES = "leaves"
         private const val EXTRA_QUALITY = "quality"
         private const val EXTRA_FPS = "fps"
         private const val ACTION_DISCARD = "so.cap.mobile.screen-recording.discard"
@@ -734,6 +773,7 @@ class ScreenRecordingService : Service() {
             state.value is ScreenRecordingState.Counting ||
                 state.value is ScreenRecordingState.Recording
 
+        /** [leaves] takes Cap's own page off the screen, so it isn't in the film. */
         fun start(
             context: Context,
             consent: Intent,
@@ -746,6 +786,7 @@ class ScreenRecordingService : Service() {
             countdownSeconds: Int,
             countdownSeen: Boolean = true,
             oneApp: Boolean = false,
+            leaves: Boolean = false,
         ) {
             if (countdownSeconds > 0) countdownRequested.set(true)
             context.startForegroundService(
@@ -761,6 +802,7 @@ class ScreenRecordingService : Service() {
                     .putExtra(EXTRA_COUNTDOWN, countdownSeconds)
                     .putExtra(EXTRA_COUNTDOWN_SEEN, countdownSeen)
                     .putExtra(EXTRA_ONE_APP, oneApp)
+                    .putExtra(EXTRA_LEAVES, leaves)
             )
         }
 
