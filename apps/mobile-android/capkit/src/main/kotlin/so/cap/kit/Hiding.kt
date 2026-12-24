@@ -151,7 +151,7 @@ data class HiddenArea(
     /** The same with what lies under a header or a keyboard. */
     internal fun boxOver(from: Double, to: Double): HideBox? = over(from, to) { it.box }
 
-    private inline fun over(from: Double, to: Double, of: (HideKey) -> HideBox?): HideBox? {
+    private fun over(from: Double, to: Double, of: (HideKey) -> HideBox?): HideBox? {
         if (to < start || from > end) return null
         var cover = of(keyAt(from))
         fun add(more: HideBox?) {
