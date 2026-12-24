@@ -4,14 +4,22 @@ import android.content.Intent
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -58,16 +66,26 @@ class ZoomPanelTest {
             saved += it
         }
 
-    private fun showing(test: () -> Unit) {
+    private fun showing(width: Dp? = null, fontScale: Float? = null, test: () -> Unit) {
         val intent = Intent(app, GalleryActivity::class.java)
         ActivityScenario.launch<GalleryActivity>(intent).use { scenario ->
             scenario.onActivity {
                 it.setContent {
-                    CapTheme(darkTheme = true) {
-                        val row = Modifier.fillMaxWidth().height(72.dp)
-                        if (model.selection == TimelineSelection.Nothing)
-                            ZoomTray(model, onSuggest = {}, frameAt = null, row)
-                        else StudioSelectionRow(model, model.selection, row)
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(
+                        LocalDensity provides
+                            Density(density.density, fontScale ?: density.fontScale)
+                    ) {
+                        CapTheme(darkTheme = true) {
+                            val row =
+                                (if (width == null) Modifier.fillMaxWidth()
+                                    else Modifier.width(width))
+                                    .height(72.dp * (fontScale ?: 1f).coerceAtMost(1.4f))
+
+                            if (model.selection == TimelineSelection.Nothing)
+                                ZoomTray(model, onSuggest = {}, frameAt = null, row)
+                            else StudioSelectionRow(model, model.selection, row)
+                        }
                     }
                 }
             }
@@ -128,5 +146,29 @@ class ZoomPanelTest {
             }
             compose.onAllNodesWithTag("studio-zoom-card").assertCountEquals(2)
         }
+    }
+
+    @Test
+    fun withoutZoomsEverythingInTheRowIsSeenAlsoWithLargeText() {
+        compose.runOnUiThread { repeat(2) { model.deleteAZoom() } }
+        for (scale in listOf(1f, 1.3f, 2f)) {
+            showing(360.dp, scale) {
+                val row = compose.onNodeWithTag("studio-zoom-tray").getUnclippedBoundsInRoot()
+                val find = compose.onNodeWithTag("studio-zoom-suggest").getUnclippedBoundsInRoot()
+                val add = compose.onNodeWithTag("studio-zoom-add").getUnclippedBoundsInRoot()
+                val text = compose.onNodeWithText(app.getString(R.string.zoom_none))
+                assertTrue("$scale: $add in $row", add.right <= row.right)
+                assertTrue("$scale: $find before $add", find.right <= add.left)
+                val lines = mutableListOf<TextLayoutResult>()
+                text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+                assertFalse("$scale: text is cut", lines.single().hasVisualOverflow)
+            }
+        }
+    }
+
+    private fun StudioEditorModel.deleteAZoom() {
+        select(TimelineSelection.Zoom(0))
+        deleteZoom()
+        select(TimelineSelection.Nothing)
     }
 }

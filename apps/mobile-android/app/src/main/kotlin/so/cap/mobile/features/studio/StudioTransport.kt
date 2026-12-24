@@ -149,7 +149,7 @@ private fun Clock(model: StudioEditorModel, modifier: Modifier) {
 }
 
 @Composable
-private fun TransportButton(
+internal fun TransportButton(
     @DrawableRes icon: Int,
     label: String,
     onClick: () -> Unit,

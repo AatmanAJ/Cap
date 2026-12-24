@@ -116,8 +116,16 @@ class StudioEditorModel(
     override val selectedClip: Int?
         get() = (selection as? TimelineSelection.Clip)?.index
 
-    /** The stretch of the edit that play repeats while something with a length is selected. */
-    val loop: EditRange?
+    /** The zoom that plays over and over, by its own play button. Everything else plays on. */
+    private var previewed: TimelineSelection.Zoom? by mutableStateOf(null)
+
+    val isPreviewingZoom: Boolean
+        get() = isPlaying && loop != null
+
+    private val loop: EditRange?
+        get() = selectedRange.takeIf { previewed != null && previewed == selection }
+
+    private val selectedRange: EditRange?
         get() =
             when (val current = selection) {
                 is TimelineSelection.Clip -> {
@@ -233,13 +241,14 @@ class StudioEditorModel(
         stopTrying()
         zoomBefore = zoom.takeIf { next is TimelineSelection.Zoom }
         chosen = next
+        if (next != previewed) previewed = null
         when (next) {
             is TimelineSelection.Hidden -> tool = Tool.HIDE
             is TimelineSelection.Caption -> tool = Tool.CAPTIONS
             TimelineSelection.Nothing -> Unit
             else -> tool = null
         }
-        val range = loop ?: return
+        val range = selectedRange ?: return
         if (next is TimelineSelection.Zoom && !isPlaying) {
             val settled = range.start + minOf(range.duration / 2, StudioLayout.ZOOM_RAMP)
             if (outputTime < settled || outputTime > range.end - (settled - range.start))
@@ -524,8 +533,23 @@ class StudioEditorModel(
             return
         }
         stopAt = null
-        val range = loop ?: EditRange(0.0, timeline.outputDuration)
-        if (outputTime < range.start || outputTime >= range.end - END_SLACK) seek(range.start)
+        if (outputTime >= timeline.outputDuration - END_SLACK) seek(0.0)
+        playback?.play()
+        isPlaying = true
+    }
+
+    /** Plays the selected zoom from its start until it is paused or let go. */
+    fun toggleZoomPreview() {
+        if (isPreviewingZoom) {
+            pause()
+            return
+        }
+        val zoom = selection as? TimelineSelection.Zoom ?: return
+        val range = selectedRange ?: return
+        stopTrying()
+        stopAt = null
+        previewed = zoom
+        seek(range.start)
         playback?.play()
         isPlaying = true
     }
@@ -533,6 +557,7 @@ class StudioEditorModel(
     fun pause() {
         stopTrying()
         stopAt = null
+        previewed = null
         playback?.pause()
         isPlaying = false
     }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,10 +28,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +64,7 @@ import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -86,6 +91,7 @@ import so.cap.mobile.designsystem.CapIcons
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.monospacedDigit
+import so.cap.mobile.features.screenshot.fadingSides
 
 /** The way back and the name of a tray, on one line. */
 @Composable
@@ -531,8 +537,14 @@ internal fun ZoomTray(
     val analysis = model.analysis
     Row(modifier.testTag("studio-zoom-tray"), verticalAlignment = Alignment.CenterVertically) {
         BackButton(model::closePanel)
+        if (project.zoomSegments.isEmpty()) {
+            NoZooms(model, onSuggest)
+            return@Row
+        }
+        val list = rememberLazyListState()
         LazyRow(
-            Modifier.weight(1f).fillMaxHeight(),
+            Modifier.weight(1f).fillMaxHeight().fadingSides(list),
+            list,
             contentPadding = PaddingValues(end = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -549,50 +561,83 @@ internal fun ZoomTray(
                         model::stopSuggesting,
                     )
                 }
-            } else if (project.zoomSegments.isEmpty()) {
-                item("empty") {
-                    val (text, action) =
-                        when (analysis) {
-                            is StudioEditorModel.ZoomAnalysis.Failed ->
-                                R.string.zoom_analysis_failed to R.string.editor_retry
-                            is StudioEditorModel.ZoomAnalysis.Finished ->
-                                R.string.zoom_none_found to R.string.zoom_find_again
-                            else -> R.string.zoom_none to R.string.zoom_suggest
-                        }
-                    TrayStatus(
-                        stringResource(text),
-                        stringResource(action),
-                        "studio-zoom-suggest",
-                        onSuggest,
-                    )
-                }
             }
             itemsIndexed(project.zoomSegments) { index, zoom ->
                 ZoomCard(model, zoom, frameAt) { model.select(TimelineSelection.Zoom(index)) }
             }
-            item("add") {
-                ActionButton(
-                    StudioAction(
-                        stringResource(R.string.zoom_add_here),
-                        CapIcons.Add,
-                        "studio-zoom-add",
-                        enabled = !model.isPlaying && project.addingZoom(model.outputTime) != null,
-                        onClick = model::addZoom,
-                    ),
-                    width = 76.dp,
+            item("add") { AddZoom(model) }
+            item("blur") {
+                PanelSwitchRow(
+                    stringResource(R.string.export_motion_blur),
+                    model.motionBlur,
+                    { model.motionBlur = it },
+                    Modifier.width(176.dp).testTag("studio-zoom-blur"),
                 )
             }
-            if (project.zoomSegments.isNotEmpty())
-                item("blur") {
-                    PanelSwitchRow(
-                        stringResource(R.string.export_motion_blur),
-                        model.motionBlur,
-                        { model.motionBlur = it },
-                        Modifier.width(176.dp).testTag("studio-zoom-blur"),
-                    )
-                }
         }
     }
+}
+
+/** What there is to say takes the room the two ways to get a zoom leave, so all of it is seen. */
+@Composable
+private fun RowScope.NoZooms(model: StudioEditorModel, onSuggest: () -> Unit) {
+    val analysis = model.analysis
+    val running = analysis as? StudioEditorModel.ZoomAnalysis.Running
+    val (text, action) =
+        when (analysis) {
+            is StudioEditorModel.ZoomAnalysis.Running ->
+                stringResource(R.string.zoom_analysing, (analysis.progress * 100).roundToInt()) to
+                    R.string.zoom_stop
+            is StudioEditorModel.ZoomAnalysis.Failed ->
+                stringResource(R.string.zoom_analysis_failed) to R.string.editor_retry
+            is StudioEditorModel.ZoomAnalysis.Finished ->
+                stringResource(R.string.zoom_none_found) to R.string.zoom_find_again
+            else -> stringResource(R.string.zoom_none) to R.string.zoom_suggest
+        }
+    Text(
+        text,
+        Modifier.weight(1f),
+        style = CapType.caption,
+        color = CapTheme.colors.onCanvasSecondary,
+        autoSize = TextAutoSize.StepBased(8.sp, CapType.caption.fontSize, 0.5.sp),
+        maxLines = 3,
+    )
+    CapButton(
+        stringResource(action),
+        if (running != null) model::stopSuggesting else onSuggest,
+        Modifier.testTag(if (running != null) "studio-zoom-stop" else "studio-zoom-suggest"),
+        CapButtonStyle.Plain,
+        CapButtonSize.Medium,
+    )
+    AddZoom(model, compact = LocalDensity.current.fontScale > 1.5f)
+    Spacer(Modifier.width(4.dp))
+}
+
+/** Its plus alone, still named for TalkBack, where [compact] text needs the room. */
+@Composable
+private fun AddZoom(model: StudioEditorModel, compact: Boolean = false) {
+    val label = stringResource(R.string.zoom_add_here)
+    val enabled = !model.isPlaying && model.project.addingZoom(model.outputTime) != null
+    if (compact)
+        TransportButton(
+            CapIcons.Add,
+            label,
+            model::addZoom,
+            Modifier.testTag("studio-zoom-add"),
+            enabled = enabled,
+            size = 26.dp,
+        )
+    else
+        ActionButton(
+            StudioAction(
+                label,
+                CapIcons.Add,
+                "studio-zoom-add",
+                enabled = enabled,
+                onClick = model::addZoom,
+            ),
+            width = null,
+        )
 }
 
 @Composable

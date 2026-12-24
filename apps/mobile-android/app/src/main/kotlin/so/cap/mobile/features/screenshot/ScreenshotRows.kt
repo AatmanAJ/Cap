@@ -2,6 +2,7 @@ package so.cap.mobile.features.screenshot
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -30,34 +31,50 @@ import kotlin.math.min
 /** A row that may be wider than the screen. A side with more on it fades, so nothing is cut. */
 @Composable
 fun Modifier.sideways(scroll: ScrollState = rememberScrollState()): Modifier {
-    return graphicsLayer {
-            compositingStrategy =
-                if (scroll.maxValue > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-        }
-        .drawWithContent {
-            drawContent()
-            if (scroll.maxValue == 0) return@drawWithContent
-            val reach = FADE.toPx()
-            fun fade(from: Float, hidden: Int, inwards: Float) {
-                val depth = min(reach, hidden.toFloat())
-                if (depth <= 0f) return
-                val to = from + inwards * depth
-                drawRect(
-                    Brush.horizontalGradient(
-                        listOf(Color.Transparent, Color.Black),
-                        startX = from,
-                        endX = to,
-                    ),
-                    Offset(min(from, to), 0f),
-                    Size(depth, size.height),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-            fade(0f, scroll.value, 1f)
-            fade(size.width, scroll.maxValue - scroll.value, -1f)
-        }
+    return fadingSides({ scroll.value }, { scroll.maxValue - scroll.value })
         .horizontalScroll(scroll)
 }
+
+/** The same fade for a lazy row, whose own length is not known. */
+fun Modifier.fadingSides(list: LazyListState): Modifier =
+    fadingSides(
+        {
+            if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
+        },
+        {
+            val shown = list.layoutInfo
+            val last = shown.visibleItemsInfo.lastOrNull()
+            if (last == null) 0
+            else if (last.index < shown.totalItemsCount - 1) Int.MAX_VALUE
+            else last.offset + last.size - shown.viewportEndOffset
+        },
+    )
+
+private fun Modifier.fadingSides(before: () -> Int, after: () -> Int): Modifier = graphicsLayer {
+    compositingStrategy =
+        if (before() > 0 || after() > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+}
+    .drawWithContent {
+        drawContent()
+        val reach = FADE.toPx()
+        fun fade(from: Float, hidden: Int, inwards: Float) {
+            val depth = min(reach, hidden.toFloat())
+            if (depth <= 0f) return
+            val to = from + inwards * depth
+            drawRect(
+                Brush.horizontalGradient(
+                    listOf(Color.Transparent, Color.Black),
+                    startX = from,
+                    endX = to,
+                ),
+                Offset(min(from, to), 0f),
+                Size(depth, size.height),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        fade(0f, before(), 1f)
+        fade(size.width, after(), -1f)
+    }
 
 /**
  * Keeps the chosen item of [row] clear of the fade, with the start of its neighbour showing. Where

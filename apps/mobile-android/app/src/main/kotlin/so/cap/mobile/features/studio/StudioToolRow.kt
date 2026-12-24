@@ -57,6 +57,7 @@ import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
 import so.cap.mobile.designsystem.monospacedDigit
 import so.cap.mobile.designsystem.rememberCapHaptics
+import so.cap.mobile.features.screenshot.fadingSides
 import so.cap.mobile.features.screenshot.sideways
 
 /** One thing that can be done to what is selected. */
@@ -198,9 +199,11 @@ private fun SpeedRow(model: StudioEditorModel, onBack: () -> Unit, modifier: Mod
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BackButton(onBack)
+        val list =
+            rememberLazyListState((Studio.SPEEDS.indexOf(model.clipSpeed) - 2).coerceAtLeast(0))
         LazyRow(
-            Modifier.weight(1f).fillMaxHeight(),
-            rememberLazyListState((Studio.SPEEDS.indexOf(model.clipSpeed) - 2).coerceAtLeast(0)),
+            Modifier.weight(1f).fillMaxHeight().fadingSides(list),
+            list,
             contentPadding = PaddingValues(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -321,11 +324,11 @@ internal fun selectionActions(
             listOf(
                 StudioAction(
                     stringResource(
-                        if (model.isPlaying) R.string.player_pause else R.string.player_play
+                        if (model.isPreviewingZoom) R.string.player_pause else R.string.zoom_preview
                     ),
-                    if (model.isPlaying) CapIcons.Pause else CapIcons.Play,
+                    if (model.isPreviewingZoom) CapIcons.Pause else CapIcons.Replay,
                     "studio-zoom-play",
-                    onClick = model::togglePlay,
+                    onClick = model::toggleZoomPreview,
                 ),
                 StudioAction(
                     stringResource(R.string.studio_delete),

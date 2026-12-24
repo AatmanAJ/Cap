@@ -63,8 +63,8 @@
     <string name="zoom_suggest">Find zooms</string>
     <string name="zoom_analysing">Looking for taps and typing. %1$d%%</string>
     <string name="zoom_stop">Stop</string>
-    <string name="zoom_none_found">Nothing here to zoom in on. Add one where you like.</string>
-    <string name="zoom_analysis_failed">Cap couldn\'t look through this recording.</string>
+    <string name="zoom_none_found">Nothing to zoom in on</string>
+    <string name="zoom_analysis_failed">Couldn\'t look through it</string>
     <string name="export_motion_blur">Motion blur</string>
     <string name="export_title">Export</string>
     <string name="export_quality_720">720p</string>
@@ -159,6 +159,7 @@
     <string name="camera_hidden">Camera hidden</string>
     <string name="zoom_none">No zooms yet</string>
     <string name="zoom_add_here">Add here</string>
+    <string name="zoom_preview">Preview</string>
     <string name="zoom_spoken">Zoom at %1$s, %2$s, %3$s</string>
     <string name="hide_hint">Drag over it, or tap a line of text</string>
     <string name="hide_hint_more">Tap a box, or drag to hide more</string>

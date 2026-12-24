@@ -164,10 +164,12 @@ class StudioEditorModelTest {
     }
 
     @Test
-    fun playRepeatsTheSelectedZoomUntilItIsLetGo() {
+    fun aZoomsOwnPlayRepeatsItUntilItIsLetGo() {
         val model = model(ZoomSegment(4.0, 8.0))
         model.select(TimelineSelection.Zoom(0))
-        model.togglePlay()
+        model.toggleZoomPreview()
+        assertEquals(4.0, model.outputTime, 0.0)
+        assertTrue(model.isPreviewingZoom)
 
         model.played(8.0)
 
@@ -180,15 +182,49 @@ class StudioEditorModelTest {
     }
 
     @Test
-    fun aClipThatRunsToTheEndRepeatsFromItsOwnStart() {
+    fun playGoesOnFromTheHandPastTheSelectedZoom() {
+        val model = model(ZoomSegment(4.0, 8.0))
+        model.select(TimelineSelection.Zoom(0))
+        model.seek(6.0)
+
+        model.togglePlay()
+
+        assertEquals(6.0, model.outputTime, 0.0)
+        assertFalse(model.isPreviewingZoom)
+        model.played(8.5)
+        assertEquals(8.5, model.outputTime, 0.0)
+        assertTrue(model.isPlaying)
+        assertEquals(TimelineSelection.Zoom(0), model.selection)
+    }
+
+    @Test
+    fun aZoomsOwnPlayTakesOverFromPlayAndPausesAgain() {
+        val model = model(ZoomSegment(4.0, 8.0))
+        model.select(TimelineSelection.Zoom(0))
+        model.togglePlay()
+
+        model.toggleZoomPreview()
+        assertTrue(model.isPreviewingZoom)
+        assertEquals(4.0, model.outputTime, 0.0)
+        model.toggleZoomPreview()
+
+        assertFalse(model.isPlaying)
+        model.togglePlay()
+        assertFalse(model.isPreviewingZoom)
+    }
+
+    @Test
+    fun playGoesOnPastTheSelectedClip() {
         val model = model()
         model.seek(10.0)
         model.split()
+        model.select(TimelineSelection.Clip(0))
+        model.seek(9.0)
         model.togglePlay()
 
-        model.ended()
+        model.played(10.5)
 
-        assertEquals(10.0, model.outputTime, 0.0)
+        assertEquals(10.5, model.outputTime, 0.0)
         assertTrue(model.isPlaying)
     }
 
