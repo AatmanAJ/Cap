@@ -7,6 +7,8 @@ import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import java.security.SecureRandom
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -62,8 +64,13 @@ internal class HideShader(secret: ByteArray = NOISE) {
         val pad = max(2f, short * PAD)
         val left = (item.box.x * width).toFloat() - pad
         val right = (item.box.right * width).toFloat() + pad
-        val upper = (item.box.y * height).toFloat() - pad
-        val lower = (item.box.bottom * height).toFloat() + pad
+        // Where something lies over it the shape goes on under that, and is cut off in a line.
+        val radius = pad * CORNER
+        val upper = (item.box.y * height).toFloat() - if (item.above) radius else pad
+        val lower = (item.box.bottom * height).toFloat() + if (item.below) radius else pad
+        val top = if (item.above) floor(item.box.y * height + ROUNDING).toInt() else upper.toInt()
+        val bottom =
+            if (item.below) ceil(item.box.bottom * height - ROUNDING).toInt() else lower.toInt() + 1
         val near = if (topDown) upper else height - lower
         val far = if (topDown) lower else height - upper
         val cell = max(short * CELL, min(right - left, far - near) / CELLS_ACROSS)
@@ -93,13 +100,13 @@ internal class HideShader(secret: ByteArray = NOISE) {
             GLES20.glViewport(0, 0, width, height)
         }
         val x = left.toInt().coerceIn(0, width)
-        val y = near.toInt().coerceIn(0, height)
+        val y = (if (topDown) top else height - bottom).coerceIn(0, height)
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         GLES20.glScissor(
             x,
             y,
             (right.toInt() + 1).coerceIn(x, width) - x,
-            (far.toInt() + 1).coerceIn(y, height) - y,
+            (if (topDown) bottom else height - top).coerceIn(y, height) - y,
         )
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFuncSeparate(
@@ -114,7 +121,7 @@ internal class HideShader(secret: ByteArray = NOISE) {
         cover.setSamplerTexIdUniform("uNoise", noise, 1)
         cover.setFloatsUniform("uArea", floatArrayOf(left, near, right - left, far - near))
         cover.setFloatsUniform("uGrid", grid)
-        cover.setFloatUniform("uRadius", pad * CORNER)
+        cover.setFloatUniform("uRadius", radius)
         cover.setFloatUniform("uStyle", item.area.style.ordinal.toFloat())
         cover.setFloatsUniform(
             "uColor",
@@ -165,6 +172,7 @@ internal class HideShader(secret: ByteArray = NOISE) {
         private const val CELL = 0.09f
         private const val CELLS_ACROSS = 5f
         private const val PAD = 0.003f
+        private const val ROUNDING = 0.01
 
         // Rounding this far keeps the corner outside the area itself, so no corner is uncovered.
         private const val CORNER = 2.6f

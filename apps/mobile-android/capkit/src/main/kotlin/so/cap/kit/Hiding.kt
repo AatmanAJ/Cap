@@ -146,15 +146,20 @@ data class HiddenArea(
     }
 
     /** Everything that is covered between two moments, or null when nothing is. */
-    fun coverOver(from: Double, to: Double): HideBox? {
+    fun coverOver(from: Double, to: Double): HideBox? = over(from, to) { it.cover }
+
+    /** The same with what lies under a header or a keyboard. */
+    internal fun boxOver(from: Double, to: Double): HideBox? = over(from, to) { it.box }
+
+    private inline fun over(from: Double, to: Double, of: (HideKey) -> HideBox?): HideBox? {
         if (to < start || from > end) return null
-        var cover = keyAt(from).cover
+        var cover = of(keyAt(from))
         fun add(more: HideBox?) {
             cover = cover?.let { if (more == null) it else it.union(more) } ?: more
         }
-        add(keyAt(to).cover)
+        add(of(keyAt(to)))
         var index = firstKeyAfter(from)
-        while (index < keys.size && keys[index].time < to) add(keys[index++].cover)
+        while (index < keys.size && keys[index].time < to) add(of(keys[index++]))
         return cover
     }
 
@@ -273,16 +278,33 @@ data class HidePath(
     val away: List<EditRange> = emptyList(),
 )
 
-data class HideCover(val area: HiddenArea, val box: HideBox)
+/**
+ * [box] is what [area] covers now. Something lies over the rest of it [above] or [below], where the
+ * cover ends in a straight line and not a hair further.
+ */
+data class HideCover(
+    val area: HiddenArea,
+    val box: HideBox,
+    val above: Boolean = false,
+    val below: Boolean = false,
+)
 
 object Hiding {
     const val MIN_LENGTH = 0.2
     const val MIN_SIZE = 0.02
     const val SAME_MOMENT = 0.012
+    private const val CUT = 1e-6
 
     fun covers(areas: List<HiddenArea>, from: Double, to: Double): List<HideCover> =
         areas.mapNotNull { area ->
-            area.coverOver(from, to)?.takeIf { it.visible }?.let { HideCover(area, it) }
+            val cover = area.coverOver(from, to)?.takeIf { it.visible } ?: return@mapNotNull null
+            val whole = area.boxOver(from, to) ?: cover
+            HideCover(
+                area,
+                cover,
+                above = cover.y - whole.y > CUT,
+                below = whole.bottom - cover.bottom > CUT,
+            )
         }
 }
 

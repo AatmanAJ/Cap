@@ -108,6 +108,29 @@ class HideTest {
         }
     }
 
+    @Test
+    fun aCoverEndsInALineWhereAHeaderOrAKeyboardLiesOverIt() {
+        val picture = page()
+        val before = picture.pixels()
+        val left = (box.x * WIDTH).roundToInt()
+        val right = (box.right * WIDTH).roundToInt()
+        val top = (box.y * HEIGHT).roundToInt()
+        val bottom = (box.bottom * HEIGHT).roundToInt()
+        val solid = area(HideStyle.SOLID)
+        StillPainter().use { painter ->
+            val after =
+                painter
+                    .paint(picture, listOf(HideCover(solid, box, above = true, below = true)))
+                    .pixels()
+            for (y in 0 until HEIGHT) for (x in 0 until WIDTH) {
+                val index = y * WIDTH + x
+                if (y < top - 1 || y > bottom) assertEquals("$x, $y", before[index], after[index])
+                else if (y in top until bottom && x in left until right)
+                    assertEquals("$x, $y", Color.rgb(9, 99, 199), after[index])
+            }
+        }
+    }
+
     /**
      * What someone could do with an exported frame: cover every number it might be in the same way
      * and see which looks most like it. They know everything but the noise.

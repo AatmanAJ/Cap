@@ -197,6 +197,14 @@ class HidingTest {
     }
 
     @Test
+    fun aCoverSaysWhereSomethingLiesOverIt() {
+        fun at(time: Double) = Hiding.covers(listOf(underAHeader), time, time).singleOrNull()
+        assertEquals(listOf(false, false), at(1.0)!!.let { listOf(it.above, it.below) })
+        assertEquals(listOf(true, false), at(2.0)!!.let { listOf(it.above, it.below) })
+        assertNull(at(3.0))
+    }
+
+    @Test
     fun movingOrResizingWhatIsHalfUnderAHeaderKeepsItsWholeSize() {
         val seen = underAHeader.coverOver(2.0, 2.0)!!
         val whole = underAHeader.boxAt(2.0)
