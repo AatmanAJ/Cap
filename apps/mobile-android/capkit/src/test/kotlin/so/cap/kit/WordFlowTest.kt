@@ -56,6 +56,57 @@ class WordFlowTest {
     }
 
     @Test
+    fun aMarkKeepsItsRoomBesideWordsButNotAtTheEdge() {
+        val tokens = listOf("aa", "bb", "cc").map(::token)
+        fun lefts(vararg gone: Int) =
+            WordFlow.lay(
+                    tokens,
+                    tokens.indices,
+                    BooleanArray(3) { it in gone },
+                    FloatArray(3) { 20f },
+                    FlowMetrics(100f, space = 5f, mark = 8f, beside = 3f),
+                )
+                .boxes
+                .map { it.left }
+
+        assertEquals(listOf(0f, 11f, 36f), lefts(0))
+        assertEquals(listOf(0f, 23f, 34f), lefts(1))
+        assertEquals(listOf(0f, 25f, 48f), lefts(2))
+    }
+
+    @Test
+    fun aPauseGoesToTheNextLineWithTheWordBeforeIt() {
+        val tokens =
+            listOf(token("aaaa"), token("bbb"), token("2.2 s", PageToken.Kind.PAUSE), token("c"))
+        val flow =
+            WordFlow.lay(
+                tokens,
+                tokens.indices,
+                BooleanArray(4),
+                floatArrayOf(40f, 30f, 40f, 10f),
+                FlowMetrics(100f, space = 5f, mark = 8f),
+            )
+
+        assertEquals(listOf(0, 1, 1, 1), flow.boxes.map { it.line })
+        assertEquals(listOf(0f, 0f, 35f, 80f), flow.boxes.map { it.left })
+    }
+
+    @Test
+    fun aPauseTooWideToStandBesideItsWordGetsALine() {
+        val tokens = listOf(token("aaaa"), token("bbb"), token("2.2 s", PageToken.Kind.PAUSE))
+        val flow =
+            WordFlow.lay(
+                tokens,
+                tokens.indices,
+                BooleanArray(3),
+                floatArrayOf(20f, 30f, 80f),
+                FlowMetrics(100f, space = 5f, mark = 8f),
+            )
+
+        assertEquals(listOf(0, 0, 1), flow.boxes.map { it.line })
+    }
+
+    @Test
     fun aWholeParagraphCanBeCut() {
         val flow = lay("aa", "bb", gone = setOf(0, 1))
 

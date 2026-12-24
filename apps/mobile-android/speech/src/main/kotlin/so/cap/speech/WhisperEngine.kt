@@ -88,10 +88,11 @@ private constructor(
         const val LANGUAGE = "en"
         const val FILLER_PROMPT = "Um, so, uh, I was like, hmm, you know, er, thinking."
         private const val CANCELLED = -2
-        private const val WHOLE_WINDOW = 0
+        private const val WHOLE_WINDOW = 1500
         private const val SAMPLES_PER_FRAME = 320
-        private const val LONGEST_SHORT_CLIP = 16 * Pcm.SPEECH_RATE
+        private const val SHORT_CLIP = 16 * Pcm.SPEECH_RATE
         private const val SPARE_FRAMES = 200
+        private const val MORE_SPARE_FRAMES = 300
 
         val systemInfo: String
             get() = if (NativeLibrary.load()) WhisperNative.systemInfo() else ""
@@ -135,11 +136,13 @@ private constructor(
             return WhisperEngine(handle, model, threads, prompt, runner)
         }
 
-        // Whisper always reads a 30 second window. A short clip needs only part of it, which is
-        // what makes the first words quick, but with too little to spare it starts to mishear.
+        // Whisper always reads a 30 second window. A clip that is shorter needs only part of it,
+        // which is quicker and takes less memory, but with too little to spare it starts to
+        // mishear.
         private fun context(samples: Int): Int =
-            if (samples > LONGEST_SHORT_CLIP) WHOLE_WINDOW
-            else (samples + SAMPLES_PER_FRAME - 1) / SAMPLES_PER_FRAME + SPARE_FRAMES
+            ((samples + SAMPLES_PER_FRAME - 1) / SAMPLES_PER_FRAME +
+                    if (samples > SHORT_CLIP) MORE_SPARE_FRAMES else SPARE_FRAMES)
+                .coerceAtMost(WHOLE_WINDOW)
 
         private fun defaultThreads(): Int {
             val cores = Runtime.getRuntime().availableProcessors()

@@ -19,11 +19,18 @@ data class FlowBox(
 
 data class FlowBand(val line: Int, val left: Float, val right: Float)
 
-data class FlowMetrics(val width: Float, val space: Float, val mark: Float)
+/** How wide the page, a space and a cut's mark are, and how far words stay from that mark. */
+data class FlowMetrics(
+    val width: Float,
+    val space: Float,
+    val mark: Float,
+    val beside: Float = 0f,
+)
 
 /**
  * A paragraph set as text: lines filled word by word, cut words folded into one mark, right-to-left
- * words in their own order. Boxes are kept in the order they are spoken.
+ * words in their own order. A pause is never parted from the word before it. Boxes are kept in the
+ * order they are spoken.
  */
 class WordFlow(val boxes: List<FlowBox>, val lines: Int, val rightToLeft: Boolean) {
     fun box(token: Int): FlowBox? {
@@ -93,17 +100,29 @@ class WordFlow(val boxes: List<FlowBox>, val lines: Int, val rightToLeft: Boolea
                 val cut = gone[index]
                 var last = index
                 while (cut && last < paragraph.last && gone[last + 1]) last++
-                val before = lines.last().lastOrNull()
                 val width = if (cut) metrics.mark else minOf(widths[index], metrics.width)
-                val gap =
-                    if (before == null || before.cut || cut) 0f
-                    else if (joins(tokens[before.tokens.last], tokens[index])) 0f else metrics.space
-                if (before != null && used + gap + width > metrics.width) {
-                    lines += mutableListOf(Piece(index..last, 0f, width, cut))
-                    used = width
+                val piece = Piece(index..last, width, cut)
+                val line = lines.last()
+                piece.gap = line.lastOrNull()?.let { tokens.gap(it, piece, metrics) } ?: 0f
+                if (line.isEmpty() || used + piece.gap + width <= metrics.width) {
+                    line += piece
+                    used += piece.gap + width
                 } else {
-                    lines.last() += Piece(index..last, gap, width, cut)
-                    used += gap + width
+                    val next = mutableListOf(piece)
+                    used = width
+                    val word = line.last()
+                    val gap = tokens.gap(word, piece, metrics)
+                    val isRest = !cut && tokens[index].kind == PageToken.Kind.PAUSE
+                    if (isRest && line.size > 1 && word.width + gap + width <= metrics.width) {
+                        line.removeAt(line.lastIndex)
+                        next.add(0, word)
+                        word.gap = 0f
+                        piece.gap = gap
+                        used += word.width + gap
+                    } else {
+                        piece.gap = 0f
+                    }
+                    lines += next
                 }
                 index = last + 1
             }
@@ -114,6 +133,17 @@ class WordFlow(val boxes: List<FlowBox>, val lines: Int, val rightToLeft: Boolea
             return WordFlow(boxes, lines.size, base == Script.Direction.RIGHT_TO_LEFT)
         }
 
+        private fun List<PageToken>.gap(
+            before: Piece,
+            after: Piece,
+            metrics: FlowMetrics,
+        ): Float =
+            when {
+                before.cut || after.cut -> metrics.beside
+                joins(this[before.tokens.last], this[after.tokens.first]) -> 0f
+                else -> metrics.space
+            }
+
         private fun joins(before: PageToken, after: PageToken): Boolean =
             before.kind == PageToken.Kind.WORD &&
                 after.kind == PageToken.Kind.WORD &&
@@ -121,9 +151,9 @@ class WordFlow(val boxes: List<FlowBox>, val lines: Int, val rightToLeft: Boolea
 
         private class Piece(
             val tokens: IntRange,
-            val gap: Float,
             val width: Float,
             val cut: Boolean,
+            var gap: Float = 0f,
         )
 
         private fun place(

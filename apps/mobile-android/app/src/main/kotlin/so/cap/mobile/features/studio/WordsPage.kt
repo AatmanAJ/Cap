@@ -4,8 +4,8 @@ import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.TextPaint
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -41,7 +41,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
@@ -69,7 +69,7 @@ import androidx.core.content.res.ResourcesCompat
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import so.cap.kit.FlowBand
 import so.cap.kit.FlowBox
 import so.cap.kit.FlowMetrics
@@ -78,7 +78,6 @@ import so.cap.kit.PageToken
 import so.cap.kit.Script
 import so.cap.kit.SpokenPage
 import so.cap.kit.WordFlow
-import so.cap.kit.WordFold
 import so.cap.mobile.R
 import so.cap.mobile.designsystem.CapMotion
 import so.cap.mobile.designsystem.CapTheme
@@ -111,13 +110,15 @@ internal class WordsStyle(
     val fold = Size(size * 1.1f, size * 0.7f)
     val middle = size * 0.25f
     private val second = with(density) { 118.dp.toPx() } * density.fontScale
-    private val shortest = with(density) { 8.dp.toPx() }
+    private val shortest = with(density) { 24.dp.toPx() }
     val spacing = with(density) { 20.dp.toPx() }
-    private val besideFold = with(density) { 5.dp.toPx() }
-    val metrics = FlowMetrics(width, words().measureText(" "), fold.width + besideFold * 2)
-
-    /** Where the hand rests at a cut: between its mark and the next word, clear of the dots. */
-    val restsBeside = besideFold / 2
+    val metrics =
+        FlowMetrics(
+            width,
+            words().measureText(" "),
+            fold.width,
+            beside = with(density) { 6.dp.toPx() },
+        )
     val baseline = words().run { (line - fontMetrics.descent - fontMetrics.ascent) / 2 }
 
     fun words() =
@@ -155,34 +156,53 @@ internal class WordsStyle(
 
 /** The page as it is laid out for one width and one set of cuts. */
 @Immutable
-internal class WordsView(
+internal class WordsView
+private constructor(
     val page: SpokenPage,
     val gone: BooleanArray,
     val style: WordsStyle,
     val labels: List<String>,
     private val widths: FloatArray,
-    previous: WordsView?,
+    private val flows: Array<WordFlow?>,
 ) {
-    val flows: List<WordFlow> =
-        page.paragraphs.mapIndexed { index, paragraph ->
-            previous
-                ?.takeIf { it.page === page && it.style === style }
-                ?.takeIf { before -> paragraph.all { before.gone[it] == gone[it] } }
-                ?.flows
-                ?.get(index) ?: WordFlow.lay(page.tokens, paragraph, gone, widths, style.metrics)
-        }
+    /** A paragraph is laid out when it is looked at, so a cut never waits for the whole page. */
+    fun flow(paragraph: Int): WordFlow =
+        flows[paragraph]
+            ?: WordFlow.lay(
+                    page.tokens,
+                    page.paragraphs[paragraph],
+                    gone,
+                    widths,
+                    style.metrics,
+                )
+                .also { flows[paragraph] = it }
 
     /** How wide the text of a token is, without measuring it again for every frame. */
     fun natural(token: Int) =
         if (page.tokens[token].kind == PageToken.Kind.PAUSE) widths[token] - style.pauseRoom
         else widths[token]
 
-    fun with(gone: BooleanArray) = WordsView(page, gone, style, labels, widths, this)
+    fun key(box: FlowBox): Arrival.Key {
+        val token = page.tokens[box.tokens.first]
+        return Arrival.Key(token.kind, token.start, token.text, box.cut)
+    }
+
+    fun with(gone: BooleanArray): WordsView {
+        if (gone.contentEquals(this.gone)) return this
+        val kept =
+            Array(flows.size) { index ->
+                flows[index].takeIf { page.paragraphs[index].all { gone[it] == this.gone[it] } }
+            }
+        return WordsView(page, gone, style, labels, widths, kept)
+    }
 
     companion object {
         fun of(page: SpokenPage, gone: BooleanArray, style: WordsStyle): WordsView {
             val labels = page.tokens.map(style::label)
-            return WordsView(page, gone, style, labels, style.widths(page, labels), null)
+            val flows = arrayOfNulls<WordFlow>(page.paragraphs.size)
+            return WordsView(page, gone, style, labels, style.widths(page, labels), flows).also {
+                flows.indices.forEach(it::flow)
+            }
         }
     }
 }
@@ -224,8 +244,22 @@ internal class WordsPageState(
     val list: LazyListState,
     val words: WordsModel,
     view: WordsView,
+    /** Nothing was on the page before these words, so they fade in. */
+    appears: Boolean = false,
 ) {
-    var view by mutableStateOf(view)
+    private var laid by mutableStateOf(view)
+    private var last = view
+
+    /** Follows the cuts by itself, so the words answer in the frame after a tap. */
+    val view: WordsView by derivedStateOf {
+        val laid = laid
+        val before = last.takeIf { it.page === laid.page && it.style === laid.style } ?: laid
+        (if (words.page === laid.page) before.with(words.gone) else before).also { last = it }
+    }
+    var arrival: Arrival? by mutableStateOf(if (appears) Arrival(emptyList(), null) else null)
+        private set
+
+    var isTouched by mutableStateOf(false)
     var margin by mutableFloatStateOf(0f)
     var pull by mutableFloatStateOf(0f)
     var following by mutableStateOf(true)
@@ -234,6 +268,9 @@ internal class WordsPageState(
 
     val current: Boolean
         get() = view.page === words.page
+
+    private fun flow(paragraph: Int) =
+        if (paragraph in view.page.paragraphs.indices) view.flow(paragraph) else null
 
     private class Spot(val paragraph: Int, val flow: WordFlow, val line: Int, val x: Float)
 
@@ -250,7 +287,7 @@ internal class WordsPageState(
                     }
                 ?: return null
         val paragraph = item.key as Int
-        val flow = view.flows.getOrNull(paragraph) ?: return null
+        val flow = flow(paragraph) ?: return null
         val line = ((y - item.offset) / view.style.line).toInt().coerceIn(0, flow.lines - 1)
         return Spot(paragraph, flow, line, at.x - margin)
     }
@@ -331,7 +368,7 @@ internal class WordsPageState(
         val picked = words.selection ?: return null
         val paragraph = view.page.paragraphOf(token)
         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == paragraph }
-        val bands = view.flows.getOrNull(paragraph)?.bands(picked).orEmpty()
+        val bands = flow(paragraph)?.bands(picked).orEmpty()
         val band = (if (last) bands.lastOrNull() else bands.firstOrNull()) ?: return null
         val top = item?.let { it.offset - list.layoutInfo.viewportStartOffset } ?: return null
         return band to top + band.line * view.style.line
@@ -339,7 +376,7 @@ internal class WordsPageState(
 
     /** How far the page is from having a whole line at its top. */
     fun toWholeLine(): Float {
-        val flow = view.flows.getOrNull(list.firstVisibleItemIndex) ?: return 0f
+        val flow = flow(list.firstVisibleItemIndex) ?: return 0f
         val line = view.style.line
         val at = list.firstVisibleItemScrollOffset
         val next = (at / line).roundToInt()
@@ -347,10 +384,111 @@ internal class WordsPageState(
         return rest - at
     }
 
+    /** Everything on the screen with its place in the viewport. */
+    fun spots(): List<Arrival.Spot> {
+        val view = view
+        val info = list.layoutInfo
+        return info.visibleItemsInfo.flatMap { item ->
+            val flow = flow(item.index) ?: return@flatMap emptyList()
+            val top = (item.offset - info.viewportStartOffset).toFloat()
+            flow.boxes
+                .map { box ->
+                    Arrival.Spot(
+                        view.key(box),
+                        FoldedBox(box, 1f),
+                        Offset(box.left, top + box.line * view.style.line),
+                    )
+                }
+                .filter { it.at.y > -view.style.line && it.at.y < info.viewportSize.height }
+        }
+    }
+
+    /**
+     * Shows [next] once nobody is touching or scrolling the text. The line at the top stays where
+     * it is, so words that come in elsewhere never move what is being read.
+     */
+    suspend fun arrive(next: WordsView) {
+        snapshotFlow { isTouched || list.isScrollInProgress }.first { !it }
+        Snapshot.withMutableSnapshot {
+            val before = view
+            val hold = held(next)
+            arrival = Arrival(spots(), before).takeIf { next.style === before.style }
+            words.show(next.page)
+            laid = next
+            hold?.let { (paragraph, offset) -> list.requestScrollToItem(paragraph, offset) }
+        }
+        settle()
+    }
+
+    suspend fun settle() {
+        val arrival = arrival ?: return
+        try {
+            animate(
+                0f,
+                1f,
+                animationSpec = tween(Arrival.MILLIS, easing = LinearEasing),
+            ) { value, _ ->
+                arrival.time = value
+            }
+        } finally {
+            if (this.arrival === arrival) this.arrival = null
+        }
+    }
+
+    /** Where to scroll in [next] so that the line at the top doesn't move. */
+    private fun held(next: WordsView): Pair<Int, Int>? {
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull() ?: return null
+        val flow = flow(item.index) ?: return null
+        val row = ceil(-item.offset / view.style.line).toInt().coerceIn(0, flow.lines - 1)
+        val time = view.page.tokens[flow.on(row).minOf { it.tokens.first }].start
+        val token = next.page.at(time) ?: return null
+        val paragraph = next.page.paragraphOf(token).takeIf { it >= 0 } ?: return null
+        val line = next.flow(paragraph).box(token)?.line ?: return null
+        val top = item.offset + row * view.style.line
+        return paragraph to (line * next.style.line - top).roundToInt()
+    }
+
+    private var room = Int.MAX_VALUE
+
+    /**
+     * Pushes the word being fixed or found ahead of the keyboard, by as much as the page has just
+     * lost, so its line is in sight in every frame.
+     */
+    fun keepInSight(room: Int) {
+        val lost = room < this.room
+        this.room = room
+        val token = words.fixing ?: words.found?.first ?: return
+        if (!lost || list.isScrollInProgress) return
+        val paragraph = view.page.paragraphOf(token)
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == paragraph } ?: return
+        val flow = flow(paragraph) ?: return
+        val row = flow.box(token)?.line ?: return
+        val line = view.style.line
+        val top = item.offset - list.layoutInfo.viewportStartOffset + row * line
+        val isLast = row == flow.lines - 1
+        val below = if (isLast && paragraph == view.page.paragraphs.lastIndex) 0f else line
+        val need = top + line + below + if (isLast) view.style.spacing else 0f
+        val push = minOf(need - room, top).coerceAtLeast(0f)
+        if (push > 0f)
+            list.requestScrollToItem(
+                list.firstVisibleItemIndex,
+                list.firstVisibleItemScrollOffset + ceil(push).toInt(),
+            )
+    }
+
+    fun shows(token: Int): Boolean {
+        val paragraph = view.page.paragraphOf(token)
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == paragraph }
+        val row = flow(paragraph)?.box(token)?.line
+        if (item == null || row == null) return false
+        val top = item.offset - list.layoutInfo.viewportStartOffset + row * view.style.line
+        return top >= 0f && top + view.style.line <= room
+    }
+
     suspend fun reveal(token: Int) {
         val paragraph = view.page.paragraphOf(token)
         if (paragraph < 0) return
-        val line = view.flows[paragraph].box(token)?.line ?: return
+        val line = view.flow(paragraph).box(token)?.line ?: return
         val info = list.layoutInfo
         val height = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
         val item = info.visibleItemsInfo.firstOrNull { it.key == paragraph }
@@ -360,7 +498,7 @@ internal class WordsPageState(
         var first = paragraph
         var above = line
         repeat((height * 0.24f / view.style.line).toInt()) {
-            if (above > 0) above-- else if (first > 0) above = view.flows[--first].lines - 1
+            if (above > 0) above-- else if (first > 0) above = view.flow(--first).lines - 1
         }
         list.animateScrollToItem(first, (above * view.style.line).roundToInt())
     }
@@ -374,6 +512,8 @@ internal fun WordsPage(
     /** What the bar covers at the foot of the page, in pixels. */
     covered: () -> Int,
     modifier: Modifier = Modifier,
+    /** How far the page is only what could be read, behind the offer to read it. */
+    offer: () -> Float = { 0f },
 ) {
     val words = state.words
     val view = state.view
@@ -406,31 +546,40 @@ internal fun WordsPage(
             .collect { token -> if (token != null) state.reveal(token) }
     }
     LaunchedEffect(words.found) { words.found?.let { state.reveal(it.first) } }
-    LaunchedEffect(state) {
-        snapshotFlow {
-            words.fixing to state.list.layoutInfo.run { viewportSize to afterContentPadding }
-        }
-            .collectLatest { (token) -> if (token != null) state.reveal(token) }
+    LaunchedEffect(words.fixing) {
+        words.fixing?.takeUnless(state::shows)?.let { state.reveal(it) }
     }
     LaunchedEffect(words.suggestion) {
         if (words.suggestion != null) words.picked.firstOrNull()?.let { state.reveal(it.first) }
     }
     LazyColumn(
-        modifier.testTag("studio-words-page").wholeLines(state, covered, colors).pointerInput(
-            state
-        ) {
-            awaitEachGesture {
-                pickWords(state, editor) {
-                    haptics.tick()
+        modifier
+            .testTag("studio-words-page")
+            .wholeLines(state, covered, offer, colors)
+            .pointerInput(state) {
+                awaitEachGesture {
+                    try {
+                        pickWords(state, editor) { haptics.tick() }
+                        while (currentEvent.changes.any { it.pressed }) {
+                            awaitPointerEvent(PointerEventPass.Final)
+                        }
+                    } finally {
+                        state.isTouched = false
+                    }
                 }
             }
-        },
+            .layout { measurable, constraints ->
+                val room = constraints.maxHeight - covered()
+                Snapshot.withoutReadObservation { state.keepInSight(room) }
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            },
         state = state.list,
         contentPadding = padding,
         flingBehavior = rememberSnapFlingBehavior(remember(state) { WholeLines(state) }),
     ) {
-        items(view.flows.size, key = { it }, contentType = { "words" }) { index ->
-            Paragraph(index, view, words, editor, now, colors, state.margin)
+        items(view.page.paragraphs.size, key = { it }, contentType = { "words" }) { index ->
+            Paragraph(index, state, view, words, editor, now, colors, offer)
         }
     }
 }
@@ -446,56 +595,88 @@ private class WholeLines(private val state: WordsPageState) : SnapLayoutInfoProv
 
 /**
  * Every line is shown or hidden whole, with its marking, so none is ever cut through. The last one
- * that fits is faint while there is more below it.
+ * that fits is faint while there is more below it, also when a paragraph ends there.
  */
 private fun Modifier.wholeLines(
     state: WordsPageState,
     covered: () -> Int,
+    offer: () -> Float,
     colors: WordsColors,
 ): Modifier = drawWithContent {
     drawContent()
     val info = state.list.layoutInfo
-    val line = state.view.style.line
+    val style = state.view.style
+    val line = style.line
     val foot = size.height - covered()
-    val last = info.visibleItemsInfo.lastOrNull() ?: return@drawWithContent
-    val more =
-        if (last.index < info.totalItemsCount - 1) 1f
-        else {
-            val end = last.offset + last.size - state.view.style.spacing - info.viewportStartOffset
-            (1 - (foot - end) / (line * LAST_CLEAR)).coerceIn(0f, 1f)
+    state.arrival?.let { arrival ->
+        val from = arrival.from ?: return@let
+        val alpha = arrival.leavingAlpha
+        if (alpha <= 0f) return@let
+        for (spot in arrival.leaving) {
+            val box = spot.place.box
+            translate(state.margin, spot.at.y - box.line * line) {
+                if (box.cut) fold(box, from.style, colors, alpha)
+                else word(from, FoldedBox(box, alpha), arrival.ink, colors, null, offer())
+            }
         }
-    fun shown(top: Float) =
-        minOf(1 + (top / line - CLEAR_TOP) / SOFT, atFoot(foot - top - line, line, more))
+    }
+    fun shown(top: Float, next: Float?) =
+        minOf(1 + (top / line - CLEAR_TOP) / SOFT, atFoot(foot - top - line, next, line))
             .coerceIn(0f, 1f)
+    val tops = mutableMapOf<Float, Float>()
     for (item in info.visibleItemsInfo) {
         val start = (item.offset - info.viewportStartOffset).toFloat()
+        val rows = ((item.size - style.spacing) / line).roundToInt()
         for (row in 0 until ceil(item.size / line).toInt()) {
             val top = start + row * line
             if (top + line <= 0f || top >= foot) continue
-            val hidden = 1 - shown(top)
-            if (hidden > 0f) {
+            val next =
+                when {
+                    row < rows - 1 -> foot - top - line * 2
+                    item.index < info.totalItemsCount - 1 -> foot - start - item.size - line
+                    else -> null
+                }
+            val visible = shown(top, next)
+            tops[top] = visible
+            if (visible < 1f) {
                 val from = maxOf(0f, top)
-                val end =
-                    minOf(top + line, item.offset - info.viewportStartOffset + item.size.toFloat())
+                val end = minOf(top + line, start + item.size)
                 drawRect(
                     colors.canvas,
                     Offset(0f, from),
                     Size(size.width, (end - from).coerceAtLeast(0f)),
-                    alpha = hidden,
+                    alpha = 1 - visible,
                 )
             }
         }
     }
+    val offered = offer()
+    if (offered > 0f)
+        drawRect(
+            Brush.verticalGradient(
+                0f to colors.canvas.copy(alpha = 0f),
+                1f to colors.canvas,
+                startY = 0f,
+                endY = foot,
+            ),
+            size = Size(size.width, foot.coerceAtLeast(0f)),
+            alpha = offered,
+        )
     drawRect(colors.canvas, Offset(0f, foot), Size(size.width, size.height - foot))
-    with(state) { ends() }.forEach { (at, top) -> handle(at, colors, shown(top)) }
+    with(state) { ends() }
+        .forEach { (at, top) ->
+            val visible = tops.minByOrNull { abs(it.key - top) }?.value ?: 0f
+            handle(at, colors, visible)
+        }
 }
 
-private fun atFoot(room: Float, line: Float, more: Float): Float {
-    val faint =
-        if (room < 0f) FAINT_LINE * (1 + room / line / SOFT)
-        else FAINT_LINE + (1 - FAINT_LINE) * ((room / line - CLEAR) / SOFT_CLEAR).coerceIn(0f, 1f)
-    return 1 - more * (1 - faint.coerceAtLeast(0f))
-}
+/** [room] is what is left below a line, [next] what is left below the one after it. */
+private fun atFoot(room: Float, next: Float?, line: Float): Float =
+    when {
+        room < 0f -> (if (next == null) 1f else FAINT_LINE) * (1 + room / line / SOFT)
+        next == null -> 1f
+        else -> 1 - (1 - FAINT_LINE) * (-next / line / SOFT_CLEAR).coerceIn(0f, 1f)
+    }.coerceAtLeast(0f)
 
 /** Sideways picks words and up or down scrolls, so neither has to wait for the other. */
 private suspend fun AwaitPointerEventScope.pickWords(
@@ -505,6 +686,7 @@ private suspend fun AwaitPointerEventScope.pickWords(
 ) {
     val words = state.words
     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+    state.isTouched = true
     val wasScrolling = state.list.isScrollInProgress
     if (!state.current) return
     val handle = state.end(down.position, HANDLE_REACH.toPx())
@@ -579,80 +761,24 @@ private suspend fun AwaitPointerEventScope.follow(
     }
 }
 
-/** Where every word of a paragraph is, at rest and while it closes over a cut. */
-@Stable
-private class ParagraphMotion(view: WordsView, flow: WordFlow) {
-    private class Fold(val from: WordFlow, val steps: WordFold)
-
-    private val time = Animatable(1f)
-    private var fold: Fold? by mutableStateOf(null)
-
-    var view by mutableStateOf(view)
-        private set
-
-    var flow by mutableStateOf(flow)
-        private set
-
-    val isMoving: Boolean
-        get() = fold != null
-
-    val lines: Float
-        get() = fold?.steps?.lines(time.value) ?: flow.lines.toFloat()
-
-    /** The marking goes with the words that are being cut. */
-    fun marking(picked: List<FlowBand>): List<FlowBand> = fold?.steps?.cutting(time.value) ?: picked
-
-    fun boxes(): List<FoldedBox> =
-        fold?.steps?.at(time.value) ?: flow.boxes.map { FoldedBox(it, 1f) }
-
-    /** Where the hand is on [token]: it travels with the words, so it is never out of sight. */
-    fun hand(token: Int, through: Float): Offset? {
-        val to = flow.box(token)?.let { place(it, through) }
-        val fold = fold ?: return to
-        val from = fold.from.box(token)?.let { place(it, through) } ?: return to
-        return lerp(from, to ?: return from, fold.steps.slide(time.value))
-    }
-
-    private fun place(box: FlowBox, through: Float): Offset {
-        val along = if (box.cut) box.width - view.style.restsBeside else box.width * through
-        val x = if (flow.rightToLeft) box.right - along else box.left + along
-        return Offset(x, box.line.toFloat())
-    }
-
-    suspend fun move(view: WordsView, flow: WordFlow) {
-        if (this.flow === flow) {
-            this.view = view
-            return
-        }
-        if (fold != null) time.animateTo(1f, tween(HURRY_MILLIS, easing = LinearEasing))
-        val folds = this.view.page.tokens.size == view.page.tokens.size
-        val from = this.flow
-        if (folds) time.snapTo(0f)
-        Snapshot.withMutableSnapshot {
-            fold = if (folds) Fold(from, WordFold(from, flow)) else null
-            this.view = view
-            this.flow = flow
-        }
-        if (folds) time.animateTo(1f, tween(WordFold.MILLIS, easing = LinearEasing))
-        fold = null
-    }
-}
-
 @Composable
 private fun Paragraph(
     index: Int,
+    state: WordsPageState,
     view: WordsView,
     words: WordsModel,
     editor: StudioEditorModel,
     now: State<Int?>,
     colors: WordsColors,
-    margin: Float,
+    offer: () -> Float,
 ) {
-    val flow = view.flows[index]
+    val margin = state.margin
+    val flow = view.flow(index)
     val paragraph = view.page.paragraphs[index]
     val style = view.style
-    val motion = remember { ParagraphMotion(view, flow) }
-    LaunchedEffect(view, flow) { motion.move(view, flow) }
+    val motion = remember(view.page, style) { ParagraphMotion(view, flow) }
+    SideEffect { motion.begin(view, flow) }
+    LaunchedEffect(motion, flow) { motion.move(view, flow) }
     val picked by
         remember(flow) { derivedStateOf { words.picked.flatMap { flow.bandsIn(paragraph, it) } } }
     val found by
@@ -666,11 +792,7 @@ private fun Paragraph(
     val here by remember(paragraph) { derivedStateOf { now.value?.takeIf { it in paragraph } } }
     val lastPicked = remember { mutableStateOf(emptyList<FlowBand>()) }
     if (picked.isNotEmpty()) SideEffect { lastPicked.value = picked }
-    // Words that are being cut keep their marking until the page is laid out without them, so both
-    // go together.
-    val going by
-        remember(view) { derivedStateOf { words.page === view.page && words.gone !== view.gone } }
-    val isMarked = picked.isNotEmpty() || (going && lastPicked.value.isNotEmpty())
+    val isMarked = picked.isNotEmpty()
     val marked by
         animateFloatAsState(
             if (isMarked) 1f else 0f,
@@ -719,6 +841,7 @@ private fun Paragraph(
                 layout(placeable.width, height) { placeable.place(0, 0) }
             }
             .drawWithContent {
+                state.arrival?.compare(state::spots)
                 translate(margin) {
                     val token = here
                     val box = token?.let { now ->
@@ -730,12 +853,16 @@ private fun Paragraph(
                             motion.view.page.tokens[token].kind != PageToken.Kind.SPEECH
                     ) {
                         val place = box.box
-                        band(
-                            FlowBand(place.line, place.left, place.right),
-                            style.line,
-                            colors.now,
-                            box.alpha,
-                        )
+                        val key = view.key(place)
+                        val by = state.arrival?.shift(key) ?: Offset.Zero
+                        translate(by.x, by.y) {
+                            band(
+                                FlowBand(place.line, place.left, place.right),
+                                style.line,
+                                colors.now,
+                                box.alpha * (1 - offer()) * (state.arrival?.alpha(key) ?: 1f),
+                            )
+                        }
                     }
                     if (!motion.isMoving) {
                         found.forEach { (band, strong) ->
@@ -755,7 +882,17 @@ private fun Paragraph(
                 }
                 drawContent()
                 translate(margin) {
-                    here?.let { hand(it, motion, editor, style, colors) }
+                    val token = here
+                    if (token == null) motion.hand = null
+                    else {
+                        val by =
+                            state.arrival?.let { arrival ->
+                                flow.box(token)?.let { arrival.shift(view.key(it)) }
+                            } ?: Offset.Zero
+                        translate(by.x, by.y) {
+                            hand(token, motion, editor, style, colors, 1 - offer())
+                        }
+                    }
                 }
             }
             // The words have a layer of their own, so the hand moves over them without them being
@@ -764,22 +901,32 @@ private fun Paragraph(
             .drawBehind {
                 translate(margin) {
                     val strong = found.filter { it.second }.map { it.first }
-                    for (place in motion.boxes()) {
+                    val arrival = state.arrival
+                    arrival?.compare(state::spots)
+                    for (rest in motion.boxes()) {
+                        val key = arrival?.let { motion.view.key(rest.box) }
+                        val by = key?.let(arrival::shift) ?: Offset.Zero
+                        val place =
+                            if (key == null) rest
+                            else rest.copy(alpha = rest.alpha * arrival.alpha(key))
                         val box = place.box
-                        if (box.cut) fold(box, style, colors, place.alpha)
-                        else
-                            word(
-                                motion.view,
-                                place,
-                                ink,
-                                colors,
-                                when {
-                                    motion.isMoving -> null
-                                    strong.any { it.covers(box) } -> DARK_ON_FOUND
-                                    picked.any { it.covers(box) } -> colors.text
-                                    else -> null
-                                },
-                            )
+                        translate(by.x, by.y) {
+                            if (box.cut) fold(box, style, colors, place.alpha)
+                            else
+                                word(
+                                    motion.view,
+                                    place,
+                                    ink,
+                                    colors,
+                                    when {
+                                        motion.isMoving -> null
+                                        strong.any { it.covers(box) } -> DARK_ON_FOUND
+                                        picked.any { it.covers(box) } -> colors.text
+                                        else -> null
+                                    },
+                                    offer(),
+                                )
+                        }
                     }
                 }
             }
@@ -817,21 +964,24 @@ private fun DrawScope.hand(
     editor: StudioEditorModel,
     style: WordsStyle,
     colors: WordsColors,
+    alpha: Float,
 ) {
+    if (alpha <= 0f) return
     val word = motion.view.page.tokens[token]
     val through =
         if (!word.timed) 0.5f
         else ((editor.playheadSource - word.start) / word.duration).coerceIn(0.0, 1.0).toFloat()
     val at = motion.hand(token, through) ?: return
+    motion.hand = at
     drawCapHand(
         tip = Offset(at.x, (at.y + 1) * style.line - 1.dp.toPx()),
         length = style.line + 1.dp.toPx(),
-        color = colors.hand,
+        color = colors.hand.copy(alpha = alpha),
         headWidth = 9.dp,
     )
 }
 
-private class WordsInk(val style: WordsStyle) {
+internal class WordsInk(val style: WordsStyle) {
     private val words = style.words()
     private val pauses = style.pauses()
 
@@ -862,6 +1012,7 @@ private fun DrawScope.word(
     ink: WordsInk,
     colors: WordsColors,
     tint: Color?,
+    offer: Float,
 ) {
     val style = ink.style
     val box = place.box
@@ -875,13 +1026,15 @@ private fun DrawScope.word(
             Offset(box.left, top + (style.line - height) / 2),
             Size(box.width, height),
             CornerRadius(height / 2),
+            alpha = place.alpha * (1 - offer * DIM),
         )
         return
     }
     val pause = token.kind == PageToken.Kind.PAUSE
     val text = view.labels[index]
     val paint = ink.paint(token)
-    val color = (tint ?: if (pause) colors.quiet else colors.text).copy(alpha = place.alpha)
+    val color =
+        (tint ?: if (pause) colors.quiet else colors.text).copy(alpha = place.alpha * (1 - offer))
     paint.color = color.toArgb()
     val natural = view.natural(index)
     var left = box.left
@@ -919,16 +1072,15 @@ private fun DrawScope.word(
 }
 
 private const val SCROLL_LINES = 9f
-private const val HURRY_MILLIS = 90
+private const val DIM = 0.45f
 private val BAND_REACH = 2.5.dp
 private val HANDLE_OUT = 4.5.dp
 private const val FAINT_LINE = 0.38f
 
-// In lines: how far a line goes while it appears, and how much room below it means it isn't the
-// last one that fits.
+// In lines: how far a line goes while it appears, and how far the one after it does before this one
+// is
+// no longer the last that fits.
 private const val SOFT = 0.12f
-private const val CLEAR = 0.85f
-private const val LAST_CLEAR = 0.25f
 private const val SOFT_CLEAR = 0.3f
 private const val CLEAR_TOP = 0.02f
 private val DARK_ON_FOUND = Color(0xFF081A3D)

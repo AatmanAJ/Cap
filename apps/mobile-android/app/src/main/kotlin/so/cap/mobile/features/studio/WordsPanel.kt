@@ -9,16 +9,15 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -27,10 +26,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -39,6 +40,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -46,13 +48,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,7 +70,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -80,12 +89,15 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.reflect.KClass
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import so.cap.kit.Doubt
 import so.cap.kit.ModelFailure
 import so.cap.kit.SpeechAnalysis
 import so.cap.kit.SpokenPage
@@ -158,23 +170,6 @@ internal fun WordsPanel(
     onCut: () -> Unit = {},
     onPage: (WordsPageState) -> Unit = {},
 ) {
-    val fixes = editor.history.current.wordFixes
-    val duration = editor.timeline.sourceDuration
-    LaunchedEffect(analysis, fixes, duration) {
-        if (analysis == null) return@LaunchedEffect
-        words.show(
-            withContext(Dispatchers.Default) {
-                SpokenPage.build(
-                    analysis.transcript?.words.orEmpty(),
-                    analysis.silences,
-                    duration,
-                    analysis.speech,
-                    analysis.heardUntil ?: duration,
-                    fixes,
-                )
-            }
-        )
-    }
     DisposableEffect(words) { onDispose { words.clear() } }
     BackHandler(words.fixing != null || words.picked.isNotEmpty() || words.query != null) {
         when {
@@ -184,132 +179,300 @@ internal fun WordsPanel(
         }
     }
     val notice = notice(analysis, state, modelStatus)
-    val offered = bar(words, analysis, state, modelStatus)
-    BoxWithConstraints(modifier.testTag("studio-words")) {
-        Column(Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                words.fixing == null,
-                enter =
-                    expandVertically(CapMotion.smooth(IntSize(1, 1))) +
-                        fadeIn(tween(BAR_IN, BAR_OUT)),
-                exit =
-                    shrinkVertically(CapMotion.smooth(IntSize(1, 1))) + fadeOut(CapMotion.fade()),
-            ) {
-                WordsHeader(
-                    words,
-                    status(state, modelStatus),
-                    progress(state, modelStatus),
-                    isNew,
-                    onDone,
-                )
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val context = LocalContext.current
-                val density = LocalDensity.current
-                val margin = with(density) { SIDE.toPx() }
-                val width = constraints.maxWidth - margin * 2
-                val style =
-                    remember(context, density, width) { WordsStyle(context, density, width) }
-                val list = rememberLazyListState()
-                var page by remember { mutableStateOf<WordsPageState?>(null) }
-                val shown = words.page
-                val gone = words.gone
-                LaunchedEffect(shown, gone, style) {
-                    val before = page?.view
-                    val view =
-                        withContext(Dispatchers.Default) {
-                            if (before?.page === shown && before.style === style) before.with(gone)
-                            else WordsView.of(shown, gone, style)
-                        }
-                    val ready = page
-                    if (ready != null) ready.view = view
-                    else if (view.flows.isNotEmpty())
-                        page = WordsPageState(list, words, view).also(onPage)
-                }
-                var bar by remember { mutableIntStateOf(0) }
-                val ready = page
-                Column(Modifier.fillMaxSize()) {
-                    if (notice != null)
-                        Text(
-                            stringResource(notice),
-                            Modifier.padding(horizontal = SIDE, vertical = 12.dp).semantics {
-                                liveRegion = LiveRegionMode.Polite
-                            },
-                            color = CapTheme.colors.onCanvasSecondary,
-                            style = CapType.bodyText,
-                        )
-                    if (
-                        ready != null &&
-                            ready.view.flows.isNotEmpty() &&
-                            (notice == null || !shown.isSilent)
-                    ) {
-                        ready.margin = margin
-                        WordsPage(
-                            ready,
-                            editor,
-                            PaddingValues(
-                                top = 8.dp,
-                                bottom = with(density) { bar.toDp() } + 28.dp,
-                            ),
-                            { bar },
-                            Modifier.fillMaxWidth().weight(1f),
-                        )
+    val foot = foot(words, analysis, state, modelStatus, modelBytes, connection)
+    val doubted =
+        remember(analysis) {
+            analysis?.finished == true && Doubt.about(analysis.transcript?.words.orEmpty())
+        }
+    var tip by remember { mutableStateOf(Tip.CUT.takeIf { isNew }) }
+    Column(modifier.testTag("studio-words")) {
+        WordsHeader(
+            words,
+            status(state, modelStatus)
+                ?: stringResource(R.string.words_doubt).takeIf { doubted }
+                ?: tip?.takeIf {
+                        words.page.hasWords && words.picked.isEmpty() && !words.hasRestored
                     }
+                    ?.let { stringResource(it.text) },
+            progress(state, modelStatus),
+            onDone,
+            Modifier.makingRoom(words.fixing != null),
+        )
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val density = LocalDensity.current
+            val margin = with(density) { SIDE.toPx() }
+            val page = page(words, editor, analysis, constraints.maxWidth - margin * 2, onPage)
+            val room = remember { FootRoom() }
+            room.target = foot::class
+            val covered by
+                animateIntAsState(
+                    room.height,
+                    tween(ROOM_MILLIS),
+                    label = "words foot",
+                )
+            LaunchedEffect(page) {
+                if (page != null) {
+                    repeat(SETTLING_FRAMES) { withFrameNanos {} }
+                    room.isSettled = true
                 }
-                WordsBar(
-                    words,
-                    editor,
-                    offered,
-                    modelStatus,
-                    modelBytes,
-                    connection,
+            }
+            Column(Modifier.fillMaxSize()) {
+                if (notice != null)
+                    Text(
+                        stringResource(notice),
+                        Modifier.padding(horizontal = SIDE, vertical = 12.dp).semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                        color = CapTheme.colors.onCanvasSecondary,
+                        style = CapType.bodyText,
+                    )
+                if (page != null && (notice == null || !words.page.isSilent)) {
+                    page.margin = margin
+                    val offer =
+                        animateFloatAsState(
+                            if (foot is Foot.Show) 1f else 0f,
+                            CapMotion.smooth(),
+                            label = "words offered",
+                        )
+                    WordsPage(
+                        page,
+                        editor,
+                        PaddingValues(
+                            top = 8.dp,
+                            bottom = with(density) { room.height.toDp() } + 28.dp,
+                        ),
+                        { if (room.isSettled) covered else room.height },
+                        Modifier.fillMaxWidth().weight(1f),
+                        { offer.value },
+                    )
+                }
+            }
+            WordsFoot(
+                words,
+                editor,
+                foot,
+                FootActions(
                     onShowWords,
                     onUseMobileData,
                     onTryAgain,
-                    onCut,
-                    Modifier.align(Alignment.BottomCenter).onSizeChanged { bar = it.height },
-                )
-            }
+                    onCut = {
+                        if (tip == Tip.CUT) tip = Tip.RESTORE
+                        onCut()
+                    },
+                ),
+                room,
+                Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }
 
-private enum class Bar {
-    NONE,
-    FIX,
-    PICKED,
-    SHOW,
-    WAITING,
-    DOWNLOAD_FAILED,
-    FAILED,
-    READY,
+/** What somebody who is here for the first time can do next. */
+private enum class Tip(@StringRes val text: Int) {
+    CUT(R.string.words_hint),
+    RESTORE(R.string.words_hint_restore),
 }
 
-private fun bar(
+/** The page for what is known so far, laid out off the screen before it is shown. */
+@Composable
+private fun page(
+    words: WordsModel,
+    editor: StudioEditorModel,
+    analysis: SpeechAnalysis?,
+    width: Float,
+    onPage: (WordsPageState) -> Unit,
+): WordsPageState? {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val list = rememberLazyListState()
+    val style = remember(context, density, width) { WordsStyle(context, density, width) }
+    val fixes = editor.history.current.wordFixes
+    val duration = editor.timeline.sourceDuration
+    val wasKnown = remember { analysis != null }
+    var page by remember { mutableStateOf<WordsPageState?>(null) }
+    LaunchedEffect(analysis, fixes, duration, style) {
+        if (analysis == null) return@LaunchedEffect
+        val timeline = editor.history.current.timeline
+        val next =
+            withContext(Dispatchers.Default) {
+                val spoken =
+                    SpokenPage.build(
+                        analysis.transcript?.words.orEmpty(),
+                        analysis.silences,
+                        duration,
+                        analysis.speech,
+                        analysis.heardUntil ?: duration,
+                        fixes,
+                    )
+                WordsView.of(spoken, spoken.gone(timeline), style)
+            }
+        val before = page
+        if (before != null) {
+            before.arrive(next)
+            return@LaunchedEffect
+        }
+        Snapshot.withMutableSnapshot {
+            words.show(next.page)
+            if (next.page.paragraphs.isNotEmpty())
+                page = WordsPageState(list, words, next, appears = !wasKnown).also(onPage)
+        }
+        page?.settle()
+    }
+    return page?.takeIf { it.view.page.paragraphs.isNotEmpty() }
+}
+
+/**
+ * The bar above the words. It hands its room to the keyboard while a word is typed, in step with
+ * it, and takes it back the same way.
+ */
+@Composable
+private fun Modifier.makingRoom(isTyping: Boolean): Modifier {
+    val keyboard = WindowInsets.ime
+    val density = LocalDensity.current
+    var isAway by remember { mutableStateOf(false) }
+    if (isTyping) SideEffect { isAway = true }
+    LaunchedEffect(isTyping) {
+        if (isTyping) return@LaunchedEffect
+        snapshotFlow { keyboard.getBottom(density) }.first { it == 0 }
+        isAway = false
+    }
+    fun shown(density: Density) =
+        if (!isAway) 1f
+        else
+            1 -
+                (keyboard.getBottom(density) / with(density) { KEYBOARD_NEAR.toPx() }).coerceIn(
+                    0f,
+                    1f,
+                )
+    return graphicsLayer {
+        alpha = shown(this)
+        clip = isAway
+    }
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val height = (placeable.height * shown(this)).roundToInt()
+            layout(placeable.width, height) { placeable.place(0, height - placeable.height) }
+        }
+}
+
+/** What the page has under it. It keeps what it says while it leaves. */
+@Immutable
+private sealed interface Foot {
+    data object None : Foot
+
+    data class Fix(val token: Int, val heard: String, val same: Int) : Foot
+
+    data class Picked(
+        val runs: Int,
+        val words: Int,
+        val isFillers: Boolean,
+        val isGone: Boolean,
+        val hasTime: Boolean,
+        val seconds: Double,
+        val canFix: Boolean,
+        val first: Int,
+    ) : Foot {
+        val possible: Boolean
+            get() = hasTime && seconds > 0
+    }
+
+    data class Show(val bytes: Long, val connection: Connection) : Foot
+
+    data class Waiting(val connection: Connection) : Foot
+
+    data class Ask(@StringRes val text: Int, val downloads: Boolean) : Foot
+
+    data class Ready(
+        val fillers: Int,
+        val cutFillers: Int,
+        val pauses: Int,
+        val cutPauses: Int,
+    ) : Foot
+}
+
+private fun foot(
     words: WordsModel,
     analysis: SpeechAnalysis?,
     state: StudioSpeech.State,
     modelStatus: SpeechModelStatus,
-): Bar {
+    bytes: Long,
+    connection: Connection,
+): Foot {
+    val failure = (state as? StudioSpeech.State.Failed)?.message
+    val isDamaged = failure == R.string.captions_model_damaged
     val unread = analysis != null && !analysis.finished && analysis.speech.isNotEmpty()
+    val fixing = words.fixing
     return when {
-        words.fixing != null -> Bar.FIX
-        words.picked.isNotEmpty() -> Bar.PICKED
-        state is StudioSpeech.State.Failed &&
-            state.message != R.string.captions_no_audio &&
-            state.message != R.string.captions_unsupported -> Bar.FAILED
-        unread && modelStatus == SpeechModelStatus.Absent -> Bar.SHOW
-        unread && modelStatus == SpeechModelStatus.Waiting -> Bar.WAITING
-        unread && modelStatus is SpeechModelStatus.Failed -> Bar.DOWNLOAD_FAILED
-        words.query != null || state != StudioSpeech.State.Idle -> Bar.NONE
-        analysis == null || (unread && modelStatus != SpeechModelStatus.Unsupported) -> Bar.NONE
-        words.fillers.isNotEmpty() ||
-            words.pauses.isNotEmpty() ||
-            words.cutFillers.isNotEmpty() ||
-            words.cutPauses.isNotEmpty() -> Bar.READY
-        else -> Bar.NONE
+        fixing != null ->
+            Foot.Fix(
+                fixing,
+                SpokenPage.bare(words.page.tokens[fixing].text),
+                words.sameWords(fixing).size,
+            )
+        words.picked.isNotEmpty() -> picked(words)
+        isDamaged && modelStatus == SpeechModelStatus.Absent ->
+            Foot.Ask(R.string.words_model_damaged, downloads = true)
+        failure != null &&
+            !isDamaged &&
+            failure != R.string.captions_no_audio &&
+            failure != R.string.captions_unsupported -> Foot.Ask(failure, downloads = false)
+        unread && modelStatus == SpeechModelStatus.Absent -> Foot.Show(bytes, connection)
+        (unread || isDamaged) && modelStatus == SpeechModelStatus.Waiting ->
+            Foot.Waiting(connection)
+        (unread || isDamaged) && modelStatus is SpeechModelStatus.Failed ->
+            Foot.Ask(downloadFailed(modelStatus), downloads = true)
+        words.query != null || state != StudioSpeech.State.Idle -> Foot.None
+        analysis == null || (unread && modelStatus != SpeechModelStatus.Unsupported) -> Foot.None
+        else ->
+            Foot.Ready(
+                    words.fillers.size,
+                    words.cutFillers.size,
+                    words.pauses.size,
+                    words.cutPauses.size,
+                )
+                .takeIf { it.fillers + it.cutFillers + it.pauses + it.cutPauses > 0 } ?: Foot.None
     }
 }
+
+private fun picked(words: WordsModel): Foot.Picked {
+    val picked = words.picked
+    return Foot.Picked(
+        picked.size,
+        words.pickedWords,
+        words.suggestion == WordsModel.Suggestion.FILLERS,
+        picked.all { run -> run.all { words.gone[it] } },
+        words.cuts.isNotEmpty(),
+        words.seconds,
+        words.suggestion == null && words.single != null,
+        picked.first().first,
+    )
+}
+
+/** How high the foot is. What is coming counts at once, so no words are ever seen through it. */
+@Stable
+private class FootRoom {
+    private val heights = mutableStateMapOf<KClass<out Foot>, Int>()
+
+    var target: KClass<out Foot> by mutableStateOf(Foot.None::class)
+    var isSettled by mutableStateOf(false)
+
+    private var latest = 0
+
+    val height: Int
+        get() = if (target == Foot.None::class) 0 else heights[target] ?: latest
+
+    fun measured(foot: Foot, height: Int) {
+        heights[foot::class] = height
+        latest = height
+    }
+}
+
+private class FootActions(
+    val onShowWords: () -> Unit,
+    val onUseMobileData: () -> Unit,
+    val onTryAgain: () -> Unit,
+    val onCut: () -> Unit,
+)
 
 @StringRes
 internal fun downloadFailed(status: SpeechModelStatus): Int =
@@ -335,17 +498,16 @@ private fun notice(
 @Composable
 private fun status(state: StudioSpeech.State, modelStatus: SpeechModelStatus): String? =
     when {
-        state is StudioSpeech.State.Transcribing ->
-            state.remaining
-                ?.takeIf { it >= WORTH_SAYING }
-                ?.let { timeLeft(LocalResources.current, it) }
-                ?: stringResource(R.string.words_reading)
+        state is StudioSpeech.State.Transcribing && (state.remaining ?: 0) >= WORTH_SAYING ->
+            timeLeft(LocalResources.current, state.remaining)
         modelStatus is SpeechModelStatus.Downloading ->
             stringResource(
                 R.string.words_getting_ready,
                 (modelStatus.received * 100 / modelStatus.total.coerceAtLeast(1)).toInt(),
             )
-        state == StudioSpeech.State.Listening -> stringResource(R.string.words_listening)
+        modelStatus == SpeechModelStatus.Ready &&
+            (state == StudioSpeech.State.Listening || state is StudioSpeech.State.Transcribing) ->
+            stringResource(R.string.words_reading)
         else -> null
     }
 
@@ -362,12 +524,13 @@ private fun WordsHeader(
     words: WordsModel,
     status: String?,
     progress: Float?,
-    isNew: Boolean,
     onDone: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val fill = CapTheme.colors.link
     Row(
-        Modifier.fillMaxWidth()
+        modifier
+            .fillMaxWidth()
             .heightIn(min = 48.dp)
             .drawBehind {
                 if (progress != null) {
@@ -386,22 +549,18 @@ private fun WordsHeader(
             SearchField(words)
             return@Row
         }
-        BackButton(onDone)
+        BackButton { if (words.fixing != null) words.cancelFix() else onDone() }
         Text(
             stringResource(R.string.studio_tool_words),
             Modifier.semantics { heading() },
             color = Color.White,
             style = CapType.control,
         )
-        val hint =
-            stringResource(R.string.words_hint).takeIf {
-                isNew && words.page.hasWords && words.picked.isEmpty()
-            }
         Text(
-            status ?: hint.orEmpty(),
+            status.orEmpty(),
             Modifier.weight(1f).padding(horizontal = 12.dp).testTag("words-status"),
             color = CapTheme.colors.onCanvasSecondary,
-            style = CapType.secondary.monospacedDigit(),
+            style = CapType.bodyText.monospacedDigit(),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -472,95 +631,98 @@ private fun RowScope.SearchField(words: WordsModel) {
             ) {
                 words.nextMatch(1)
             }
-        }
-    }
-}
-
-@Composable
-private fun WordsBar(
-    words: WordsModel,
-    editor: StudioEditorModel,
-    bar: Bar,
-    modelStatus: SpeechModelStatus,
-    modelBytes: Long,
-    connection: Connection,
-    onShowWords: () -> Unit,
-    onUseMobileData: () -> Unit,
-    onTryAgain: () -> Unit,
-    onCut: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    AnimatedContent(
-        bar,
-        modifier.fillMaxWidth(),
-        transitionSpec = {
-            // One set of words leaves before the next arrives, so they are never read through each
-            // other.
-            fadeIn(tween(BAR_IN, BAR_OUT)) togetherWith
-                fadeOut(tween(BAR_OUT)) using
-                SizeTransform(clip = false) { _, _ -> CapMotion.smooth(IntSize(1, 1)) }
-        },
-        contentAlignment = Alignment.BottomCenter,
-        label = "words bar",
-    ) { shown ->
-        if (shown == Bar.NONE) {
-            Spacer(Modifier.fillMaxWidth())
-            return@AnimatedContent
-        }
-        Column(
-            Modifier.fillMaxWidth()
-                .pointerInput(Unit) {}
-                .padding(start = SIDE, end = SIDE, top = 4.dp, bottom = 12.dp)
-        ) {
-            when (shown) {
-                Bar.FIX -> FixBar(words)
-                Bar.PICKED -> PickedBar(words, editor, onCut)
-                Bar.SHOW -> ShowBar(modelBytes, connection, onShowWords)
-                Bar.WAITING ->
-                    AskBar(
-                        stringResource(connection.wait),
-                        stringResource(R.string.words_use_mobile_data).takeIf {
-                            connection == Connection.METERED
-                        },
-                        onUseMobileData,
-                    )
-                Bar.DOWNLOAD_FAILED ->
-                    AskBar(
-                        stringResource(downloadFailed(modelStatus)),
-                        stringResource(R.string.words_try_again),
-                        onShowWords,
-                    )
-                Bar.FAILED ->
-                    AskBar(
-                        stringResource(R.string.captions_failed),
-                        stringResource(R.string.words_try_again),
-                        onTryAgain,
-                    )
-                Bar.READY -> ReadyBar(words)
-                Bar.NONE -> Unit
+        } else {
+            EditorIcon(CapIcons.Close, stringResource(R.string.words_search_clear), true) {
+                typed.clearText()
             }
         }
     }
 }
 
 @Composable
-private fun ShowBar(bytes: Long, connection: Connection, onShowWords: () -> Unit) {
-    val size = Formatter.formatShortFileSize(LocalContext.current, bytes)
+private fun WordsFoot(
+    words: WordsModel,
+    editor: StudioEditorModel,
+    foot: Foot,
+    actions: FootActions,
+    room: FootRoom,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedContent(
+        foot,
+        modifier.fillMaxWidth(),
+        transitionSpec = {
+            fadeIn(tween(FOOT_IN, FOOT_IN_AFTER)) togetherWith fadeOut(tween(FOOT_OUT)) using null
+        },
+        contentAlignment = Alignment.BottomCenter,
+        contentKey = { it::class },
+        label = "words foot",
+    ) { shown ->
+        if (shown is Foot.None) {
+            Spacer(Modifier.fillMaxWidth())
+            return@AnimatedContent
+        }
+        Column(
+            Modifier.fillMaxWidth()
+                .onSizeChanged { room.measured(shown, it.height) }
+                .pointerInput(Unit) {}
+                .padding(start = SIDE, end = SIDE, top = 4.dp, bottom = 12.dp)
+        ) {
+            when (shown) {
+                is Foot.Fix -> FixBar(shown, words)
+                is Foot.Picked -> PickedBar(shown, words, editor, actions.onCut)
+                is Foot.Show -> ShowBar(shown, actions.onShowWords)
+                is Foot.Waiting ->
+                    AskBar(
+                        stringResource(shown.connection.wait),
+                        stringResource(R.string.words_use_mobile_data).takeIf {
+                            shown.connection == Connection.METERED
+                        },
+                        actions.onUseMobileData,
+                    )
+                is Foot.Ask ->
+                    AskBar(
+                        stringResource(shown.text),
+                        stringResource(
+                            if (shown.text == R.string.words_model_damaged) R.string.words_download
+                            else R.string.words_try_again
+                        ),
+                        if (shown.downloads) actions.onShowWords else actions.onTryAgain,
+                    )
+                is Foot.Ready -> ReadyBar(shown, words)
+                is Foot.None -> Unit
+            }
+        }
+    }
+}
+
+/** An offer: what it gives, what it takes, and one button. */
+@Composable
+private fun ShowBar(offer: Foot.Show, onShowWords: () -> Unit) {
+    val size = Formatter.formatShortFileSize(LocalContext.current, offer.bytes)
+    Text(
+        stringResource(R.string.words_offer),
+        Modifier.padding(bottom = 16.dp),
+        color = Color.White,
+        style = CapType.reading,
+    )
     EditorAction(
-        stringResource(R.string.words_show),
+        stringResource(R.string.words_show, size),
         onShowWords,
         Modifier.fillMaxWidth().testTag("words-show"),
         background = CapTheme.colors.action,
     )
     Text(
-        stringResource(
-            when (connection) {
-                Connection.FREE -> R.string.words_show_cost
-                Connection.METERED -> R.string.words_show_cost_mobile
-                Connection.NONE -> R.string.words_show_cost_offline
-            },
-            size,
-        ),
+        listOfNotNull(
+                stringResource(R.string.captions_first_time, size),
+                when (offer.connection) {
+                    Connection.FREE -> null
+                    Connection.METERED -> stringResource(R.string.words_show_cost_mobile)
+                    Connection.NONE -> stringResource(R.string.words_show_cost_offline)
+                },
+                stringResource(R.string.words_english_only),
+            )
+            .joinToString(" "),
         Modifier.padding(top = 8.dp),
         color = CapTheme.colors.onCanvasSecondary,
         style = CapType.secondary,
@@ -592,26 +754,28 @@ private fun AskBar(text: String, action: String? = null, onAction: () -> Unit = 
 
 /** Each suggestion has a side of its own, so taking it and undoing it are in the same place. */
 @Composable
-private fun ReadyBar(words: WordsModel) {
+private fun ReadyBar(ready: Foot.Ready, words: WordsModel) {
     FlowRow(
         Modifier.fillMaxWidth().offset(x = (-4).dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Suggestion(
-            words.fillers.size,
-            words.cutFillers.size,
+            ready.fillers,
+            ready.cutFillers,
             R.plurals.words_remove_fillers,
             R.plurals.words_restore_fillers,
             "words-fillers",
+            Alignment.CenterStart,
             { words.pick(WordsModel.Suggestion.FILLERS) },
             { words.restore(WordsModel.Suggestion.FILLERS) },
         )
         Suggestion(
-            words.pauses.size,
-            words.cutPauses.size,
+            ready.pauses,
+            ready.cutPauses,
             R.plurals.words_shorten_pauses,
             R.plurals.words_restore_pauses,
             "words-pauses",
+            Alignment.CenterEnd,
             { words.pick(WordsModel.Suggestion.PAUSES) },
             { words.restore(WordsModel.Suggestion.PAUSES) },
         )
@@ -625,43 +789,58 @@ private fun Suggestion(
     @PluralsRes offer: Int,
     @PluralsRes undo: Int,
     tag: String,
+    side: Alignment,
     onPick: () -> Unit,
     onRestore: () -> Unit,
 ) {
     val count = if (left > 0) left else cut
     if (count == 0) return
-    EditorAction(
-        pluralStringResource(if (left > 0) offer else undo, count, count),
-        if (left > 0) onPick else onRestore,
-        Modifier.testTag(tag),
-        foreground = CapTheme.colors.link,
-    )
+    AnimatedContent(
+        (left > 0) to count,
+        Modifier.testTag(tag).editorPress(true, if (left > 0) onPick else onRestore),
+        transitionSpec = {
+            fadeIn(tween(FOOT_IN, FOOT_IN_AFTER)) togetherWith fadeOut(tween(FOOT_OUT)) using null
+        },
+        contentAlignment = side,
+        label = tag,
+    ) { (offers, number) ->
+        Box(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                pluralStringResource(if (offers) offer else undo, number, number),
+                color = CapTheme.colors.link,
+                style = CapType.control,
+            )
+        }
+    }
 }
 
 @Composable
-private fun PickedBar(words: WordsModel, editor: StudioEditorModel, onCut: () -> Unit) {
+private fun PickedBar(
+    picked: Foot.Picked,
+    words: WordsModel,
+    editor: StudioEditorModel,
+    onCut: () -> Unit,
+) {
     val haptics = rememberCapHaptics()
     val resources = LocalResources.current
-    val picked = words.picked
-    if (picked.isEmpty()) return
-    val gone = picked.all { run -> run.all { words.gone[it] } }
-    val possible = words.cuts.isNotEmpty() && words.seconds > 0
     val title =
         when {
-            gone -> stringResource(R.string.words_already_cut)
-            words.suggestion == WordsModel.Suggestion.FILLERS ->
-                pluralStringResource(R.plurals.words_fillers, picked.size, picked.size)
-            words.pickedWords == 0 ->
-                pluralStringResource(R.plurals.words_pauses, picked.size, picked.size)
-            else ->
-                pluralStringResource(R.plurals.words_picked, words.pickedWords, words.pickedWords)
+            picked.isGone -> stringResource(R.string.words_already_cut)
+            picked.isFillers ->
+                pluralStringResource(R.plurals.words_fillers, picked.runs, picked.runs)
+            picked.words == 0 ->
+                pluralStringResource(R.plurals.words_pauses, picked.runs, picked.runs)
+            else -> pluralStringResource(R.plurals.words_picked, picked.words, picked.words)
         }
     val detail =
         when {
-            gone -> null
-            words.cuts.isEmpty() -> stringResource(R.string.words_no_time)
-            !possible -> stringResource(R.string.words_all)
-            else -> seconds(resources, words.seconds)
+            picked.isGone -> null
+            !picked.hasTime -> stringResource(R.string.words_no_time)
+            !picked.possible -> stringResource(R.string.words_all)
+            else -> seconds(resources, picked.seconds)
         }
     FlowRow(
         Modifier.fillMaxWidth(),
@@ -682,16 +861,16 @@ private fun PickedBar(words: WordsModel, editor: StudioEditorModel, onCut: () ->
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (gone) {
+            if (picked.isGone) {
                 EditorAction(
                     stringResource(R.string.words_restore),
-                    { words.restore(picked.first().first) },
+                    { words.restore(picked.first) },
                     Modifier.testTag("words-restore"),
                     background = CapTheme.colors.action,
                 )
                 return@Row
             }
-            if (possible) {
+            if (picked.possible) {
                 val hearing = editor.isTrying
                 EditorIcon(
                     if (hearing) CapIcons.Pause else CapIcons.Play,
@@ -700,7 +879,7 @@ private fun PickedBar(words: WordsModel, editor: StudioEditorModel, onCut: () ->
                     words::hear,
                 )
             }
-            if (words.suggestion == null && words.single != null) {
+            if (picked.canFix) {
                 EditorAction(
                     stringResource(R.string.words_fix),
                     words::beginFix,
@@ -710,7 +889,7 @@ private fun PickedBar(words: WordsModel, editor: StudioEditorModel, onCut: () ->
             }
             EditorAction(
                 stringResource(
-                    if (words.pickedWords == 0) R.string.words_shorten else R.string.words_cut
+                    if (picked.words == 0) R.string.words_shorten else R.string.words_cut
                 ),
                 {
                     haptics.confirm()
@@ -718,7 +897,7 @@ private fun PickedBar(words: WordsModel, editor: StudioEditorModel, onCut: () ->
                     onCut()
                 },
                 Modifier.testTag("words-cut"),
-                enabled = possible,
+                enabled = picked.possible,
                 background = CapTheme.colors.action,
             )
         }
@@ -726,11 +905,10 @@ private fun PickedBar(words: WordsModel, editor: StudioEditorModel, onCut: () ->
 }
 
 @Composable
-private fun ColumnScope.FixBar(words: WordsModel) {
-    val token = words.fixing ?: return
-    val heard = remember(token) { SpokenPage.bare(words.page.tokens[token].text) }
-    val typed = remember(token) { TextFieldState(heard, TextRange(0, heard.length)) }
-    val same = remember(words.page, token) { words.sameWords(token).size }
+private fun ColumnScope.FixBar(fix: Foot.Fix, words: WordsModel) {
+    val heard = fix.heard
+    val same = fix.same
+    val typed = remember(fix.token) { TextFieldState(heard, TextRange(0, heard.length)) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { focus.requestFocus() }
     val label = stringResource(R.string.words_fix_label)
@@ -796,6 +974,10 @@ private fun seconds(resources: Resources, value: Double): String {
 }
 
 private const val WORTH_SAYING = 60L
-private const val BAR_OUT = 70
-private const val BAR_IN = 130
+private const val FOOT_OUT = 100
+private const val FOOT_IN = 140
+private const val FOOT_IN_AFTER = 50
+private const val ROOM_MILLIS = 80
+private const val SETTLING_FRAMES = 2
+private val KEYBOARD_NEAR = 160.dp
 private val SIDE = 20.dp

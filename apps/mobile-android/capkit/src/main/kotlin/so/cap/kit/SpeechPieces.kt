@@ -21,11 +21,12 @@ class SpeechPiece(val spans: List<EditRange>, val until: Double) {
 
 /**
  * Cuts a recording into pieces a speech model can read one at a time. The first piece is short so
- * the first words come quickly, the later ones are long because the model is more accurate with
- * context. Pieces end at a quiet moment, and long silences are left out.
+ * the first words come quickly, the later ones are longer because the model is more accurate with
+ * context, but not as long as it could take: that needs more memory and is no quicker. Pieces end
+ * at a quiet moment, and long silences are left out.
  */
 object SpeechPieces {
-    val LENGTHS = listOf(8.0, 14.0, 28.0)
+    val LENGTHS = listOf(8.0, 14.0, 20.0)
     private const val LATEST_SPLIT = 0.6
     private const val LONG_SILENCE = 1.2
     private const val EDGE = 0.4

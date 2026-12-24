@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -125,7 +126,7 @@ class StudioWordsTest {
     private fun place(token: Int): Offset = compose.runOnIdle {
         val page = checkNotNull(page)
         val paragraph = page.view.page.paragraphOf(token)
-        val box = checkNotNull(page.view.flows[paragraph].box(token))
+        val box = checkNotNull(page.view.flow(paragraph).box(token))
         val item = page.list.layoutInfo.visibleItemsInfo.first { it.index == paragraph }
         Offset(
             page.margin + box.middle,
@@ -154,7 +155,7 @@ class StudioWordsTest {
         compose.onNodeWithTag("words-cut").performClick()
         compose.runOnIdle {
             assertEquals(listOf(2, 3), gone())
-            assertTrue(editor.isPlaying)
+            assertFalse(editor.isPlaying)
         }
         laidOut()
 
@@ -239,7 +240,8 @@ class StudioWordsTest {
     fun theFirstTimeSaysWhatItCostsAndAsksOnce() {
         show(unread, SpeechModelStatus.Absent)
 
-        compose.onNode(hasText("Works offline. 60 MB, once.")).assertIsDisplayed()
+        compose.onNodeWithTag("words-show").assertIsDisplayed()
+        compose.onNode(hasText("Show words, 60 MB")).assertIsDisplayed()
         compose.onNodeWithTag("words-show").performClick()
         compose.runOnIdle {
             assertEquals(1, asked)

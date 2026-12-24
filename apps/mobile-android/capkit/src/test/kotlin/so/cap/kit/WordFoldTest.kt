@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WordFoldTest {
-    private val metrics = FlowMetrics(width = 372f, space = 6f, mark = 34f)
+    private val metrics = FlowMetrics(width = 372f, space = 6f, mark = 24f, beside = 5f)
 
     private fun lay(words: List<String>, gone: Set<Int>, pauses: Set<Int> = emptySet()): WordFlow {
         val tokens = words.mapIndexed { index, word ->
@@ -33,12 +33,13 @@ class WordFoldTest {
     private fun FoldedBox.standsFor(other: FoldedBox) =
         box.cut && other.box.tokens.first in box.tokens && other.box.tokens.last in box.tokens
 
-    /** Only a mark and what it stands for may be in the same place. */
+    /** Only a mark and what it stands for may be in the same place, and nothing else may touch. */
     private fun apart(line: List<FoldedBox>): Pair<FoldedBox, FoldedBox>? {
         for ((index, one) in line.withIndex()) for (other in line.drop(index + 1)) {
             if (one.standsFor(other) || other.standsFor(one)) continue
             val shared = minOf(one.box.right, other.box.right) - maxOf(one.box.left, other.box.left)
-            if (shared > 0.01f) return one to other
+            val room = if (one.squeeze < 1f && other.squeeze < 1f) 0f else APART
+            if (shared > 0.01f - room) return one to other
         }
         return null
     }
@@ -178,5 +179,6 @@ class WordFoldTest {
     private companion object {
         /** The margin beside the text is 20. */
         const val OVER = 18f
+        const val APART = 4f
     }
 }

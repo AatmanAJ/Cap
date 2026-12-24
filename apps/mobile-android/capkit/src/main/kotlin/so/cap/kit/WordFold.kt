@@ -169,8 +169,8 @@ class WordFold(private val from: WordFlow, private val to: WordFlow) {
         val was = previous.before?.end ?: return
         val will = previous.after?.end ?: return
         when (role) {
-            Role.CLOSES -> put(box.place, Place(will, will))
-            Role.GROWS -> put(Place(was, was), box.place)
+            Role.CLOSES -> (will + box.begin - was).let { put(box.place, Place(it, it)) }
+            Role.GROWS -> (was + box.begin - will).let { put(Place(it, it), box.place) }
             Role.COMES -> put(box.place.by(was - will), box.place)
             else -> put(box.place, box.place.by(will - was))
         }

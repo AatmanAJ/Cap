@@ -35,6 +35,9 @@ class WordsModel(private val editor: StudioEditorModel) {
     var match: Int by mutableIntStateOf(0)
         private set
 
+    var hasRestored: Boolean by mutableStateOf(false)
+        private set
+
     var fixing: Int? by mutableStateOf(null)
         private set
 
@@ -89,10 +92,11 @@ class WordsModel(private val editor: StudioEditorModel) {
 
     fun show(next: SpokenPage) {
         if (next.tokens.size != page.tokens.size) {
+            val same = page.tokens.zip(next.tokens).takeWhile { (one, other) -> one == other }.size
             suggestion = null
             skipped = emptySet()
-            selection = null
-            fixing = null
+            selection = selection?.takeIf { it.last < same }
+            fixing = fixing?.takeIf { it < same }
         }
         page = next
         match = match.coerceIn(0, (matches.size - 1).coerceAtLeast(0))
@@ -155,6 +159,7 @@ class WordsModel(private val editor: StudioEditorModel) {
 
     private fun restore(runs: List<IntRange>) {
         clear()
+        hasRestored = true
         if (runs.isNotEmpty()) editor.restore(runs.map { page.restoring(it, gone) })
     }
 

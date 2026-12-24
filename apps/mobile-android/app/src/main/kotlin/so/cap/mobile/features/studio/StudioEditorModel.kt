@@ -430,7 +430,7 @@ class StudioEditorModel(
         show(timeline, previous, timeline.outputTime(source))
     }
 
-    /** Cuts [ranges], in source seconds, and lets the join be heard straight away. */
+    /** Cuts [ranges], in source seconds. The playhead stays on its moment, playing or not. */
     fun cut(ranges: List<EditRange>) {
         val next = history.current.cutting(ranges)
         if (next == history.current) return
@@ -446,8 +446,7 @@ class StudioEditorModel(
         val source = playheadSource
         draft = null
         keep(next)
-        if (isPlaying) show(timeline, previous, timeline.outputTime(source))
-        else playAcross(ranges, previous)
+        show(timeline, previous, timeline.outputTime(source))
     }
 
     /** Brings back whatever was cut out of [ranges], in source seconds. */
@@ -456,7 +455,7 @@ class StudioEditorModel(
         val next = ranges.fold(history.current, StudioProject::restoring)
         if (next == history.current) return
         val previous = timeline
-        val source = if (isPlaying) playheadSource else ranges.minOf { it.start }
+        val source = playheadSource
         chosen = TimelineSelection.Nothing
         draft = null
         keep(next)

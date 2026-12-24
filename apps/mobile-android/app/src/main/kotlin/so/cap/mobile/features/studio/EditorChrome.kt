@@ -78,7 +78,7 @@ internal fun EditorIcon(
 }
 
 @Composable
-private fun Modifier.editorPress(enabled: Boolean, onClick: () -> Unit): Modifier {
+internal fun Modifier.editorPress(enabled: Boolean, onClick: () -> Unit): Modifier {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     return clip(shape)

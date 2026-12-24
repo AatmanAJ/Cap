@@ -590,23 +590,29 @@ class StudioEditorModelTest {
     }
 
     @Test
-    fun aCutIsHeardAcrossTheJoinAsSoonAsItIsMade() {
+    fun aCutLeavesThePlayheadOnItsMoment() {
         val model = model()
         model.seek(12.0)
 
         model.cut(listOf(EditRange(6.0, 8.0)))
 
         assertEquals(listOf(EditRange(0.0, 6.0), EditRange(8.0, 20.0)), model.timeline.clips)
-        assertTrue(model.isPlaying)
-        assertEquals(4.8, model.outputTime, 1e-9)
-        model.played(7.1)
-        assertTrue(model.isPlaying)
-        model.played(7.2)
         assertFalse(model.isPlaying)
+        assertEquals(12.0, model.playheadSource, 1e-9)
 
         model.undo()
         assertEquals(listOf(EditRange(0.0, 20.0)), model.timeline.clips)
         assertFalse(model.canUndo)
+    }
+
+    @Test
+    fun cuttingTheMomentThePlayheadIsOnLeavesItAtTheJoin() {
+        val model = model()
+        model.seek(7.0)
+
+        model.cut(listOf(EditRange(6.0, 8.0)))
+
+        assertEquals(6.0, model.outputTime, 1e-9)
     }
 
     @Test
@@ -654,15 +660,15 @@ class StudioEditorModelTest {
     }
 
     @Test
-    fun whatIsBroughtBackIsShown() {
+    fun bringingACutBackLeavesThePlayheadOnItsMoment() {
         val model = model()
+        model.seek(12.0)
         model.cut(listOf(EditRange(6.0, 8.0)))
-        model.pause()
 
         model.restore(listOf(EditRange(5.9, 8.1)))
 
         assertEquals(listOf(EditRange(0.0, 20.0)), model.timeline.clips)
-        assertEquals(5.9, model.outputTime, 1e-9)
+        assertEquals(12.0, model.playheadSource, 1e-9)
         model.undo()
         assertEquals(18.0, model.timeline.outputDuration, 1e-9)
     }

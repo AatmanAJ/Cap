@@ -2,15 +2,21 @@
 <resources>
     <string name="words_pause">%1$.1f s</string>
     <string name="words_hint">Drag across words to cut them</string>
+    <string name="words_hint_restore">Tap the dots to bring words back</string>
     <string name="words_search">Search the words</string>
     <string name="words_search_previous">Previous match</string>
     <string name="words_search_next">Next match</string>
     <string name="words_search_count">%1$d of %2$d</string>
     <string name="words_search_none">Not found</string>
-    <string name="words_show">Show words</string>
-    <string name="words_show_cost">Works offline. %1$s, once.</string>
-    <string name="words_show_cost_mobile">Works offline. %1$s of mobile data, once.</string>
-    <string name="words_show_cost_offline">Needs a connection once, for %1$s. Then it works offline.</string>
+    <string name="words_search_clear">Clear the search</string>
+    <string name="words_offer">Read what was said, and cut the video by its words.</string>
+    <string name="words_show">Show words, %1$s</string>
+    <string name="words_show_cost_mobile">It uses mobile data.</string>
+    <string name="words_show_cost_offline">It starts when you’re online.</string>
+    <string name="words_english_only">Reads English only.</string>
+    <string name="words_doubt">Not right? Words reads English only.</string>
+    <string name="words_model_damaged">What reads the words was damaged, so Cap deleted it.</string>
+    <string name="words_download">Download again</string>
     <string name="words_getting_ready">Getting ready, %1$d%%</string>
     <string name="words_waiting_wifi">Waiting for Wi-Fi</string>
     <string name="words_waiting_connection">Waiting for a connection</string>
@@ -19,7 +25,6 @@
     <string name="words_download_failed">The download stopped.</string>
     <string name="words_download_not_kept">Couldn’t save it. Check your storage.</string>
     <string name="words_try_again">Try again</string>
-    <string name="words_listening">Listening</string>
     <string name="words_reading">Reading</string>
     <string name="words_none">No words were heard in this recording.</string>
     <string name="words_no_sound">This recording has no sound.</string>
