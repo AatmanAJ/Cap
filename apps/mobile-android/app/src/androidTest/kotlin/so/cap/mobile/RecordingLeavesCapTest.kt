@@ -31,6 +31,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import so.cap.media.TrackFile
 import so.cap.mobile.services.ScreenRecordingService
@@ -43,6 +44,7 @@ import so.cap.mobile.services.StudioRecordingState
 class RecordingLeavesCapTest {
     @get:Rule(order = FreshAppState.OUTERMOST) val fresh = FreshAppState()
     @get:Rule val compose = createEmptyComposeRule()
+    @get:Rule val test = TestName()
 
     private val app = ApplicationProvider.getApplicationContext<CapApplication>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -65,6 +67,7 @@ class RecordingLeavesCapTest {
                 Manifest.permission.POST_NOTIFICATIONS,
             )
         }
+        relay.createsRecordings = true
         app.services.studioProjects.removeAll()
         // The controls float where the blue is measured once there is a camera with them.
         app.services.settings.setRecordingCameraOn(false)
@@ -193,7 +196,7 @@ class RecordingLeavesCapTest {
     private fun instantFilm(): File {
         val first = "segments/video/segment_001.m4s"
         compose.waitUntil(FILM_MILLIS) { relay.stored.containsKey(first) }
-        val film = File(app.cacheDir, "leaves-cap.mp4")
+        val film = film()
         film.outputStream().use { out ->
             out.write(relay.stored.getValue("segments/video/init.mp4"))
             out.write(relay.stored.getValue(first))
@@ -211,12 +214,14 @@ class RecordingLeavesCapTest {
             compose.waitUntil(FILM_MILLIS) { screen.length() > written }
             written = screen.length()
         }
-        val film = screen.copyTo(File(app.cacheDir, "leaves-cap.mp4"), overwrite = true)
-        TrackFile.finish(film)
+        val film = screen.copyTo(film(), overwrite = true)
         return film
     }
 
+    private fun film() = File(app.cacheDir, "leaves-cap-${test.methodName}.mp4")
+
     private fun assertOpensOnBlue(film: File) {
+        TrackFile.finish(film)
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(film.path)
