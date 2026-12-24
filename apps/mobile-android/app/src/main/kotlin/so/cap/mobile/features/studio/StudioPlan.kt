@@ -28,7 +28,7 @@ internal class StudioPlan(
     width: Dp,
     height: Dp,
     screen: Dp,
-    tray: StudioTraySize,
+    size: StudioTraySize,
     fontScale: Float,
     full: Boolean,
     /** Width over height of the picture. */
@@ -46,7 +46,7 @@ internal class StudioPlan(
     val filmBesidePicture = beside && (!tablet || tallOnTablet)
     /** On a phone the same with the picture alone, so the player's buttons don't move. */
     val transportUnderPicture = width >= WIDE && (height < SHORT || tallOnTablet)
-    private val reading = tray == StudioTraySize.READ
+    private val reading = size == StudioTraySize.READ
     // With the keyboard up a small phone has room for the text or for the header.
     private val crowded = reading && !beside && height < 440.dp
     val header = if (full || crowded) 0.dp else shownHeader
@@ -67,7 +67,7 @@ internal class StudioPlan(
             under > 0.dp -> min(spare - under, FILM_AND_LANES)
             tablet -> FILM_WITH_LANES
             filmBesidePicture ->
-                when (tray) {
+                when (size) {
                     StudioTraySize.READ -> 0.dp
                     StudioTraySize.ROW ->
                         (height - header - row - ABOVE_FILM).coerceIn(FILM_ALONE, FILM_AND_LANES)
@@ -81,8 +81,8 @@ internal class StudioPlan(
                 max(
                     (free - row - screen / 2).coerceIn(
                         // The three sliders of a tray need this much of a small phone.
-                        if (free - row - SLIDERS >= free * 0.57f) SLIDERS else 64.dp,
-                        if (tight) SLIDERS else 144.dp,
+                        if (free - THREE_SLIDERS >= free * 0.57f) THREE_SLIDERS - row else 64.dp,
+                        if (tight) 132.dp else 144.dp,
                     ),
                     min(spare, FILM_AND_LANES),
                 )
@@ -100,14 +100,14 @@ internal class StudioPlan(
     val coversTimeline =
         under == 0.dp ||
             reading ||
-            tray == StudioTraySize.TEXT && row + under < TEXT_AT_LEAST * fontScale
+            size == StudioTraySize.TEXT && row + under < TEXT_AT_LEAST * fontScale
     val bottom =
         when {
             full -> 0.dp
             beside -> if (filmBesidePicture) 0.dp else timeline
             !coversTimeline -> bench
-            tray == StudioTraySize.TALL -> max(bench, free - screen / 2)
-            tray == StudioTraySize.TEXT ->
+            size == StudioTraySize.TALL -> max(bench, free - screen / 2)
+            size == StudioTraySize.TEXT ->
                 max(
                     max(bench, free - screen / 2),
                     max(
@@ -122,6 +122,11 @@ internal class StudioPlan(
                 )
             else -> bench
         }
+    /** How high a tray stands once nothing moves. */
+    val tray =
+        if (beside)
+            height - header - if (filmBesidePicture) timeline + ABOVE_FILM else timeline + transport
+        else bottom - if (coversTimeline) 0.dp else timeline
     val picture = height - bottom - transport - if (beside) 0.dp else header
 
     companion object {
@@ -148,7 +153,7 @@ internal class StudioPlan(
         private val FILM_WITH_LANES = 168.dp
         private val FILM_AND_LANES = 188.dp
         private val SHORTEST_TIMELINE = 150.dp
-        private val SLIDERS = 132.dp
+        private val THREE_SLIDERS = 196.dp
         private val AIR = 8.dp
         private val UNDER = 208.dp
         private val LEAST_UNDER = 150.dp

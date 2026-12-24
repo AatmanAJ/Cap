@@ -3,6 +3,7 @@ package so.cap.mobile.features.studio
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -348,7 +349,7 @@ private fun Header(
                 export.stage.takeIf { export.isOpen },
                 Modifier.weight(1f),
                 transitionSpec = {
-                    fadeIn(CapMotion.fade()) togetherWith fadeOut(CapMotion.fade())
+                    fadeIn(tween(COMES, LEAVES)) togetherWith fadeOut(tween(LEAVES))
                 },
                 contentAlignment = Alignment.CenterEnd,
                 label = "studio header",
@@ -627,8 +628,16 @@ private fun Bench(
             },
             label = "studio tray",
         ) { (shown, exports) ->
+            // As high as it ends up from its first frame to its last, or its cards would be fitted
+            // anew on every frame the bench moves. Words is moved by the keyboard and goes along.
+            var height by remember { mutableStateOf(plan.tray) }
+            if (transition.targetState == EnterExitState.Visible) height = plan.tray
             val fill =
                 Modifier.fillMaxSize()
+                    .then(
+                        if (shown == StudioEditorModel.Tool.WORDS) Modifier
+                        else Modifier.atLeast(height)
+                    )
                     .background(CapTheme.colors.canvas)
                     .pointerInput(Unit) {}
                     .testTag("studio-panel")
