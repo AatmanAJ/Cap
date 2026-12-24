@@ -5,9 +5,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -100,7 +97,7 @@ class RecordModel(
     var folderId: String?,
     private val scope: CoroutineScope,
     private val timeSource: TimeSource = TimeSource.Monotonic,
-    private val now: () -> LocalDateTime = LocalDateTime::now,
+    private val title: () -> String,
     private val defaults: RecordingDefaults = RecordingDefaults(),
     private val capVideoFrameRate: (Int, Int, Int) -> Int? = { _, _, fps -> fps },
     initialScreen: ScreenRecordingState = ScreenRecordingState.Idle,
@@ -275,7 +272,7 @@ class RecordModel(
         val job =
             RecordingJob(
                 userId = session.credentials.userId,
-                title = title(now()),
+                title = title(),
                 format = format,
                 organizationId = session.organizationId,
                 folderId = folderId,
@@ -521,10 +518,5 @@ class RecordModel(
     companion object {
         val FREE_LIMIT: Duration = 300.seconds
         const val MINIMUM_DURATION = 1.0
-
-        fun title(date: LocalDateTime): String =
-            "Cap Recording " +
-                DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-                    .format(date)
     }
 }
