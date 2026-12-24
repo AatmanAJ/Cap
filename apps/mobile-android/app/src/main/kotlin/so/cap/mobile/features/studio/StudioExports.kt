@@ -190,9 +190,12 @@ class StudioExports(
                 .filter { it.needsFollowing }
                 .fold(project) { done, area ->
                     try {
-                        val found =
-                            withContext(Dispatchers.Default) { HideFollowing.whole(area, frames) }
-                        done.changingHidden(area.id) { found }
+                        val length = project.recording.duration
+                        val path =
+                            withContext(Dispatchers.Default) {
+                                HideFollowing.follow(area, length, frames)
+                            }
+                        done.changingHidden(area.id) { it.following(path) }
                     } catch (_: IOException) {
                         done
                     }

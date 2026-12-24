@@ -3,6 +3,8 @@ package so.cap.kit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import so.cap.kit.HideTracker.State
 
 /**
@@ -27,19 +29,6 @@ fun interface HideFrames {
     fun release() = Unit
 }
 
-/** Where the thing being hidden was on screen before that. */
-data class HideEarlier(val from: Double, val keys: List<HideKey>) {
-    /**
-     * A page is on screen for a moment before anyone can pause on it. What showed that briefly is
-     * hidden without asking.
-     */
-    fun isBrief(area: HiddenArea): Boolean = area.start - from <= BRIEF
-
-    private companion object {
-        const val BRIEF = 0.6
-    }
-}
-
 object HideFollowing {
     private class Sample(
         val time: Double,
@@ -47,60 +36,164 @@ object HideFollowing {
         val state: State,
         val limits: HideLimits = HideLimits.NONE,
         val faint: Boolean = false,
+        /** Certainly not on screen, so there is nothing to cover. */
+        val gone: Boolean = false,
     ) {
         val lost: Boolean
-            get() = state == State.LOST
+            get() = state == State.LOST && !gone
 
         val key: HideKey
             get() = HideKey(time, box, above = limits.above, below = limits.below)
+
+        fun with(state: State = this.state, gone: Boolean = this.gone, box: HideBox = this.box) =
+            Sample(time, box, state, if (gone) HideLimits.ALL else HideLimits.NONE, faint, gone)
     }
 
-    /** Follows the box through frames as they come, and where it can be seen in each of them. */
-    private class Walk(private val start: HideBox) {
+    private class Clearest(val frame: LumaFrame, val box: HideBox, val most: Double)
+
+    /**
+     * Follows the box through frames as they come, and where it can be seen in each of them. Once
+     * it is lost it only counts as gone when the whole page is, or [anyway] when nothing looks like
+     * it.
+     */
+    private class Walk(private val start: HideBox, private val anyway: Boolean) {
         private val found = mutableListOf<Sample>()
         private var tracker: HideTracker? = null
         private var edges: HideEdges? = null
         private var clear: LumaFrame? = null
+        private var clearest: Clearest? = null
         private var place = start
+        private var page: LumaFrame? = null
+        private var moved = 0.0
         private var fading: HideFading? = null
+        private var absence: HideAbsence? = null
 
-        /** Whether it still shows. */
-        fun add(frame: LumaFrame): Boolean {
+        val isGone: Boolean
+            get() = found.last().gone
+
+        /** For how long it has been gone. */
+        val goneFor: Double
+            get() {
+                val last = found.last().time
+                val since = found.asReversed().takeWhile { it.gone }.lastOrNull() ?: return 0.0
+                return abs(last - since.time)
+            }
+
+        fun add(frame: LumaFrame) {
             val following = tracker ?: HideTracker(frame, start).also { tracker = it }
             val state = if (found.isEmpty()) State.FOLLOWING else following.add(frame)
-            (edges ?: HideEdges(frame, start).also { edges = it }).add(frame, following.box, state)
+            val box = following.box
+            (edges ?: HideEdges(frame, start).also { edges = it }).add(frame, box, state)
             if (state == State.FOLLOWING) {
                 clear = frame
-                place = following.box
+                clearest = clearest.or(frame, box)
+                place = box
+                page = frame
+                moved = 0.0
                 fading = null
-            } else {
-                val faint = fading ?: clear?.let { HideFading(it, place) }.also { fading = it }
-                faint?.cover(frame, following.box, sure = state == State.CARRIED)?.let { cover ->
-                    found += Sample(frame.time, cover, state, faint = true)
-                    return true
-                }
+                absence = null
+                found += Sample(frame.time, box, state)
+                return
             }
-            found += Sample(frame.time, following.box, state)
-            return state != State.LOST
+            val faint = fading ?: clear?.let { HideFading(it, place) }.also { fading = it }
+            val cover = faint?.cover(frame, box, sure = state == State.CARRIED)
+            val gone =
+                (cover == null || faint.isGuess) && !isLeaving(frame) && isGone(frame, state, box)
+            found += Sample(frame.time, cover ?: box, state, faint = cover != null, gone = gone)
+            // It is still the same page for as long as it only scrolls.
+            val rows = moved + (following.scrolled ?: 0.0)
+            moved = rows
+            if (gone || abs(rows) < 1 || looked()?.isMoved(frame, rows.roundToInt()) != true) return
+            page = frame
+            absence = null
+            moved = 0.0
+        }
+
+        /** While the page is swept away, what is left of it at the side can still be read. */
+        private fun isLeaving(frame: LumaFrame): Boolean {
+            val since = clear?.time ?: return false
+            if (found.last().gone || abs(frame.time - since) > SWEEP) return false
+            return looked()?.isAtTheSide(frame) == true
+        }
+
+        private fun isGone(frame: LumaFrame, state: State, box: HideBox): Boolean {
+            // Carried along by a scroll it may only be under a header.
+            val missed = state == State.LOST || box == place
+            return looked()?.isCertain(frame, anyway && missed) ?: false
+        }
+
+        private fun looked(): HideAbsence? {
+            val seen = clearest ?: return null
+            val page = page ?: return null
+            val size = place.width / start.width
+            return absence
+                ?: HideAbsence(seen.frame, seen.box, place, page, size).also { absence = it }
+        }
+
+        /** What faded is no longer there to be compared with. */
+        private fun Clearest?.or(frame: LumaFrame, box: HideBox): Clearest {
+            val contrast = frame.contrast(box)
+            if (this != null && contrast < most / 2) return this
+            return Clearest(frame, box, max(contrast, this?.most ?: 0.0))
         }
 
         fun samples(): List<Sample> {
             val limits = edges?.limits() ?: return emptyList()
-            return found.zip(limits) { sample, seen ->
-                if (sample.faint) sample else Sample(sample.time, sample.box, sample.state, seen)
+            return found
+                .zip(limits) { sample, seen ->
+                    if (sample.faint || sample.gone) sample
+                    else Sample(sample.time, sample.box, sample.state, seen)
+                }
+                .withoutFlashes()
+        }
+
+        /**
+         * It is only gone once it stays away for a while or for good, and from then on until it is
+         * found again.
+         */
+        private fun List<Sample>.withoutFlashes(): List<Sample> {
+            val result = toMutableList()
+            var index = 0
+            while (index < size) {
+                if (!this[index].lost && !this[index].gone) {
+                    index++
+                    continue
+                }
+                val from = index
+                while (index < size && (this[index].lost || this[index].gone)) index++
+                val run = subList(from, index)
+                val since =
+                    run.indices.firstOrNull { at ->
+                        val away = run.drop(at).takeWhile { it.gone }
+                        val good = index == size && at + away.size == run.size
+                        away.isNotEmpty() &&
+                            (good || abs(away.last().time - away.first().time) >= FLASH)
+                    }
+                for (at in run.indices) result[from + at] =
+                    run[at].with(gone = since != null && at >= since)
             }
+            return result
         }
     }
 
-    /** [report] gets the stretch of the recording that has been followed so far. */
+    /**
+     * Follows [area] through all of a recording that is [length] seconds long, or only as far as
+     * was asked for by hand. [report] gets the stretch in which it has been found so far.
+     */
     suspend fun follow(
         area: HiddenArea,
+        length: Double,
         frames: HideFrames,
         report: (EditRange) -> Unit = {},
     ): HidePath {
         val placed = area.placedKeys
         val first = placed.first()
         val last = placed.last()
+        val asked =
+            EditRange(
+                if (area.startChosen) min(area.start, first.time) else 0.0,
+                max(if (area.endChosen) area.end else length, last.time),
+            )
         var from = first.time
         var to = first.time
         suspend fun run(start: HideKey, end: Double): List<Sample> =
@@ -110,17 +203,10 @@ object HideFollowing {
                 report(EditRange(from, to))
             }
         val found = mutableListOf<Sample>()
-        if (first.time > area.start) found += run(first, area.start)
         for ((key, next) in placed.zipWithNext()) found += between(key, next, ::run)
-        if (last.time < area.end) found += run(last, area.end)
-        return path(found, placed)
-    }
-
-    /** Follows all of [area], and what showed just before it, for when nobody is there to ask. */
-    suspend fun whole(area: HiddenArea, frames: HideFrames): HiddenArea {
-        val found = area.following(EditRange(area.start, area.end), follow(area, frames))
-        val before = earlier(area, frames)?.takeIf { it.isBrief(area) } ?: return found
-        return found.startingEarlier(before)
+        if (last.time < asked.end) found += run(last, asked.end)
+        if (first.time > asked.start) found += run(first, asked.start)
+        return path(found, asked, area)
     }
 
     private suspend fun samples(
@@ -129,13 +215,37 @@ object HideFollowing {
         frames: HideFrames,
         report: (Double) -> Unit,
     ): List<Sample> {
-        val walk = Walk(from.box)
-        frames.read(min(from.time, to), max(from.time, to), backwards = to < from.time) { frame ->
+        val back = to < from.time
+        val walk = Walk(from.box, anyway = back)
+        frames.read(min(from.time, to), max(from.time, to), back) { frame ->
             walk.add(frame)
-            report(frame.time)
+            if (!walk.isGone) report(frame.time)
             true
         }
-        return settled(walk.samples())
+        val found = walk.samples()
+        val result = settled(found, quiet = back).toMutableList()
+        for (index in 1 until found.size) {
+            if (!found[index - 1].gone || found[index].state != State.FOLLOWING) continue
+            val since = index - found.subList(0, index).takeLastWhile { it.gone }.size
+            val coming = coming(found[index], found[since].time, frames)
+            for (at in since until index) coming[found[at].time]?.let { result[at] = it }
+        }
+        return result
+    }
+
+    /** What was already to be seen of something on the way from [to] to where it was [found]. */
+    private suspend fun coming(
+        found: Sample,
+        to: Double,
+        frames: HideFrames,
+    ): Map<Double, Sample> {
+        val walk = Walk(found.box, anyway = true)
+        frames.read(min(found.time, to), max(found.time, to), to < found.time) {
+            walk.add(it)
+            walk.goneFor < FLASH
+        }
+        val seen = walk.samples().takeWhile { !it.gone }
+        return settled(seen, quiet = true).associateBy { it.time }
     }
 
     /**
@@ -150,7 +260,7 @@ object HideFollowing {
     ): List<Sample> {
         val there = run(from, to.time)
         val arrived = there.lastOrNull() ?: return emptyList()
-        if (there.none { it.lost } && near(arrived.box, to.box)) return there
+        if (there.none { it.lost || it.gone } && near(arrived.box, to.box)) return there
         val back = run(to, from.time)
         if (back.isEmpty()) return there
         val other = back.sortedBy { it.time }
@@ -162,6 +272,9 @@ object HideFollowing {
             ) index++
             val opposite = other[index]
             when {
+                sample.gone && opposite.gone -> sample
+                sample.gone -> opposite.with()
+                opposite.gone -> sample
                 near(sample.box, opposite.box) ->
                     if (sample.lost && !opposite.lost) opposite else sample
                 sample.lost && !opposite.lost -> Sample(sample.time, opposite.box, opposite.state)
@@ -171,26 +284,12 @@ object HideFollowing {
         }
     }
 
-    /** Looks back from where [area] was put at its start, for as long as the same thing shows. */
-    suspend fun earlier(area: HiddenArea, frames: HideFrames): HideEarlier? {
-        val first = area.placedKeys.first()
-        val start = area.start
-        if (first.time - start >= Hiding.SAME_MOMENT) return null
-        val walk = Walk(first.box)
-        frames.read(max(0.0, start - LOOK_BACK), start, backwards = true) {
-            walk.add(it)
-        }
-        val samples = walk.samples().filter { it.faint || !it.lost }
-        val since =
-            samples.lastOrNull { (it.faint || it.state == State.FOLLOWING) && it.box.visible }?.time
-                ?: return null
-        if (start - since < Hiding.SAME_MOMENT) return null
-        val kept = samples.filter { it.time >= since && it.time < start }
-        return HideEarlier(since, path(kept, emptyList()).keys)
-    }
-
-    /** While lost, the last place stays covered, and just before it is found again both are. */
-    private fun settled(samples: List<Sample>): List<Sample> {
+    /**
+     * While lost, the last place stays covered, and just before it is found again both are. A loss
+     * that only led up to it being gone needn't be looked at, and with [quiet] neither does one
+     * that went before it was there.
+     */
+    private fun settled(samples: List<Sample>, quiet: Boolean): List<Sample> {
         val result = samples.toMutableList()
         var index = 0
         while (index < samples.size) {
@@ -201,6 +300,11 @@ object HideFollowing {
             val start = index
             while (index < samples.size && samples[index].lost) index++
             val again = samples.getOrNull(index) ?: break
+            if (again.gone) {
+                if (quiet || abs(again.time - samples[start].time) < BLINK)
+                    for (i in start until index) result[i] = samples[i].with(State.CARRIED)
+                continue
+            }
             val held = (samples.getOrNull(start - 1) ?: samples[start]).box
             val gone = abs(again.time - samples[start].time)
             if (gone < BLINK && near(held, again.box)) {
@@ -222,27 +326,59 @@ object HideFollowing {
         return result
     }
 
-    private fun path(samples: List<Sample>, placed: List<HideKey>): HidePath {
-        val ordered = samples.sortedBy { it.time }.distinctBy { it.time }
+    private fun path(samples: List<Sample>, asked: EditRange, area: HiddenArea): HidePath {
+        val all = samples.sortedBy { it.time }.distinctBy { it.time }
+        // How far to cover is the person's to say, also where there is nothing to be seen.
+        val first = if (area.startChosen) 0 else all.indexOfFirst { !it.gone }
+        val last = if (area.endChosen) all.lastIndex else all.indexOfLast { !it.gone }
+        val inner = all.indexOfFirst { !it.gone }..all.indexOfLast { !it.gone }
+        val ordered =
+            all.subList(first, last + 1).mapIndexed { index, sample ->
+                if (sample.gone && first + index !in inner) sample.with(State.CARRIED, gone = false)
+                else sample
+            }
         val keys = mutableListOf<HideKey>()
-        val lost = mutableListOf<EditRange>()
-        var since: Double? = null
         ordered.forEachIndexed { index, sample ->
             val before = ordered.getOrNull(index - 1)
-            if (before != null && sample.time - before.time > HOLD)
+            if (before != null && (sample.time - before.time > HOLD || sample.gone != before.gone))
                 keys += before.key.copy(time = sample.time - HOLD_EDGE)
             keys += sample.key
-            if (sample.lost && since == null) since = sample.time
+        }
+        return HidePath(
+            simplified(keys, area.placedKeys.map { it.time }),
+            lost =
+                ordered
+                    .stretches { it.lost }
+                    .fold(mutableListOf<EditRange>()) { all, next ->
+                        val last = all.lastOrNull()
+                        if (last != null && next.start - last.end < MERGE)
+                            all[all.lastIndex] = EditRange(last.start, next.end)
+                        else all += next
+                        all
+                    }
+                    .map { HideLoss(it.start, it.end) },
+            away = ordered.stretches { it.gone },
+            asked = asked,
+            shown =
+                EditRange(
+                    if (first == 0) asked.start else all[first].time,
+                    if (last == all.lastIndex) asked.end else all[last + 1].time - HOLD_EDGE,
+                ),
+        )
+    }
+
+    private fun List<Sample>.stretches(which: (Sample) -> Boolean): List<EditRange> = buildList {
+        var since: Double? = null
+        for (sample in this@stretches) {
             val from = since
-            if (from != null && (!sample.lost || index == ordered.lastIndex)) {
-                val last = lost.lastOrNull()
-                if (last != null && from - last.end < MERGE)
-                    lost[lost.lastIndex] = EditRange(last.start, sample.time)
-                else lost += EditRange(from, sample.time)
+            if (which(sample)) {
+                if (from == null) since = sample.time
+            } else if (from != null) {
+                add(EditRange(from, sample.time))
                 since = null
             }
         }
-        return HidePath(simplified(keys, placed.map { it.time }), lost)
+        since?.let { add(EditRange(it, this@stretches.last().time)) }
     }
 
     private fun simplified(keys: List<HideKey>, corners: List<Double>): List<HideKey> {
@@ -283,6 +419,23 @@ object HideFollowing {
         return keys.filterIndexed { index, _ -> keep[index] }
     }
 
+    private fun LumaFrame.contrast(box: HideBox): Double {
+        var count = 0
+        var sum = 0.0
+        var squares = 0.0
+        val left = (box.x * width).toInt().coerceIn(0, width - 1)
+        val right = (box.right * width).toInt().coerceIn(left + 1, width)
+        val top = (box.y * height).toInt().coerceIn(0, height - 1)
+        val bottom = (box.bottom * height).toInt().coerceIn(top + 1, height)
+        for (y in top until bottom step 2) for (x in left until right step 2) {
+            val value = luma[y * width + x].toInt() and 0xFF
+            count++
+            sum += value
+            squares += value.toDouble() * value
+        }
+        return sqrt(max(0.0, squares / count - (sum / count) * (sum / count)))
+    }
+
     private fun HideKey.distance(other: HideKey): Double =
         maxOf(
             abs(box.x - other.box.x),
@@ -304,7 +457,8 @@ object HideFollowing {
             abs(a.bottom - b.bottom),
         ) <= NEAR
 
-    private const val LOOK_BACK = 20.0
+    private const val FLASH = 0.3
+    private const val SWEEP = 1.5
     private const val BLINK = 0.5
     private const val LEAD = 0.25
     private const val MERGE = 0.5

@@ -55,6 +55,10 @@ class HideTracker(first: LumaFrame, box: HideBox) {
     var state = State.FOLLOWING
         private set
 
+    /** How far the page itself moved in the last frame, or null when it changed in another way. */
+    var scrolled: Double? = 0.0
+        private set
+
     val box: HideBox
         get() = HideBox(x / frameWidth, y / frameHeight, size.width * scale, size.height * scale)
 
@@ -64,6 +68,7 @@ class HideTracker(first: LumaFrame, box: HideBox) {
             return state
         }
         val page = scroll.add(frame)
+        scrolled = page
         val before = y
         val beside = x
         state =

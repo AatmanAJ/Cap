@@ -3,7 +3,6 @@ package so.cap.kit
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -155,8 +154,8 @@ class HideEdges(first: LumaFrame, private val box: HideBox) {
         val cutAbove = (0 until from).any { foreign[it] }
         val cutBelow = (to until covered.size).any { foreign[it] }
         return HideLimits(
-            if (cutAbove) max(0, top + from - MARGIN) / frameHeight.toDouble() else 0.0,
-            if (cutBelow) min(frameHeight, top + to + MARGIN) / frameHeight.toDouble() else 1.0,
+            if (cutAbove) (top + from) / frameHeight.toDouble() else 0.0,
+            if (cutBelow) (top + to) / frameHeight.toDouble() else 1.0,
         )
     }
 

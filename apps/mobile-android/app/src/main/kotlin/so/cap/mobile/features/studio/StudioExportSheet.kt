@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -150,7 +152,9 @@ private fun Choosing(
         BoxWithConstraints(Modifier.weight(1f)) {
             val size = exports.sizes[exports.quality].takeIf { headerSizes(maxWidth) == null }
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val above = if (size == null) 0.dp else 28.dp * fontScale
+            val above =
+                (if (size == null) 0.dp else 28.dp * fontScale) +
+                    if (model.firstUnchecked == null) 0.dp else 48.dp
             val strip =
                 (maxHeight - above).coerceIn(
                     46.dp + 22.dp * fontScale,
@@ -179,6 +183,7 @@ private fun Choosing(
                         style = CapType.secondary,
                         color = CapTheme.colors.warning,
                     )
+                HiddenDoubt(model, exports)
                 Shapes(model, exports, stills, Modifier.height(strip))
             }
         }
@@ -201,6 +206,36 @@ private fun Choosing(
                     Modifier.weight(1f).fillMaxHeight().testTag("export-link"),
                 )
         }
+    }
+}
+
+/** One quiet line when a cover may have come off somewhere, and the way there. */
+@Composable
+private fun HiddenDoubt(model: StudioEditorModel, exports: StudioExportModel) {
+    val doubt = model.firstUnchecked ?: return
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button) {
+                exports.dismiss()
+                model.check(doubt)
+            }
+            .padding(horizontal = 20.dp)
+            .testTag("export-hidden-doubt"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.hide_lost_export, CapFormat.timestamp(doubt.time)),
+            Modifier.weight(1f, fill = false),
+            style = CapType.secondary.monospacedDigit(),
+            color = CapTheme.colors.onCanvasSecondary,
+        )
+        Text(
+            stringResource(R.string.hide_check),
+            style = CapType.secondary.copy(fontWeight = CapType.control.fontWeight),
+            color = CapTheme.colors.link,
+        )
     }
 }
 

@@ -219,10 +219,6 @@ private fun LaneAccess(view: TimelineView, laneAt: Int, lane: TimelineLane, heig
                     role = Role.Button
                     selected = model.selection == selection
                     onClick {
-                        block.onTap?.let {
-                            it()
-                            return@onClick true
-                        }
                         model.select(selection)
                         if (model.outputTime !in block.start..block.end) model.seek(block.start)
                         true

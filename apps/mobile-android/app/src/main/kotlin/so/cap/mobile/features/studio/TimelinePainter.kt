@@ -524,12 +524,12 @@ internal class TimelinePainter(
             val blocks = lane.blocks
             val selection = view.model.selection
             for (at in blocks.indices) {
-                if (lane.selection(at) != selection || blocks[at].onTap != null)
+                if (lane.selection(at) != selection)
                     drawBlock(canvas, blocks[at], top, bottom, shown, false, slim)
             }
             if (selection == TimelineSelection.Nothing) continue
             for (at in blocks.indices) {
-                if (lane.selection(at) == selection && blocks[at].onTap == null)
+                if (lane.selection(at) == selection)
                     drawBlock(canvas, blocks[at], top, bottom, shown, true, slim)
             }
         }
@@ -631,23 +631,7 @@ internal class TimelinePainter(
                 fill,
             )
         }
-        val x = max(left, 0f) + 8 * d
-        val width = right - 6 * d - x
-        val label =
-            block.label?.let { words ->
-                if (block.short != null && small.measureText(words) > width) block.short else words
-            }
-        if (label != null) {
-            val fits = small.measureText(label) <= width
-            if (fits || block.look == TimelineBlock.Look.QUIET && width >= LEAST_WORDS * d) {
-                small.color = if (held) WHITE else light
-                small.alpha = (255 * shown).toInt()
-                canvas.withClip(x, top, right - 6 * d, bottom) {
-                    drawText(label, x, (top + bottom) / 2 + smallDrop, small)
-                    if (!fits) drawFade(canvas, right - 6 * d, top, bottom, held, shown)
-                }
-            }
-        }
+        drawLabel(canvas, block, left, right, top, bottom, held, shown)
         if (held && block.look != TimelineBlock.Look.QUIET) {
             val handle = TimelineView.BLOCK_HANDLE * d
             val starts = BlockDrag.Part.START in block.parts
@@ -669,6 +653,52 @@ internal class TimelinePainter(
             if (starts) grip(canvas, left - handle / 2, (top + bottom) / 2, 5 * d)
             if (ends) grip(canvas, right + handle / 2, (top + bottom) / 2, 5 * d)
         }
+    }
+
+    /**
+     * What a block says at its start. Words the hand would cut go away before it gets there, and
+     * stand behind it instead. Captions are read through it, as they run on under it all the time.
+     */
+    private fun drawLabel(
+        canvas: Canvas,
+        block: TimelineBlock,
+        left: Float,
+        right: Float,
+        top: Float,
+        bottom: Float,
+        held: Boolean,
+        shown: Float,
+    ) {
+        val words = block.label ?: return
+        val end = right - 6 * d
+        val x = max(left, 0f) + 8 * d
+        val label =
+            if (block.short != null && small.measureText(words) > end - x) block.short else words
+        val width = small.measureText(label)
+        val quiet = block.look == TimelineBlock.Look.QUIET
+        if (width > end - x && !(quiet && end - x >= LEAST_WORDS * d)) return
+        small.color = if (held) WHITE else light
+        val y = (top + bottom) / 2 + smallDrop
+        if (quiet) {
+            small.alpha = (255 * shown).toInt()
+            canvas.withClip(x, top, end, bottom) {
+                drawText(label, x, y, small)
+                if (width > end - x) drawFade(canvas, end, top, bottom, held, shown)
+            }
+            return
+        }
+        val hand = view.centre.toFloat()
+        val before = clear(x + width / 2, width / 2, hand, d)
+        if (before > 0) {
+            small.alpha = (255 * shown * before).toInt()
+            canvas.drawText(label, x, y, small)
+            return
+        }
+        val behind = hand + (HEAD_GAP + 4) * d
+        if (behind + width > end) return
+        val since = (x + width + (HEAD_GAP + 1) * d - hand) / d
+        small.alpha = (255 * shown * (since / HEAD_ROOM).coerceIn(0f, 1f)).toInt()
+        canvas.drawText(label, max(x, behind), y, small)
     }
 
     /** Words that are cut go away over the last of their block, in strips of its own colour. */

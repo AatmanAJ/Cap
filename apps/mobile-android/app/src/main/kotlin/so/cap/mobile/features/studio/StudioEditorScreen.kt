@@ -116,8 +116,8 @@ private val StudioEditorModel.Tool.tray: StudioTraySize
             StudioEditorModel.Tool.WORDS -> StudioTraySize.READ
             StudioEditorModel.Tool.ZOOM,
             StudioEditorModel.Tool.CAPTIONS,
-            StudioEditorModel.Tool.CAMERA,
-            StudioEditorModel.Tool.HIDE -> StudioTraySize.ROW
+            StudioEditorModel.Tool.CAMERA -> StudioTraySize.ROW
+            StudioEditorModel.Tool.HIDE -> StudioTraySize.LANE
         }
 
 @Composable
@@ -485,7 +485,7 @@ private fun Bench(
     modifier: Modifier,
 ) {
     val tool = model.tool
-    val over = tool?.takeIf { it.tray != StudioTraySize.ROW }
+    val over = tool?.takeIf { it.tray.covers }
     val covered = export.isOpen || over != null
     // What leaves is gone before the next comes, so the tools are never read through a tray.
     val uncovered =

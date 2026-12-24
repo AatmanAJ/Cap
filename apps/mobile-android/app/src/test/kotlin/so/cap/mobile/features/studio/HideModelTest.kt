@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import so.cap.kit.HideBox
@@ -21,19 +22,22 @@ import so.cap.kit.StudioTrack
 class HideModelTest {
     private val box = HideBox(0.25, 0.5, 0.5, 0.1)
     private var unreadable = false
+    private var speed = 1
+    private var change: (Int, ByteArray) -> ByteArray = { _, luma -> luma }
     private lateinit var editor: StudioEditorModel
 
-    /** Two seconds of a page that moves up by a pixel in every frame. */
+    /** Two seconds of a page that moves up by [speed] pixels in every frame. */
     private val scrolling = HideFrames { from, to, backwards, each ->
         if (unreadable) throw IOException("gone")
         val page = Random(4).nextBytes(WIDTH * (HEIGHT + FRAMES))
         val frames =
             List(FRAMES) { index ->
+                val top = index * speed
                 LumaFrame(
                     index / 30.0,
                     WIDTH,
                     HEIGHT,
-                    page.copyOfRange(index * WIDTH, (index + HEIGHT) * WIDTH),
+                    change(index, page.copyOfRange(top * WIDTH, (top + HEIGHT) * WIDTH)),
                 )
             }
         val wanted = frames.filter { it.time > from - 0.02 && it.time < to + 0.02 }
@@ -71,24 +75,74 @@ class HideModelTest {
     }
 
     @Test
-    fun whatShowedForAMomentBeforeTheBoxIsHiddenTooInTheSameStep() = hiding { hide ->
-        editor.seek(0.4)
+    fun whatShowedBeforeTheBoxWasDrawnIsHiddenTooInTheSameStep() = hiding { hide ->
+        editor.seek(1.5)
         hide.hide(box)
         hide.followed()
-        assertEquals(0.0, hide.areas.single().start, 0.05)
-        assertTrue(editor.hideHints.earlier.isEmpty())
+        val area = hide.areas.single()
+        assertEquals(0.0, area.start, 0.0)
+        assertEquals(box.y + 1.5 * 30 / HEIGHT, area.boxAt(0.0).y, 0.02)
         editor.undo()
         assertFalse(editor.canUndo)
     }
 
     @Test
-    fun whatShowedForLongerIsOfferedOnTheTimeline() = hiding { hide ->
-        editor.seek(1.5)
+    fun aCoverEndsWhereAnotherPageBegins() = hiding { hide ->
+        change = { frame, luma -> if (frame >= 40) Random(9).nextBytes(luma.size) else luma }
         hide.hide(box)
         hide.followed()
         val area = hide.areas.single()
-        assertEquals(1.5, area.start, 0.001)
-        assertEquals(0.0, checkNotNull(editor.hideHints.earlier[area.id]).from, 0.05)
+        assertEquals(40 / 30.0, area.end, 0.01)
+        assertNull(hide.doubt)
+        assertNull(area.coverOver(1.5, 1.5))
+    }
+
+    @Test
+    fun aPlaceWhereItGotLostIsBroughtUpUntilSomebodyLooked() = hiding { hide ->
+        speed = 0
+        change = ::covered
+        hide.hide(box)
+        hide.followed()
+        val area = hide.areas.single()
+        val lost = hide.doubt as HideDoubt.At
+        assertEquals(20 / 30.0, lost.time, 0.1)
+        assertEquals(lost, editor.firstUnchecked)
+
+        editor.closePanel()
+        editor.check(lost)
+        assertEquals(area, hide.current)
+        assertEquals(HideDoubt.Here(area.id), hide.doubt)
+        hide.looked(area.id)
+        assertNull(editor.firstUnchecked)
+        assertEquals(HideDoubt.Here(area.id), hide.doubt)
+        editor.seek(0.0)
+        assertNull(hide.doubt)
+        assertTrue(hide.areas.single().matches(area))
+    }
+
+    @Test
+    fun aCoverCanBeEndedWhereItGotLost() = hiding { hide ->
+        speed = 0
+        change = ::covered
+        hide.hide(box)
+        hide.followed()
+        editor.check(hide.doubt as HideDoubt.At)
+        val id = hide.areas.single().id
+        hide.endBeforeLoss(id)
+        hide.followed()
+        val area = hide.areas.single()
+        assertTrue(area.endChosen)
+        assertEquals(20 / 30.0, area.end, 0.1)
+        assertNull(area.coverOver(1.0, 1.0))
+        assertNull(hide.doubt)
+        assertNull(editor.firstUnchecked)
+    }
+
+    /** From the 20th frame on something else is where the box was, on the same page. */
+    private fun covered(frame: Int, luma: ByteArray): ByteArray {
+        if (frame < 20) return luma
+        val other = Random(12).nextBytes(luma.size)
+        return ByteArray(luma.size) { if (it / WIDTH in 20..130) other[it] else luma[it] }
     }
 
     @Test
@@ -96,7 +150,10 @@ class HideModelTest {
         hide.hide(box)
         val id = hide.areas.single().id
         hide.move(id, box.copy(y = 0.3))
-        assertNull(editor.hideHints.following)
+        val waiting = checkNotNull(editor.hideHints.following)
+        assertEquals(0.0, waiting.range.end - waiting.range.start, 0.0)
+        hide.move(id, box.copy(y = 0.3))
+        assertSame(waiting, editor.hideHints.following)
         hide.finish()
         hide.followed()
         assertEquals(0.3, hide.areas.single().boxAt(0.0).y, 0.001)

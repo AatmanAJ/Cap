@@ -95,23 +95,39 @@ class HideGestureTest {
     }
 
     @Test
-    fun startingEarlierKeepsWhatWasThereAndNeedsNoSecondLook() {
+    fun anAreaTakesOnWhereItWasFoundUnlessItsEndsWereChosen() {
+        val area = HiddenArea("a", 4.0, 9.0, listOf(HideKey(4.0, box, placed = true)))
+        val before = box.copy(y = 0.8)
+        val path =
+            HidePath(
+                listOf(HideKey(2.0, before), HideKey(4.0, box)),
+                asked = EditRange(0.0, 9.0),
+                shown = EditRange(2.0, 7.0),
+                away = listOf(EditRange(5.0, 6.0)),
+            )
+        val next = area.following(path)
+        assertEquals(listOf(EditRange(2.0, 5.0), EditRange(6.0, 7.0)), next.covered)
+        assertEquals(before, next.boxAt(2.0))
+        assertEquals(2, next.keys.size)
+        assertFalse(next.needsFollowing)
+        val chosen = area.copy(startChosen = true, endChosen = true).following(path)
+        assertEquals(4.0, chosen.start, 0.0)
+        assertEquals(9.0, chosen.end, 0.0)
+        assertEquals(listOf(EditRange(0.0, 9.0)), next.throughout(9.0).covered)
+    }
+
+    @Test
+    fun aLossIsDoneWithOnceSomebodyLooked() {
         val area =
             HiddenArea(
                 "a",
-                4.0,
+                0.0,
                 9.0,
-                listOf(HideKey(4.0, box, placed = true)),
-                followed = EditRange(4.0, 9.0),
+                listOf(HideKey(0.0, box, placed = true)),
+                lost = listOf(HideLoss(2.0, 3.0), HideLoss(5.0, 9.0)),
             )
-        val before = box.copy(y = 0.8)
-        val found = HideEarlier(2.0, listOf(HideKey(2.0, before), HideKey(4.0, box)))
-        val next = area.startingEarlier(found)
-        assertEquals(2.0, next.start, 1e-9)
-        assertEquals(before, next.boxAt(2.0))
-        assertEquals(box, next.boxAt(6.0))
-        assertEquals(2, next.keys.size)
-        assertFalse(next.needsFollowing)
+        assertEquals(listOf(true, false), area.checked(2.0).lost.map { it.checked })
+        assertEquals(area, area.checked(4.0))
     }
 
     @Test

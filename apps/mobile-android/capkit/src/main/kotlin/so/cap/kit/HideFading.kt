@@ -22,12 +22,17 @@ internal class HideFading(private val seen: LumaFrame, private val box: HideBox)
     private var leaving = 0
     private var lastSlid = 0.0
 
+    /** Whether the last answer was only to be safe, with nothing of the page seen any more. */
+    var isGuess = false
+        private set
+
     /**
      * What to cover in [frame] for as long as it may still show, or null once it doesn't. [held] is
      * where it would be had it not gone. [sure] asks for a close match, where something may only
      * have slid over part of it.
      */
     fun cover(frame: LumaFrame, held: HideBox, sure: Boolean): HideBox? {
+        isGuess = false
         if (frame.width != seen.width || frame.height != seen.height) return null
         if (abs(frame.time - seen.time) > LONGEST) return null
         val faint = find(frame, sure)
@@ -44,6 +49,9 @@ internal class HideFading(private val seen: LumaFrame, private val box: HideBox)
         if (faint != null) return faint.union(held)
         // The next frames of a quick slide can have too little of the page left to know it by.
         if (leaving == 0 || abs(frame.time - lastSlid) > LEAVING) return null
+        // Unless even then a bit of it would be left at the side.
+        val left = if (leaving < 0) box.right - 1 + LEAST_LEFT else LEAST_LEFT - box.x
+        isGuess = left <= 0
         val edge = if (leaving < 0) 0.0 else 1.0
         return HideBox.of(min(box.x, edge), box.y, max(box.right, edge), box.bottom)
     }

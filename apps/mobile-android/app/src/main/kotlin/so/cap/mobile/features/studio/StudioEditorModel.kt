@@ -25,7 +25,6 @@ import so.cap.kit.StudioZoom
 import so.cap.kit.TrimEdge
 import so.cap.kit.UndoHistory
 import so.cap.kit.ZoomSegment
-import so.cap.kit.changingHidden
 import so.cap.kit.editingReframe
 import so.cap.kit.reframed
 import so.cap.mobile.features.edit.PreviewListener
@@ -68,12 +67,6 @@ class StudioEditorModel(
     }
 
     val hideHints = HideHints()
-
-    /** Also hides what an area's own thing was before it starts, where [hideHints] found it. */
-    fun hideEarlier(id: String) {
-        val found = hideHints.earlier[id] ?: return
-        change(project.changingHidden(id) { it.startingEarlier(found) })
-    }
 
     private val prepared = initial.leavingOutTheEnd()
     private val endLeftOut = prepared.clips != initial.clips

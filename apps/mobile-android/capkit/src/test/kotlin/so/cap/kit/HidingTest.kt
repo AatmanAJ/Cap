@@ -54,7 +54,7 @@ class HidingTest {
                         style = HideStyle.SOLID,
                         color = Rgb(1, 2, 3),
                         followed = EditRange(2.0, 20.0),
-                        lost = listOf(EditRange(5.0, 6.0)),
+                        lost = listOf(HideLoss(5.0, 6.0)),
                     )
             )
         val text = CapJson.json.encodeToString(StudioProject.serializer(), hidden)
@@ -153,7 +153,7 @@ class HidingTest {
     fun placingTheBoxAtAnotherTimeDropsOnlyWhatWasFoundAfterIt() {
         val area =
             area(placed(1.0, 0.4), found(3.0, 0.3), found(6.0, 0.2), placed(9.0, 0.1))
-                .copy(followed = EditRange(0.0, 20.0), lost = listOf(EditRange(5.0, 6.0)))
+                .copy(followed = EditRange(0.0, 20.0), lost = listOf(HideLoss(5.0, 6.0)))
         val moved = area.placing(5.0, box.copy(y = 0.7))
         assertEquals(listOf(1.0, 3.0, 5.0, 9.0), moved.keys.map { it.time })
         assertTrue(moved.needsFollowing)
@@ -241,8 +241,12 @@ class HidingTest {
     fun followingKeepsHandPlacedKeysOverWhatItFoundThere() {
         val area = area(placed(1.0, 0.4))
         val path =
-            HidePath(listOf(found(1.004, 0.41), found(2.0, 0.3)), listOf(EditRange(3.0, 4.0)))
-        val next = area.following(EditRange(0.0, 20.0), path)
+            HidePath(
+                listOf(found(1.004, 0.41), found(2.0, 0.3)),
+                EditRange(0.0, 20.0),
+                lost = listOf(HideLoss(3.0, 4.0)),
+            )
+        val next = area.following(path)
         assertEquals(listOf(1.0, 2.0), next.keys.map { it.time })
         assertTrue(next.keys.first().placed)
         assertEquals(1, next.lost.size)
@@ -251,7 +255,7 @@ class HidingTest {
     @Test
     fun aPathForAnEarlierPlacementNoLongerFits() {
         val asked = area(placed(1.0, 0.4))
-        assertTrue(asked.following(EditRange(0.0, 20.0), HidePath(emptyList())).matches(asked))
+        assertTrue(asked.following(HidePath(emptyList(), EditRange(0.0, 20.0))).matches(asked))
         assertFalse(asked.placing(6.0, box).matches(asked))
         assertNull(asked.coverOver(21.0, 22.0))
     }

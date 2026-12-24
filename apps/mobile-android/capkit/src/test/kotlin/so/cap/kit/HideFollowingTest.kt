@@ -130,14 +130,15 @@ class HideFollowingTest {
         assertTrue("off by $worst px", worst <= slack)
     }
 
-    private fun HiddenArea.with(followed: HidePath) = following(EditRange(start, end), followed)
+    private suspend fun follow(area: HiddenArea, frames: HideFrames) =
+        area.following(HideFollowing.follow(area, area.end, frames))
 
     @Test
     fun aBoxStaysOnItsRowThroughSlowAndFastScrolling() = runTest {
         val scroll = { t: Double -> 900 + 850 * sin(t * PI / 2) }
         val area = area(0.0, 6.0, row(9, scroll(0.0)))
 
-        val found = area.with(HideFollowing.follow(area, recording { page.at(it, scroll(it)) }))
+        val found = follow(area, recording { page.at(it, scroll(it)) })
 
         assertTrue(found.lost.toString(), found.lost.isEmpty())
         assertFollows(found, 0.0..6.0) { row(9, scroll(it).toInt().toDouble()) }
@@ -148,7 +149,7 @@ class HideFollowingTest {
         val scroll = { t: Double -> 2600 * (1 - kotlin.math.cos(t * PI / 3)) / 2 }
         val area = area(0.0, 6.0, row(5, 0.0))
 
-        val found = area.with(HideFollowing.follow(area, recording { page.at(it, scroll(it)) }))
+        val found = follow(area, recording { page.at(it, scroll(it)) })
 
         assertTrue(found.boxAt(3.0).bottom < 0)
         assertFollows(found, 0.0..6.0, slack = 4.0) { row(5, scroll(it).toInt().toDouble()) }
@@ -179,7 +180,7 @@ class HideFollowingTest {
         val area = area(0.0, 4.0, row(5, 300.0))
         val frames = recording { page.at(it, underTheHeader(it)).noisy() }
 
-        val found = area.with(HideFollowing.follow(area, frames))
+        val found = follow(area, frames)
 
         assertTrue(found.lost.toString(), found.lost.isEmpty())
         for (frame in 0..120) {
@@ -191,7 +192,7 @@ class HideFollowingTest {
                 val showing =
                     HideBox.of(hidden.x, max(header, hidden.y), hidden.right, hidden.bottom)
                 assertTrue("$time: $showing by $cover", cover!!.covers(showing, 3.0 / HEIGHT))
-                assertTrue("$time: $cover", cover.y > header - 14.0 / HEIGHT)
+                assertTrue("$time: $cover", cover.y > header - 5.0 / HEIGHT)
             } else assertNull("$time", cover)
         }
     }
@@ -201,7 +202,7 @@ class HideFollowingTest {
         val area = area(0.0, 4.0, row(5, 300.0))
         val frames = recording { page.at(it, underTheHeader(it), glass = 0.12).noisy() }
 
-        val found = area.with(HideFollowing.follow(area, frames))
+        val found = follow(area, frames)
 
         val number = { time: Double ->
             row(5, underTheHeader(time).toInt().toDouble()).let {
@@ -220,22 +221,40 @@ class HideFollowingTest {
     fun aBoxOnAFixedHeaderDoesNotScrollWithThePage() = runTest {
         val area = area(0.0, 3.0, HideBox(0.1, 40.0 / HEIGHT, 0.5, 90.0 / HEIGHT))
 
-        val found = area.with(HideFollowing.follow(area, recording { page.at(it, it * 700) }))
+        val found = follow(area, recording { page.at(it, it * 700) })
 
         assertFollows(found, 0.0..3.0, slack = 1.0) { area.keys.single().box }
     }
 
+    /** Every frame in which [box] shows has all of it covered. */
+    private fun HiddenArea.assertHides(range: ClosedFloatingPointRange<Double>, box: HideBox) {
+        for (frame in (range.start * rate).toInt()..(range.endInclusive * rate).toInt()) {
+            val cover = coverOver(frame / rate, frame / rate)
+            assertTrue("${frame / rate}: $cover", cover != null && cover.covers(box, 0.002))
+        }
+    }
+
+    private fun HiddenArea.assertClear(range: ClosedFloatingPointRange<Double>) {
+        for (frame in (range.start * rate).toInt()..(range.endInclusive * rate).toInt()) assertNull(
+            "${frame / rate}",
+            coverOver(frame / rate, frame / rate),
+        )
+    }
+
     @Test
-    fun anotherScreenKeepsTheLastPlaceCoveredAndIsReportedUntilTheRowIsBack() = runTest {
+    fun aCoverEndsWithItsPageAndIsBackWhenThePageIs() = runTest {
         val frames = recording { if (it in 1.0..3.0) other.at(it, 1111.0) else page.at(it, 300.0) }
         val area = area(0.0, 4.0, row(6, 300.0))
 
-        val found = area.with(HideFollowing.follow(area, frames))
+        val found = follow(area, frames)
 
-        assertFollows(found, 0.0..4.0, slack = 1.0) { row(6, 300.0) }
-        val lost = found.lost.single()
-        assertEquals(1.0, lost.start, 0.05)
-        assertEquals(3.0, lost.end, 0.05)
+        assertTrue(found.lost.toString(), found.lost.isEmpty())
+        found.assertHides(0.0..0.96, row(6, 300.0))
+        found.assertClear(1.0..3.0)
+        found.assertHides(3.04..4.0, row(6, 300.0))
+        assertEquals(1.0, found.away.single().start, 0.05)
+        assertEquals(3.0, found.away.single().end, 0.05)
+        assertEquals(2, found.covered.size)
     }
 
     @Test
@@ -244,14 +263,75 @@ class HideFollowingTest {
             if (it in 1.0..2.0) other.at(it, 1111.0)
             else page.at(it, if (it < 1.5) 300.0 else 760.0)
         }
-        val area = area(0.0, 4.0, row(7, 300.0))
 
-        val found = area.with(HideFollowing.follow(area, frames))
+        val found = follow(area(0.0, 4.0, row(7, 300.0)), frames)
 
-        assertFollows(found, 2.1..4.0, slack = 2.0) { row(7, 760.0) }
-        val justBefore = found.boxAt(1.95)
-        assertTrue(justBefore.covers(row(7, 300.0), 0.002))
-        assertTrue(justBefore.covers(row(7, 760.0), 0.002))
+        found.assertClear(1.0..2.0)
+        found.assertHides(2.04..4.0, row(7, 760.0))
+    }
+
+    @Test
+    fun aCoverEndsForGoodWhenItsPageDoesNotComeBack() = runTest {
+        val frames = recording { if (it < 1.5) page.at(it, 300.0) else other.at(it, it * 400) }
+
+        val found = follow(area(0.5, 4.0, row(6, 300.0)), frames)
+
+        assertEquals(0.0, found.start, 0.0)
+        assertEquals(1.5, found.end, 0.01)
+        assertTrue(found.lost.isEmpty())
+        assertTrue(found.away.isEmpty())
+        found.assertHides(0.0..1.46, row(6, 300.0))
+        found.assertClear(1.5..4.0)
+        assertTrue(!found.needsFollowing)
+    }
+
+    @Test
+    fun anEndChosenByHandStaysWhereItWasPut() = runTest {
+        val frames = recording { if (it in 1.0..2.5) page.at(it, 300.0) else other.at(it, 500.0) }
+        val area = area(2.0, 4.0, row(6, 300.0)).copy(endChosen = true)
+
+        val found = follow(area, frames)
+
+        assertEquals(1.0, found.start, 0.05)
+        assertEquals(4.0, found.end, 0.0)
+        assertTrue(found.lost.isEmpty())
+        found.assertHides(1.04..4.0, row(6, 300.0))
+
+        val later = follow(area.copy(startChosen = true), frames)
+        assertEquals(2.0, later.start, 0.0)
+        found.throughout(4.0).assertHides(0.0..4.0, row(6, 300.0))
+    }
+
+    @Test
+    fun somethingOverPartOfThePageIsADoubtAndTheLastPlaceStaysCovered() = runTest {
+        val sheet = { frame: LumaFrame ->
+            val over = other.at(frame.time, 1111.0)
+            val from = frame.luma.size * 45 / 100
+            LumaFrame(
+                frame.time,
+                frame.width,
+                frame.height,
+                ByteArray(frame.luma.size) { if (it < from) frame.luma[it] else over.luma[it] },
+            )
+        }
+        val frames = recording { page.at(it, 300.0).let { at -> if (it < 1.0) at else sheet(at) } }
+
+        val found = follow(area(0.0, 3.0, row(8, 300.0)), frames)
+
+        assertEquals(3.0, found.end, 0.0)
+        found.assertHides(0.0..3.0, row(8, 300.0))
+        assertEquals(1.0, found.lost.single().start, 0.05)
+        assertEquals(3.0, found.lost.single().end, 0.05)
+    }
+
+    @Test
+    fun aPageThatOnlyFlashesUpLeavesTheCoverWhereItWas() = runTest {
+        val frames = recording { if (it in 1.0..1.2) other.at(it, 1111.0) else page.at(it, 300.0) }
+
+        val found = follow(area(0.0, 3.0, row(6, 300.0)), frames)
+
+        found.assertHides(0.0..3.0, row(6, 300.0))
+        assertTrue(found.away.isEmpty())
     }
 
     @Test
@@ -259,7 +339,7 @@ class HideFollowingTest {
         val frames = recording { if (it < 2.0) page.at(it, 300.0) else other.at(it, 0.0) }
         val placed = area(0.0, 4.0, row(6, 300.0)).placing(3.0, row(3, 0.0))
 
-        val found = placed.with(HideFollowing.follow(placed, frames))
+        val found = follow(placed, frames)
 
         assertFollows(found, 0.0..1.9, slack = 1.0) { row(6, 300.0) }
         assertFollows(found, 2.1..4.0, slack = 1.0) { row(3, 0.0) }
@@ -267,37 +347,76 @@ class HideFollowingTest {
     }
 
     @Test
-    fun itSaysHowLongTheSameThingWasOnScreenBeforeItWasHidden() = runTest {
+    fun whatWasOnScreenBeforeTheBoxWasDrawnIsHiddenFromTheFirstTimeItShows() = runTest {
         val scroll = { t: Double -> 200 + t * 220 }
         val frames = recording { if (it < 1.0) other.at(it, 0.0) else page.at(it, scroll(it)) }
-        val area = area(3.0, 4.0, row(9, scroll(3.0)))
 
-        val earlier = HideFollowing.earlier(area, frames)
+        val found = follow(area(3.0, 4.0, row(9, scroll(3.0))), frames)
 
-        assertNotNull(earlier)
-        assertEquals(1.0, earlier!!.from, 0.1)
-        val shown = area.copy(start = earlier.from, keys = earlier.keys + area.keys)
-        assertFollows(shown, 1.1..3.0) { row(9, scroll(it).toInt().toDouble()) }
+        assertEquals(1.0, found.start, 0.05)
+        assertTrue(found.lost.toString(), found.lost.isEmpty())
+        assertFollows(found, 1.0..4.0) { row(9, scroll(it).toInt().toDouble()) }
+        found.assertClear(0.0..0.96)
     }
 
     @Test
-    fun aThingThatJustAppearedHasNothingEarlierToHide() = runTest {
-        val frames = recording { if (it < 2.0) other.at(it, 0.0) else page.at(it, 300.0) }
-        val area = area(2.0, 3.0, row(6, 300.0))
+    fun anEarlierVisitToThePageIsHiddenToo() = runTest {
+        val frames = recording {
+            if (it in 1.0..2.0) other.at(it, 700.0) else page.at(it, if (it < 1.5) 500.0 else 300.0)
+        }
 
-        assertNull(HideFollowing.earlier(area, frames))
+        val found = follow(area(3.0, 4.0, row(6, 300.0)), frames)
+
+        assertEquals(0.0, found.start, 0.0)
+        found.assertHides(0.0..0.96, row(6, 500.0))
+        found.assertClear(1.0..2.0)
+        found.assertHides(2.04..4.0, row(6, 300.0))
+    }
+
+    @Test
+    fun whatPoppedUpIsNotHiddenBeforeItDid() = runTest {
+        val blank = { frame: LumaFrame ->
+            val rows = (6 * ROW - 300) / STEP..(7 * ROW - 300) / STEP
+            LumaFrame(
+                frame.time,
+                frame.width,
+                frame.height,
+                ByteArray(frame.luma.size) { if (it / frame.width in rows) -1 else frame.luma[it] },
+            )
+        }
+        val frames = recording { page.at(it, 300.0).let { at -> if (it < 1.0) blank(at) else at } }
+
+        val found = follow(area(2.0, 3.0, row(6, 300.0)), frames)
+
+        assertEquals(1.0, found.start, 0.05)
+        assertTrue(found.lost.isEmpty())
     }
 
     @Test
     fun aPageThatFadesInIsHiddenFromItsFirstFaintFrame() = runTest {
         val opening = { time: Double -> ((time - 1.0) / 0.3).coerceIn(0.0, 1.0) }
         val frames = recording { page.at(it, 300.0).faded(opening(it)) }
-        val area = area(1.4, 2.0, row(6, 300.0))
 
-        val earlier = HideFollowing.earlier(area, frames)
+        val found = follow(area(1.4, 2.0, row(6, 300.0)), frames)
 
-        assertNotNull(earlier)
-        assertTrue("from ${earlier!!.from}", earlier.from in 1.0..1.0 + 1.5 / rate)
+        assertTrue("from ${found.start}", found.start in 1.0..1.0 + 1.5 / rate)
+    }
+
+    @Test
+    fun aPageThatFadesInAgainIsHiddenFromItsFirstFaintFrame() = runTest {
+        val opening = { time: Double -> ((time - 2.0) / 0.3).coerceIn(0.0, 1.0) }
+        val frames = recording {
+            when {
+                it < 1.0 -> page.at(it, 300.0)
+                it < 2.0 -> other.at(it, 1111.0)
+                else -> page.at(it, 300.0).faded(opening(it))
+            }
+        }
+
+        val found = follow(area(0.0, 3.0, row(6, 300.0)), frames)
+
+        found.assertClear(1.0..1.96)
+        found.assertHides(2.0 + 1.5 / rate..3.0, row(6, 300.0))
     }
 
     @Test
@@ -307,7 +426,7 @@ class HideFollowingTest {
         val frames = recording { page.at(it, scroll(it)).faded(1 - away(it)) }
         val area = area(1.0, 2.5, row(6, 300.0))
 
-        val found = area.with(HideFollowing.follow(area, frames))
+        val found = follow(area, frames)
 
         for (index in 30..53) {
             val time = index / rate
@@ -327,18 +446,21 @@ class HideFollowingTest {
             }
             val area = area(0.5, 2.0, row(6, 300.0))
 
-            val found = area.with(HideFollowing.follow(area, frames))
+            val found = follow(area, frames)
 
             for (index in 15..45) {
                 val time = index / rate
-                val there = row(6, 300.0).let { it.copy(x = it.x - by(time).toDouble() / width) }
-                if (there.right <= 0) continue
-                val seen = HideBox.of(max(0.0, there.x), there.y, there.right, there.bottom)
+                val there = number(row(6, 300.0), by(time).toDouble() / width)
+                if (there.right < 0.02) continue
                 val cover = checkNotNull(found.coverOver(time, time))
-                assertTrue("$speed: $seen at $time under $cover", cover.covers(seen, 0.008))
+                assertTrue("$speed: $there at $time under $cover", cover.covers(there, 0.008))
             }
         }
     }
+
+    /** What can still be seen of the digits of a [row] once they were swept [by] that much. */
+    private fun number(row: HideBox, by: Double) =
+        HideBox.of(max(0.0, 180.0 / WIDTH - by), row.y, max(0.0, 470.0 / WIDTH - by), row.bottom)
 
     /** What is left of the picture on a plain page while it opens or closes. */
     private fun LumaFrame.faded(amount: Double) =
@@ -356,7 +478,7 @@ class HideFollowingTest {
         val scroll = { t: Double -> 1200 - t * 300 }
         val area = area(2.0, 3.0, row(8, scroll(2.0)), start = 0.5)
 
-        val found = area.with(HideFollowing.follow(area, recording { page.at(it, scroll(it)) }))
+        val found = follow(area, recording { page.at(it, scroll(it)) })
 
         assertFollows(found, 0.5..3.0) { row(8, scroll(it).toInt().toDouble()) }
     }
@@ -398,13 +520,7 @@ class HideFollowingTest {
             val scale = { t: Double -> 1 + (largest - 1) * ((t - 1) / 0.6).coerceIn(0.0, 1.0) }
             val area = area(0.0, 3.0, row(8, 300.0))
 
-            val found =
-                area.with(
-                    HideFollowing.follow(
-                        area,
-                        recording { page.at(it, 300.0).pinched(scale(it)) },
-                    )
-                )
+            val found = follow(area, recording { page.at(it, 300.0).pinched(scale(it)) })
 
             val number = row(8, 300.0).let { it.copy(x = 180.0 / WIDTH, width = 290.0 / WIDTH) }
             for (frame in 0..90) {
@@ -440,12 +556,11 @@ class HideFollowingTest {
                 page.at(it, 300.0).swept(by(it), band, other.at(it, 700.0))
             }
 
-            val found = area.with(HideFollowing.follow(area, frames))
+            val found = follow(area, frames)
 
-            val number = row(8, 300.0).let { it.copy(x = 180.0 / WIDTH, width = 290.0 / WIDTH) }
             for (frame in 0..90) {
                 val time = frame / rate
-                val shown = number.copy(x = number.x - by(time).toDouble() / width)
+                val shown = number(row(8, 300.0), by(time).toDouble() / width)
                 val covered = found.boxAt(time).covers(shown, 0.008) || shown.right < 0.02
                 val reported = found.lost.any { time in it.start - 0.1..it.end + 0.1 }
                 assertTrue("uncovered at $time, $speed px a frame", covered || reported)
@@ -456,9 +571,9 @@ class HideFollowingTest {
     @Test
     fun aStillRecordingNeedsOnlyAFewKeys() = runTest {
         val area = area(0.0, 6.0, row(6, 300.0))
-        val path = HideFollowing.follow(area, recording { page.at(it, 300.0) })
+        val found = follow(area, recording { page.at(it, 300.0) })
 
-        assertTrue("${path.keys.size} keys", path.keys.size <= 3)
+        assertTrue("${found.keys.size} keys", found.keys.size <= 3)
     }
 
     @Test

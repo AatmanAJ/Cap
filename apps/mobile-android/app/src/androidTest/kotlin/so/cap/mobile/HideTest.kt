@@ -179,32 +179,19 @@ class HideTest {
                 listOf(HideKey(0.0, place(0.0), placed = true)),
             )
         val started = System.nanoTime()
-        val followed = runBlocking {
-            HideFollowing.follow(drawn, FollowedFrames(screen, CoroutineScope(Dispatchers.IO)))
-        }
+        val hidden = followed(drawn, screen, SECONDS)
         Log.i(TAG, "followed $SECONDS s in ${(System.nanoTime() - started) / 1_000_000} ms")
-        val hidden = drawn.following(EditRange(0.0, SECONDS.toDouble()), followed)
         assertTrue(hidden.lost.toString(), hidden.lost.isEmpty())
 
         val project =
-            StudioProject(
-                id = id,
-                title = "Hidden",
-                createdAt = 0,
-                recording = StudioRecording(SECONDS.toDouble(), StudioTrack(WIDTH, HEIGHT)),
-                clips =
-                    listOf(
-                        EditRange(0.0, 0.7333),
-                        EditRange(0.9012, 1.2),
-                        EditRange(2.1, SECONDS.toDouble()),
-                    ),
-                background =
-                    BackgroundConfiguration(
-                        BackgroundSource.None,
-                        0.0,
-                        rounding = 0.0,
-                        shadow = 0.0,
-                    ),
+            project(
+                id,
+                SECONDS,
+                listOf(
+                    EditRange(0.0, 0.7333),
+                    EditRange(0.9012, 1.2),
+                    EditRange(2.1, SECONDS.toDouble()),
+                ),
             )
         val open = export(project, "open.mp4")
         for (style in HideStyle.entries) {
@@ -215,6 +202,65 @@ class HideTest {
             assertTrue("$style $worst", worst.outside < 3.0)
             assertTrue("$style $worst", worst.likeness < 0.3)
         }
+    }
+
+    private fun followed(drawn: HiddenArea, screen: File, seconds: Int): HiddenArea {
+        val frames = FollowedFrames(screen, CoroutineScope(Dispatchers.IO))
+        val path = runBlocking { HideFollowing.follow(drawn, seconds.toDouble(), frames) }
+        return drawn.following(path)
+    }
+
+    private fun project(id: String, seconds: Int, clips: List<EditRange>) =
+        StudioProject(
+            id = id,
+            title = "Hidden",
+            createdAt = 0,
+            recording = StudioRecording(seconds.toDouble(), StudioTrack(WIDTH, HEIGHT)),
+            clips = clips,
+            background =
+                BackgroundConfiguration(BackgroundSource.None, 0.0, rounding = 0.0, shadow = 0.0),
+        )
+
+    /**
+     * A row that is on screen from the start, away while another page is, and somewhere else when
+     * its own page is back. It is drawn over there, and the page then goes for good.
+     */
+    @Test
+    fun aRowIsCoveredOnEveryVisitToItsPageAndNothingIsOnTheOtherPage() {
+        val projects = app.services.studioProjects
+        val id = projects.create()
+        val screen = projects.screen(id)
+        val away = { time: Double -> time >= 5 || time in 1.4999..2.9999 }
+        val scroll = { time: Double ->
+            if (time < 1.5) (time * 90).toInt() else 60 + ((time - 3) * 60).toInt()
+        }
+        listVideo(screen, 3 * HEIGHT / LIST_ROW, VISITS_SECONDS, away, scroll)
+        fun place(time: Double) =
+            if (away(time + 1e-4)) null
+            else HideBox(0.2, (6 * LIST_ROW + 12.0 - scroll(time)) / HEIGHT, 0.5, 72.0 / HEIGHT)
+        val drawn =
+            HiddenArea("a", 4.5, 6.0, listOf(HideKey(4.5, checkNotNull(place(4.5)), placed = true)))
+
+        val hidden = followed(drawn, screen, VISITS_SECONDS)
+
+        assertEquals(0.0, hidden.start, 0.0)
+        assertEquals(5.0, hidden.end, 0.04)
+        assertTrue(hidden.lost.toString(), hidden.lost.isEmpty())
+        val gone = hidden.away.single()
+        assertEquals(1.5, gone.start, 0.04)
+        assertEquals(3.0, gone.end, 0.04)
+
+        val project = project(id, VISITS_SECONDS, listOf(EditRange(0.0, VISITS_SECONDS.toDouble())))
+        val open = export(project, "open.mp4")
+        val covered =
+            export(
+                project.copy(hidden = listOf(hidden.copy(style = HideStyle.PIXELATE))),
+                "visits.mp4",
+            )
+        val worst = compare(project, open, covered, ::place)
+        Log.i(TAG, "visits $worst")
+        assertTrue("$worst", worst.outside < 3.0)
+        assertTrue("$worst", worst.likeness < 0.3)
     }
 
     @Test
@@ -248,7 +294,7 @@ class HideTest {
         project: StudioProject,
         open: File,
         covered: File,
-        place: (Double) -> HideBox,
+        place: (Double) -> HideBox?,
     ): Worst {
         var outside = 0.0
         var likeness = 0.0
@@ -261,7 +307,7 @@ class HideTest {
                 for ((index, output) in times.withIndex()) {
                     val shown = checkNotNull(before.getFrameAtIndex(index))
                     val hidden = checkNotNull(after.getFrameAtIndex(index))
-                    val at = place(recordedAt(project, output))
+                    val at = place(recordedAt(project, output)) ?: NOWHERE
                     val width = shown.width
                     val height = shown.height
                     val a = shown.pixels()
@@ -379,6 +425,8 @@ class HideTest {
         const val WIDTH = LIST_WIDTH
         const val HEIGHT = LIST_HEIGHT
         const val SECONDS = 4
+        const val VISITS_SECONDS = 6
+        val NOWHERE = HideBox(-1.0, -1.0, 0.1, 0.1)
         const val ATTEMPTS = 60
     }
 }

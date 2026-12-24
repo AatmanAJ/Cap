@@ -1,31 +1,18 @@
 package so.cap.mobile.features.studio
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector4D
 import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,39 +23,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import so.cap.kit.CapFormat
 import so.cap.kit.HiddenArea
 import so.cap.kit.HideBox
 import so.cap.kit.HideGrip
@@ -79,8 +55,6 @@ import so.cap.kit.StudioRect
 import so.cap.mobile.R
 import so.cap.mobile.designsystem.CapMotion
 import so.cap.mobile.designsystem.CapTheme
-import so.cap.mobile.designsystem.CapType
-import so.cap.mobile.designsystem.monospacedDigit
 import so.cap.mobile.designsystem.rememberCapHaptics
 
 /**
@@ -334,7 +308,6 @@ internal fun HideStage(
                 number = index + 1,
             )
         }
-        LostNotice(editor, hide)
     }
     LaunchedEffect(editor.isPlaying) { if (editor.isPlaying) drag.finish() }
 }
@@ -406,21 +379,18 @@ private fun HiddenOutline(
                 Stroke(stroke),
             )
         if (handles <= 0f) return@Canvas
-        val roomy = ((place.height - THIN.toPx()) / (ROOMY - THIN).toPx()).coerceIn(0f, 1f)
-        val small = (place.height / 5).coerceIn(TINY_HANDLE.toPx(), SMALL_HANDLE.toPx())
-        val radius = lerp(small, HANDLE.toPx(), roomy)
-        // Beside a thin box and not above or below it, where the next lines of text are.
-        val out = (1 - roomy) * (radius + 2.dp.toPx())
-        val inward = (1 - roomy) * min(2.dp.toPx(), place.height / 4)
-        for ((corner, away) in
-            listOf(
-                around.topLeft to Offset(-out, inward),
-                around.topRight to Offset(out, inward),
-                around.bottomLeft to Offset(-out, -inward),
-                around.bottomRight to Offset(out, -inward),
-            )) {
-            drawCircle(Color.White, (radius + 1.dp.toPx()) * handles, corner + away)
-            drawCircle(colour, radius * handles, corner + away)
+        val radius = HANDLE.toPx()
+        val ring = 1.dp.toPx()
+        // Beside the box and level with its corners. Above or below are the next lines of text.
+        val left = around.left - APART.toPx() - radius - ring
+        val right = around.right + APART.toPx() + radius + ring
+        val inset = around.height / 2 - radius - ring
+        val rows =
+            if (inset < radius + 2 * ring) listOf(around.center.y)
+            else listOf(around.center.y - inset, around.center.y + inset)
+        for (x in listOf(left, right)) for (y in rows) {
+            drawCircle(Color.White, (radius + ring) * handles, Offset(x, y))
+            drawCircle(colour, radius * handles, Offset(x, y))
         }
     }
     HiddenSemantics(hide, area, place, selected, number)
@@ -497,114 +467,10 @@ private fun HiddenSemantics(
     )
 }
 
-/** The one thing worth saying over the video: a place where the cover may have come off. */
-private sealed interface Lost {
-    data class At(val area: String, val time: Double) : Lost
-
-    data object Here : Lost
-
-    data object Everywhere : Lost
-}
-
-private fun lost(hide: HideModel): Lost? {
-    val area = hide.current ?: hide.areas.firstOrNull { hide.lostAt(it) != null } ?: return null
-    if (hide.couldNotFollow(area)) return Lost.Everywhere
-    if (hide.current != null && hide.isLostHere(area)) return Lost.Here
-    return hide.lostAt(area)?.let { Lost.At(area.id, it) }
-}
-
-@Composable
-private fun BoxScope.LostNotice(editor: StudioEditorModel, hide: HideModel) {
-    val now = if (editor.isPlaying) null else lost(hide)
-    var shown by remember { mutableStateOf(now) }
-    if (now != null && now != shown) shown = now
-    val high = hide.current?.let(hide::shown)?.let { it.y < 0.3 } ?: false
-    AnimatedVisibility(
-        now != null,
-        Modifier.align(if (high) Alignment.BottomCenter else Alignment.TopCenter)
-            .padding(vertical = 8.dp)
-            .widerThanThePicture(),
-        enter = fadeIn(CapMotion.fade()) + scaleIn(CapMotion.snappy(), 0.9f),
-        exit = fadeOut(CapMotion.fade()),
-    ) {
-        when (val said = shown) {
-            null -> Unit
-            is Lost.At ->
-                LostPill(
-                    stringResource(R.string.hide_lost, CapFormat.timestamp(said.time)),
-                    stringResource(R.string.hide_check),
-                ) {
-                    hide.select(said.area)
-                    editor.seek(said.time)
-                }
-            Lost.Here -> LostPill(stringResource(R.string.hide_lost_here))
-            Lost.Everywhere -> LostPill(stringResource(R.string.hide_not_followed))
-        }
-    }
-}
-
-/** A tall recording is narrow on a small phone, and there is room beside it. */
-private fun Modifier.widerThanThePicture() = layout { measurable, constraints ->
-    val content =
-        measurable.measure(
-            constraints.copy(
-                minWidth = 0,
-                maxWidth = maxOf(constraints.maxWidth - 16.dp.roundToPx(), NOTICE.roundToPx()),
-            )
-        )
-    val width = minOf(content.width, constraints.maxWidth)
-    layout(width, content.height) { content.place((width - content.width) / 2, 0) }
-}
-
-@Composable
-private fun LostPill(text: String, action: String? = null, onClick: () -> Unit = {}) {
-    val shape = RoundedCornerShape(24.dp)
-    // With large text the button goes below the words.
-    FlowRow(
-        Modifier.heightIn(min = 48.dp)
-            .shadow(6.dp, shape)
-            .background(CapTheme.colors.tray, shape)
-            .clip(shape)
-            .then(
-                if (action == null) Modifier
-                else Modifier.clickable(role = Role.Button, onClick = onClick)
-            )
-            .padding(6.dp)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .testTag("hide-status"),
-        horizontalArrangement = Arrangement.Center,
-        verticalArrangement = Arrangement.Center,
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text,
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            style = CapType.control.monospacedDigit(),
-            textAlign = TextAlign.Center,
-            maxLines = 3,
-            color = Color.White,
-        )
-        if (action != null)
-            Text(
-                action,
-                Modifier.background(CapTheme.colors.action, shape)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                style = CapType.control,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                color = Color.White,
-            )
-    }
-}
-
 private val SNAP = 8.dp
-private val NOTICE = 312.dp
 private val GRIP = 28.dp
 private val TAP = 10.dp
-private val THIN = 24.dp
-private val ROOMY = 56.dp
-private val TINY_HANDLE = 1.75.dp
-private val SMALL_HANDLE = 3.dp
-private val HANDLE = 5.dp
+private val HANDLE = 4.dp
+private val APART = 2.dp
 private const val NUDGE = 0.02
 private val MIDDLE = HideBox(0.25, 0.45, 0.5, 0.1)

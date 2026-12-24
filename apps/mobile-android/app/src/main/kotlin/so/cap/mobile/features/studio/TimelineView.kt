@@ -117,21 +117,26 @@ internal class TimelineView(
     /** A lane at the height there is room for. A [slim] one only says that something is there. */
     class Row(val lane: TimelineLane, val height: Float, val slim: Boolean)
 
+    private val smallestFilm: Float
+        get() = if (lanes.any { it.wanted }) FILM_FOR_LANE else SMALLEST_FILM
+
     val rows: List<Row> by derivedStateOf {
-        val room = height / density - RULER - MARGIN - SMALLEST_FILM
+        val room = height / density - RULER - MARGIN - smallestFilm
+        val important = lanes.sortedByDescending { it.wanted }
         val heights =
             LaneRoom.heights(
-                lanes.map { it.height.value.toDouble() },
+                important.map { it.height.value.toDouble() },
                 room.toDouble(),
                 LANE_GAP.toDouble(),
                 SLIM.toDouble(),
                 SLIM_GAP.toDouble(),
             )
-        heights
-            .mapIndexed { index, high ->
-                Row(lanes[index], high.toFloat() * density, high < lanes[index].height.value)
+        important
+            .zip(heights) { lane, high ->
+                Row(lane, high.toFloat() * density, high < lane.height.value)
             }
             .filter { !it.slim || it.lane.slims }
+            .sortedBy { lanes.indexOf(it.lane) }
     }
 
     /**
@@ -200,7 +205,7 @@ internal class TimelineView(
     val filmTarget: Float by derivedStateOf {
         val taken = rows.sumOf { (it.height + it.gap).toDouble() }.toFloat()
         (height - ruler - MARGIN * density - taken).coerceIn(
-            min(SMALLEST_FILM * density, max(0f, height - ruler)),
+            min(smallestFilm * density, max(0f, height - ruler)),
             LARGEST_FILM * density,
         )
     }
@@ -346,7 +351,6 @@ internal class TimelineView(
         val lane = rows[laneAt].lane
         for (held in lane.blocks.indices) {
             if (lane.editing == null || lane.selection(held) != model.selection) continue
-            if (lane.blocks[held].onTap != null) continue
             val start = position(lane.blocks[held].start)
             val end = position(lane.blocks[held].end)
             val inside = min(BLOCK_REACH_IN * density, (end - start) / 3)
@@ -386,11 +390,6 @@ internal class TimelineView(
             is Hit.Block -> {
                 val lane = rows.getOrNull(hit.lane)?.lane ?: return
                 val block = lane.blocks.getOrNull(hit.index) ?: return
-                block.onTap?.let {
-                    haptics.detent()
-                    it()
-                    return
-                }
                 val next = lane.selection(hit.index)
                 pick(next)
                 val doubt = block.doubts.firstOrNull { timeAt(x) in it.start..it.end }
@@ -867,6 +866,7 @@ internal class TimelineView(
         const val SLIM_GAP = 4f
         const val MARGIN = 10f
         const val SMALLEST_FILM = 36f
+        const val FILM_FOR_LANE = 26f
         const val LARGEST_FILM = 92f
         const val REFERENCE_FILM = 64f
         const val HANDLE = 14f

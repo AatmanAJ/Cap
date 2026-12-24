@@ -9,14 +9,20 @@ import androidx.compose.ui.unit.min
 /**
  * How much of the bench below the picture a tray takes. The picture only gives way to [TALL], and
  * [TEXT] also gets the room a wide picture can't use, and what large text needs on a small screen.
- * [READ] comes before the picture, and before the timeline beside it.
+ * [LANE] is a [ROW] that needs a whole lane under the film. [READ] comes before the picture, and
+ * before the timeline beside it.
  */
 enum class StudioTraySize {
     ROW,
+    LANE,
     COVER,
     TALL,
     TEXT,
-    READ,
+    READ;
+
+    /** Whether the timeline and the row are under it. */
+    val covers: Boolean
+        get() = this > LANE
 }
 
 /**
@@ -49,13 +55,17 @@ internal class StudioPlan(
         if (filmBesidePicture)
             when (tray) {
                 StudioTraySize.READ -> 0.dp
-                StudioTraySize.ROW -> (height - header - row).coerceIn(FILM_ALONE, FILM_WITH_LANES)
+                StudioTraySize.ROW,
+                StudioTraySize.LANE -> (height - header - row).coerceIn(FILM_ALONE, FILM_WITH_LANES)
                 else -> FILM_ALONE
             }
         else if (beside) FILM_WITH_LANES
         else
             max(
-                (free - row - screen / 2).coerceIn(64.dp, if (tight) 104.dp else 144.dp),
+                (free - row - screen / 2).coerceIn(
+                    if (tray == StudioTraySize.LANE) FILM_WITH_LANE else 64.dp,
+                    if (tight) 104.dp else 144.dp,
+                ),
                 min(free - row - needed - 48.dp, 196.dp),
             )
     val pane = if (beside) pane(width) else 0.dp
@@ -96,6 +106,7 @@ internal class StudioPlan(
 
         /** The film and its ruler, without a lane. */
         val FILM_ALONE = 96.dp
+        private val FILM_WITH_LANE = 92.dp
         private val FILM_WITH_LANES = 168.dp
         private val TEXT_AT_LEAST = 162.dp
     }

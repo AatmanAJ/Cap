@@ -90,9 +90,13 @@ data class HideKey(
         get() = HideLimits(above, below)
 }
 
+/** A stretch in which what is hidden could not be followed, until somebody has looked at it. */
+@Serializable data class HideLoss(val start: Double, val end: Double, val checked: Boolean = false)
+
 /**
- * Something private, covered from [start] to [end]. All times are source seconds, so cutting the
- * recording or changing a clip's speed leaves the cover on the same recorded frames.
+ * Something private, covered from [start] to [end] for as long as it is on screen. All times are
+ * source seconds, so cutting the recording or changing a clip's speed leaves the cover on the same
+ * recorded frames. An end that wasn't chosen by hand is where the thing itself comes or goes.
  */
 @Serializable
 data class HiddenArea(
@@ -104,7 +108,11 @@ data class HiddenArea(
     val color: Rgb = Rgb(0, 0, 0),
     val colorChosen: Boolean = false,
     val followed: EditRange? = null,
-    val lost: List<EditRange> = emptyList(),
+    val lost: List<HideLoss> = emptyList(),
+    /** Where another page is on screen in between. Nothing is covered then. */
+    val away: List<EditRange> = emptyList(),
+    val startChosen: Boolean = false,
+    val endChosen: Boolean = false,
 ) {
     val placedKeys: List<HideKey>
         get() = keys.filter { it.placed }
@@ -114,6 +122,18 @@ data class HiddenArea(
             followed == null ||
                 start < followed.start - Hiding.SAME_MOMENT ||
                 end > followed.end + Hiding.SAME_MOMENT
+
+    /** The stretches that are covered. */
+    val covered: List<EditRange>
+        get() = buildList {
+            var from = start
+            for (gap in away.sortedBy { it.start }) {
+                if (gap.end <= from || gap.start >= end) continue
+                if (gap.start > from) add(EditRange(from, gap.start))
+                from = gap.end
+            }
+            if (end > from) add(EditRange(from, end))
+        }
 
     /** Where the hidden thing is, also while something lies over it. */
     fun boxAt(time: Double): HideBox = keyAt(time).box
@@ -156,6 +176,7 @@ data class HiddenArea(
             keys = (kept + HideKey(time, box, placed = true)).sortedBy { it.time },
             followed = null,
             lost = emptyList(),
+            away = emptyList(),
         )
     }
 
@@ -167,30 +188,52 @@ data class HiddenArea(
         return copy(
             keys = keys.map { HideKey(it.time, it.box.grown(change), it.placed) },
             followed = null,
+            away = emptyList(),
         )
     }
 
-    fun following(range: EditRange, path: HidePath): HiddenArea =
+    fun following(path: HidePath): HiddenArea =
         copy(
+            start = if (startChosen) start else path.shown.start,
+            end = if (endChosen) end else path.shown.end,
             keys =
                 (path.keys.filterNot { found ->
                         keys.any { it.placed && abs(it.time - found.time) < Hiding.SAME_MOMENT }
                     } + placedKeys)
                     .sortedBy { it.time },
-            followed = range,
+            followed = path.asked,
             lost = path.lost,
+            away = path.away,
         )
 
-    /** Also hides what [found] saw on the way to where the area starts now. */
-    fun startingEarlier(found: HideEarlier): HiddenArea =
+    /** Covers the last place all the way through a recording, also where nothing was found. */
+    fun throughout(length: Double): HiddenArea =
         copy(
-            start = min(start, found.from),
-            keys = found.keys.filter { it.time < keys.first().time - Hiding.SAME_MOMENT } + keys,
-            followed = followed?.let { EditRange(min(it.start, found.from), it.end) },
+            start = 0.0,
+            end = length,
+            startChosen = true,
+            endChosen = true,
+            keys = keys.filterNot { key -> away.any { key.time >= it.start && key.time < it.end } },
+            away = emptyList(),
+        )
+
+    /** Remembers that somebody looked at what was lost at [time]. */
+    fun checked(time: Double): HiddenArea =
+        copy(
+            lost =
+                lost.map {
+                    if (time >= it.start - Hiding.SAME_MOMENT && time <= it.end)
+                        it.copy(checked = true)
+                    else it
+                }
         )
 
     /** Whether a path found for [asked] still belongs to this area. */
-    fun matches(asked: HiddenArea): Boolean = id == asked.id && placedKeys == asked.placedKeys
+    fun matches(asked: HiddenArea): Boolean =
+        id == asked.id &&
+            placedKeys == asked.placedKeys &&
+            startChosen == asked.startChosen &&
+            endChosen == asked.endChosen
 
     private fun firstKeyAfter(time: Double): Int {
         var low = 0
@@ -221,7 +264,14 @@ private val HideKey.cover: HideBox?
         return if (bottom > top) HideBox.of(box.x, top, box.right, bottom) else null
     }
 
-data class HidePath(val keys: List<HideKey>, val lost: List<EditRange> = emptyList())
+/** Where something was found in the stretch of the recording that was [asked] about. */
+data class HidePath(
+    val keys: List<HideKey>,
+    val asked: EditRange,
+    val shown: EditRange = asked,
+    val lost: List<HideLoss> = emptyList(),
+    val away: List<EditRange> = emptyList(),
+)
 
 data class HideCover(val area: HiddenArea, val box: HideBox)
 
@@ -251,7 +301,12 @@ fun StudioProject.trimmingHidden(id: String, start: Double, end: Double): Studio
         val length = recording.duration
         val from = start.coerceIn(0.0, max(0.0, length - Hiding.MIN_LENGTH))
         val to = end.coerceIn(min(length, from + Hiding.MIN_LENGTH), length)
-        area.copy(start = from, end = to)
+        area.copy(
+            start = from,
+            end = to,
+            startChosen = area.startChosen || abs(from - area.start) > Hiding.SAME_MOMENT,
+            endChosen = area.endChosen || abs(to - area.end) > Hiding.SAME_MOMENT,
+        )
     }
 
 /**

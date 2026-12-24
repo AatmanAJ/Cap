@@ -13,15 +13,12 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import so.cap.kit.EditRange
 import so.cap.kit.HiddenArea
 import so.cap.kit.HideBox
 import so.cap.kit.HideColor
-import so.cap.kit.HideEarlier
 import so.cap.kit.HideFollowing
 import so.cap.kit.HideFrames
 import so.cap.kit.HideStyle
@@ -32,10 +29,11 @@ import so.cap.kit.StudioProject
 import so.cap.kit.TextLines
 import so.cap.kit.changingHidden
 import so.cap.kit.hiding
+import so.cap.kit.played
 import so.cap.kit.trimmingHidden
 import so.cap.kit.unhiding
 
-/** The stretch of the recording in which an area has been followed so far. */
+/** An area that is being placed or followed, and the stretch in which it was found so far. */
 class HideProgress(val area: String, start: Double) {
     var range by mutableStateOf(EditRange(start, start))
         internal set
@@ -45,10 +43,41 @@ class HideProgress(val area: String, start: Double) {
 class HideHints {
     var following: HideProgress? by mutableStateOf(null)
         internal set
-
-    /** Where the same thing was already on screen before its area starts, by area. */
-    val earlier = mutableStateMapOf<String, HideEarlier>()
 }
+
+/** What is best said about hidden areas instead of offering their tools. */
+sealed interface HideDoubt {
+    val area: String
+
+    data class At(override val area: String, val time: Double) : HideDoubt
+
+    data class Here(override val area: String) : HideDoubt
+
+    data class Everywhere(override val area: String) : HideDoubt
+}
+
+/** The first place in the finished video where a cover may have come off and nobody looked yet. */
+internal fun StudioEditorModel.unchecked(area: HiddenArea): Double? =
+    area.lost
+        .filter { !it.checked && it.end > area.start && it.start < area.end }
+        .firstNotNullOfOrNull { gap ->
+            timeline.played(gap.start, gap.end).minOfOrNull { it.start }
+        }
+
+/** Goes to where [doubt] is, with everything there to put it right. */
+internal fun StudioEditorModel.check(doubt: HideDoubt.At) {
+    val index = project.hidden.indexOfFirst { it.id == doubt.area }
+    if (index < 0) return
+    if (isPlaying) pause()
+    select(TimelineSelection.Hidden(index))
+    seek(doubt.time)
+}
+
+internal val StudioEditorModel.firstUnchecked: HideDoubt.At?
+    get() =
+        project.hidden.firstNotNullOfOrNull { area ->
+            unchecked(area)?.let { HideDoubt.At(area.id, it) }
+        }
 
 /** Hiding private things in the open project: what is picked, being drawn and being followed. */
 class HideModel(
@@ -66,7 +95,6 @@ class HideModel(
         private set
 
     private val hints = editor.hideHints
-    private val lookingBack = mutableMapOf<String, Job>()
     private val unfollowed = mutableStateMapOf<String, HiddenArea>()
     private var following: Following? = null
     private var still: StillFrame? by mutableStateOf(null)
@@ -102,18 +130,35 @@ class HideModel(
         editor.select(if (index < 0) TimelineSelection.Nothing else TimelineSelection.Hidden(index))
     }
 
-    /** The first moment in the edit where [area] should be looked at because it got lost there. */
-    fun lostAt(area: HiddenArea): Double? =
-        area.lost.firstNotNullOfOrNull { gap -> firstPlayed(gap.start, gap.end) }
+    /** What to say in place of the tools, or null when there is nothing to put right here. */
+    val doubt: HideDoubt?
+        get() {
+            val area = current ?: return editor.firstUnchecked
+            val gap = area.lossAt(time)
+            return when {
+                couldNotFollow(area) -> HideDoubt.Everywhere(area.id)
+                gap != null -> HideDoubt.Here(area.id)
+                else -> editor.unchecked(area)?.let { HideDoubt.At(area.id, it) }
+            }
+        }
 
-    /** Whether [area] is lost in the picture on show. */
-    fun isLostHere(area: HiddenArea): Boolean =
-        area.lost.any { time >= it.start - Hiding.SAME_MOMENT && time <= it.end }
+    private fun HiddenArea.lossAt(time: Double) = lost.firstOrNull {
+        time >= it.start - Hiding.SAME_MOMENT && time <= it.end && time in start..end
+    }
 
-    private fun firstPlayed(from: Double, to: Double): Double? =
-        editor.timeline.clips
-            .filter { it.start < to && it.end > from }
-            .minOfOrNull { editor.timeline.outputTime(maxOf(it.start, from)) }
+    /** The person is looking at where [id] got lost, so it needn't be brought up again. */
+    fun looked(id: String) {
+        val area = areas.firstOrNull { it.id == id } ?: return
+        if (area.lossAt(time)?.checked != false) return
+        editor.amend { project -> project.changingHidden(id) { it.checked(time) } }
+    }
+
+    /** Ends the cover just before it got lost in the picture on show. */
+    fun endBeforeLoss(id: String) {
+        val area = areas.firstOrNull { it.id == id } ?: return
+        val gap = area.lossAt(time) ?: return
+        change(editor.project.trimmingHidden(id, area.start, gap.start - BEFORE))
+    }
 
     fun look(next: StillFrame?) {
         if (next === still) return
@@ -140,7 +185,7 @@ class HideModel(
                         colorChosen = colorChosen,
                     )
                     .also { drawing = it }
-        adjust(editor.history.current.hiding(area.placing(moment, box).coloured(box)))
+        adjust(area.id, editor.history.current.hiding(area.placing(moment, box).coloured(box)))
         select(area.id)
     }
 
@@ -149,13 +194,13 @@ class HideModel(
     fun resize(id: String, box: HideBox) = place(id) { it.resizing(time, box).coloured(box) }
 
     private fun place(id: String, change: (HiddenArea) -> HiddenArea) {
-        hints.earlier.remove(id)
-        lookingBack.remove(id)?.cancel()
-        adjust(editor.history.current.changingHidden(id, change))
+        adjust(id, editor.history.current.changingHidden(id, change))
     }
 
-    private fun adjust(next: StudioProject) {
+    /** The timeline waits from the first touch, so it fills once and not anew for every move. */
+    private fun adjust(id: String, next: StudioProject) {
         stopFollowing()
+        if (hints.following?.area != id) hints.following = HideProgress(id, time)
         editor.adjust(next)
     }
 
@@ -200,7 +245,7 @@ class HideModel(
 
     fun endHere(id: String) = trim(id) { it.start to time }
 
-    fun hideThroughout(id: String) = trim(id) { 0.0 to editor.project.recording.duration }
+    fun hideThroughout(id: String) = change(id) { it.throughout(editor.project.recording.duration) }
 
     private fun trim(id: String, range: (HiddenArea) -> Pair<Double, Double>) {
         val area = areas.firstOrNull { it.id == id } ?: return
@@ -232,69 +277,39 @@ class HideModel(
             if (waiting.any { it == now.asked }) return
             stopFollowing()
         }
-        val area = waiting.firstOrNull() ?: return
+        val area = waiting.firstOrNull()
+        if (area == null) {
+            hints.following = null
+            return
+        }
         val progress = HideProgress(area.id, area.placedKeys.first().time)
+        hints.following = progress
         val job = scope.launch {
-            val telling = launch {
-                delay(WORTH_SHOWING_MILLIS)
-                hints.following = progress
-            }
             try {
+                val length = editor.project.recording.duration
                 val path =
                     withContext(Dispatchers.Default) {
-                        HideFollowing.follow(area, frames) { progress.range = it }
+                        HideFollowing.follow(area, length, frames) { progress.range = it }
                     }
                 following = null
                 editor.amend { project ->
                     project.changingHidden(area.id) {
-                        if (it.matches(area)) it.following(EditRange(area.start, area.end), path)
-                        else it
+                        if (it.matches(area)) it.following(path) else it
                     }
                 }
-                lookBack(area)
             } catch (_: IOException) {
                 following = null
                 unfollowed[area.id] = area
             }
-            telling.cancel()
-            hints.following = null
             follow()
+            if (following == null && editor.tool != StudioEditorModel.Tool.HIDE) rest()
         }
         following = Following(area, job)
-    }
-
-    /** Looks for the same thing before the area starts, which nothing has to wait for. */
-    private fun lookBack(area: HiddenArea) {
-        lookingBack.remove(area.id)?.cancel()
-        lookingBack[area.id] = scope.launch {
-            try {
-                withContext(Dispatchers.Default) { HideFollowing.earlier(area, frames) }
-                    ?.takeIf { areas.any { it.matches(area) } }
-                    ?.let { found(area, it) }
-            } catch (_: IOException) {
-                return@launch
-            }
-            if (editor.tool == StudioEditorModel.Tool.HIDE) prepare() else rest()
-        }
-    }
-
-    /** What showed for long is offered on the timeline, and what showed briefly is just hidden. */
-    private fun found(area: HiddenArea, earlier: HideEarlier) {
-        if (!earlier.isBrief(area)) {
-            hints.earlier[area.id] = earlier
-            return
-        }
-        editor.amend { project ->
-            project.changingHidden(area.id) {
-                if (it.matches(area)) it.startingEarlier(earlier) else it
-            }
-        }
     }
 
     private fun stopFollowing() {
         following?.job?.cancel()
         following = null
-        hints.following = null
     }
 
     fun couldNotFollow(area: HiddenArea): Boolean = unfollowed[area.id] == area
@@ -303,7 +318,6 @@ class HideModel(
     suspend fun followed() {
         follow()
         while (true) (following ?: break).job.join()
-        lookingBack.values.toList().joinAll()
     }
 
     private fun HiddenArea.coloured(box: HideBox): HiddenArea =
@@ -334,6 +348,6 @@ class HideModel(
 
     private companion object {
         const val LINES_EDGE = 360
-        const val WORTH_SHOWING_MILLIS = 120L
+        const val BEFORE = 0.001
     }
 }

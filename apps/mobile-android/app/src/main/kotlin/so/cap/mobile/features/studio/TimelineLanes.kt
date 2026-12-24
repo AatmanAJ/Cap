@@ -8,7 +8,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import so.cap.kit.BlockDrag
-import so.cap.kit.CapFormat
 import so.cap.kit.CaptionTrack
 import so.cap.kit.EditRange
 import so.cap.kit.HiddenArea
@@ -34,8 +33,6 @@ class TimelineBlock(
     val doubts: List<EditRange> = emptyList(),
     /** Read while drawing. The part that is ready while work on it goes on, or null at rest. */
     val ready: () -> List<EditRange>? = { null },
-    /** What a tap does instead of picking the block. */
-    val onTap: (() -> Unit)? = null,
     /** For when [label] doesn't fit. */
     val short: String? = null,
 ) {
@@ -61,7 +58,7 @@ interface LaneEditing {
     fun finish()
 }
 
-/** One row under the film. A lane without blocks isn't shown. */
+/** One row under the film. A lane without blocks is only shown when it is [wanted]. */
 @Immutable
 class TimelineLane(
     val name: String,
@@ -70,6 +67,8 @@ class TimelineLane(
     val editing: LaneEditing? = null,
     /** Whether it still says something as a thin line. */
     val slims: Boolean = true,
+    /** Whether it is what the person is working on, and gets room before the others. */
+    val wanted: Boolean = false,
     val selection: (Int) -> TimelineSelection,
 ) {
     val ranges: List<EditRange> = blocks.map { EditRange(it.start, it.end) }
@@ -167,36 +166,42 @@ internal fun timelineLanes(
         }
     val hiddenLane = hiddenLane(model)
     return remember(zooms, hiddenLane, captionLane, cameraLane) {
-        listOfNotNull(zooms, hiddenLane, captionLane, cameraLane).filter { it.blocks.isNotEmpty() }
+        listOfNotNull(zooms, hiddenLane, captionLane, cameraLane).filter {
+            it.blocks.isNotEmpty() || it.wanted
+        }
     }
 }
 
 @Composable
 private fun hiddenLane(model: StudioEditorModel): TimelineLane {
-    val areas = model.project.hidden
+    val project = model.project
     val timeline = model.timeline
     val name = stringResource(R.string.timeline_hidden)
     val label = stringResource(R.string.timeline_hidden_label)
-    val alsoHere = stringResource(R.string.hide_also_here)
-    val alsoLabel = stringResource(R.string.hide_earlier)
     val styles = HideStyle.entries.associateWith { hideStyleLabel(it) }
-    val earlier = model.hideHints.earlier.toMap()
-    return remember(model, areas, timeline.clips, earlier, name, label) {
-        val pieces = areas.flatMapIndexed { index, area ->
-            timeline.played(area.start, area.end).let { all ->
+    val open = model.tool == StudioEditorModel.Tool.HIDE
+    val progress = model.hideHints.following
+    return remember(model, project.hidden, timeline.clips, open, progress, name, label) {
+        val pieces =
+            project.hidden.flatMapIndexed { index, area ->
+                // Where it will be found isn't known yet, so all of where it may be is waiting.
+                val covered =
+                    if (progress?.area != area.id) area.covered
+                    else
+                        listOf(
+                            EditRange(
+                                if (area.startChosen) area.start else 0.0,
+                                if (area.endChosen) area.end else project.recording.duration,
+                            )
+                        )
+                val all = covered.flatMap { timeline.played(it.start, it.end) }
                 all.mapIndexed { at, range ->
                     HiddenPiece(index, area, range, at == 0, at == all.lastIndex)
                 }
             }
-        }
-        val offers = areas.flatMapIndexed { index, area ->
-            val from = earlier[area.id]?.from?.takeIf { it < area.start }
-            if (from == null) emptyList()
-            else
-                timeline.played(from, area.start).map { HiddenPiece(index, area, it, false, false) }
-        }
         val blocks = pieces.map { piece ->
             val style = styles.getValue(piece.area.style)
+            val followed = progress?.takeIf { it.area == piece.area.id }
             TimelineBlock(
                 piece.range.start,
                 piece.range.end,
@@ -204,33 +209,21 @@ private fun hiddenLane(model: StudioEditorModel): TimelineLane {
                 String.format(label, style),
                 parts =
                     buildSet {
-                        if (piece.first) add(BlockDrag.Part.START)
-                        if (piece.last) add(BlockDrag.Part.END)
+                        if (piece.first && followed == null) add(BlockDrag.Part.START)
+                        if (piece.last && followed == null) add(BlockDrag.Part.END)
                     },
                 doubts =
                     piece.area.lost
+                        .filterNot { it.checked }
                         .flatMap { timeline.played(it.start, it.end) }
                         .filter { it.start < piece.range.end && it.end > piece.range.start },
                 ready = {
-                    model.hideHints.following
-                        ?.takeIf { it.area == piece.area.id }
-                        ?.let { timeline.played(it.range.start, it.range.end) }
+                    followed?.range?.let { timeline.played(it.start, it.end) }
                 },
             )
         }
-        val offered = offers.map { offer ->
-            TimelineBlock(
-                offer.range.start,
-                offer.range.end,
-                alsoHere,
-                String.format(alsoLabel, CapFormat.timestamp(offers.first().range.start)),
-                TimelineBlock.Look.OUTLINE,
-                parts = emptySet(),
-                onTap = { model.hideEarlier(offer.area.id) },
-            )
-        }
-        TimelineLane(name, 22.dp, blocks + offered, HiddenEditing(model, pieces)) {
-            TimelineSelection.Hidden((pieces + offers)[it].index)
+        TimelineLane(name, 22.dp, blocks, HiddenEditing(model, pieces), wanted = open) {
+            TimelineSelection.Hidden(pieces[it].index)
         }
     }
 }
