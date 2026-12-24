@@ -131,11 +131,11 @@ internal object Journeys {
     /** Copies nothing and leaves nothing behind, and its toast comes with the tap. */
     fun MacrobenchmarkScope.tapFeedback() = tap(listOf(By.text("Send feedback")))
 
-    fun MacrobenchmarkScope.tapShare() = tap(listOf(By.desc("Share")))
+    fun MacrobenchmarkScope.tapShare() = tap(listOf(By.text("Share")))
 
-    /** Pulls the open sheet down and back twice without letting go, then throws it away. */
-    fun MacrobenchmarkScope.dragSheet(title: String) {
-        val bounds = find(listOf(By.text(title))).visibleBounds
+    /** Pulls the Share sheet down and back twice without letting go, then throws it away. */
+    fun MacrobenchmarkScope.dragShareSheet() {
+        val bounds = find(listOf(By.textStartsWith("cap.so/s/"))).visibleBounds
         val x = bounds.centerX()
         val top = bounds.centerY()
         val low = top + device.displayHeight / 5

@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 import so.cap.mobile.baselineprofile.Journeys.awaitLibrary
 import so.cap.mobile.baselineprofile.Journeys.awaitSignOut
 import so.cap.mobile.baselineprofile.Journeys.closeCap
-import so.cap.mobile.baselineprofile.Journeys.dragSheet
+import so.cap.mobile.baselineprofile.Journeys.dragShareSheet
 import so.cap.mobile.baselineprofile.Journeys.find
 import so.cap.mobile.baselineprofile.Journeys.freshHome
 import so.cap.mobile.baselineprofile.Journeys.openFirstCap
@@ -192,7 +192,7 @@ class ScreenBenchmark {
                 device.waitForIdle()
             },
         ) {
-            dragSheet("Share")
+            dragShareSheet()
         }
 
     @Test
