@@ -56,7 +56,7 @@ class BaselineProfileGenerator {
             returnHome()
             openSettings()
             tapSignOut()
-            find(listOf(By.res("confirm-leave")))
+            find(listOf(By.text("Cancel")))
             device.waitForIdle()
             returnHome()
             openSettingsPages()
