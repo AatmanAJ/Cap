@@ -96,7 +96,7 @@ internal fun CaptionOverlay(
                 modifier =
                     Modifier.widthIn(max = min(widest * 0.9f, WIDEST_LINE))
                         .background(
-                            Color.Black.copy(alpha = 0.72f),
+                            Color.Black.copy(alpha = 0.84f),
                             RoundedCornerShape(fontSize * 0.45f),
                         )
                         .padding(horizontal = fontSize * 0.6f, vertical = fontSize * 0.28f),

@@ -535,12 +535,14 @@ private fun FullscreenEffect(viewer: ViewerState, player: CapPlayer?, picture: P
     val wide = (player?.videoAspect ?: 1f) > LANDSCAPE
     val turns = full && wide && window.width < window.height && activity.isPhoneSized()
     LaunchedEffect(viewer, full) {
+        val leaves = viewer.isFull && !full
         viewer.fill(
             full,
             animated = !turns,
             frame = picture?.frameFor(full),
         )
         if (full) player?.controls?.show()
+        else if (leaves && player?.isPlaying == true) player.controls.hide()
     }
     if (player != null) TurnToFill(player, activity)
     BackHandler(enabled = full) {

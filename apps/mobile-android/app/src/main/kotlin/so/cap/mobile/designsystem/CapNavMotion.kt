@@ -5,6 +5,7 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -97,9 +98,8 @@ object CapNavMotion {
         rise + NavDisplay.transitionSpec { appear() togetherWith fadeOut(tween(AWAY_MILLIS)) }
 
     // For a Cap, whose picture flies between its thumbnail and the player. A page that slid would
-    // carry the picture off its path. The page under it lies there whole all the time, and the
-    // Cap's
-    // page only dissolves over it. Its words are gone before the ones under it can be read.
+    // carry the picture off its path. The page under it lies there whole all the time, and the page
+    // of the Cap only dissolves over it. Its words are gone before the ones under it can be read.
     val open: Map<String, Any> =
         NavDisplay.transitionSpec {
             fadeIn(tween(COVER_MILLIS, easing = LinearEasing)) togetherWith
@@ -113,7 +113,7 @@ object CapNavMotion {
             }
 
     private fun uncover() =
-        fadeOut(tween(COVER_MILLIS, FOLLOW_MILLIS - COVER_MILLIS, easing = LinearEasing))
+        fadeOut(tween(FOLLOW_MILLIS - UNCOVER_FROM, UNCOVER_FROM, easing = LinearOutSlowInEasing))
 
     /** The words of a page that goes with [open], 1 while they can be read. */
     @Composable
@@ -143,6 +143,7 @@ object CapNavMotion {
     private const val FOLLOW_MILLIS = 300
     private const val AWAY_MILLIS = 100
     private const val COVER_MILLIS = 230
+    private const val UNCOVER_FROM = 50
     private const val WORDS_FROM = 0.76f
 }
 
