@@ -25,6 +25,7 @@ import android.view.KeyEvent
 import android.view.Surface
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -49,6 +50,7 @@ import java.util.regex.Pattern
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.MainScope
@@ -1209,15 +1211,19 @@ class StudioTest {
 
     @Test
     fun draggingTheTimelineOfANewRecordingMovesThePictureBeforeAnythingPlays() {
-        record(beforeStop = { showBlue(app.services.studioProjects.screen(it)) })
+        var blue = 0.0
+        record(beforeStop = { blue = showBlue(app.services.studioProjects.screen(it)) })
         assertTrue("${blueShare()}", blueShare() < BLUE_SHARE)
         val timeline = compose.onNode(hasTestTag("studio-timeline"))
+        fun drag(by: Double) = timeline.performTouchInput { moveBy(Offset(-by.toFloat(), 0f)) }
 
         timeline.performTouchInput { down(center) }
-        compose.waitUntil(WAIT_MILLIS) {
-            timeline.performTouchInput { moveBy(Offset(-DRAG_STEP, 0f)) }
-            blueShare() > BLUE_SHARE
-        }
+        repeat(2) { drag(DRAG_STEP) }
+        val before = shownTime()
+        drag(DRAG_STEP)
+        val second = DRAG_STEP / (shownTime() - before)
+        while (blue - shownTime() > 0.1) drag(min(DRAG_STEP, (blue - shownTime()) * second))
+        compose.waitUntil(WAIT_MILLIS) { blueShare() > BLUE_SHARE }
 
         timeline.performTouchInput {
             advanceEventTime(500)
@@ -1226,7 +1232,18 @@ class StudioTest {
         compose.waitUntil(WAIT_MILLIS) { blueShare() > BLUE_SHARE }
     }
 
-    private fun showBlue(screen: File) {
+    private fun shownTime(): Double {
+        val said =
+            compose
+                .onNode(hasTestTag("studio-time"))
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription]
+        val (minutes, seconds) = said.single().substringBefore(' ').split(':')
+        return minutes.toInt() * 60 + seconds.toDouble()
+    }
+
+    /** Fills the screen with blue for a while and gives a second of the recording that is blue. */
+    private fun showBlue(screen: File): Double {
         val tests = InstrumentationRegistry.getInstrumentation().context
         app.startActivity(
             Intent()
@@ -1234,10 +1251,11 @@ class StudioTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
         compose.waitUntil(WAIT_MILLIS) { blueShare() > 0.5 }
-        val from = recordedSeconds(screen)
-        compose.waitUntil(SAVE_MILLIS) { recordedSeconds(screen) >= from + 3 }
+        val until = recordedSeconds(screen) + 3
+        compose.waitUntil(SAVE_MILLIS) { recordedSeconds(screen) >= until }
         device.pressBack()
         compose.waitUntil(WAIT_MILLIS) { blueShare() < BLUE_SHARE }
+        return until - 0.2
     }
 
     private fun blueShare(): Double {
@@ -1739,7 +1757,7 @@ class StudioTest {
         const val SAVE_MILLIS = 20_000L
         const val SECOND_STRETCH = 1.5
         const val BLUE_SHARE = 0.08
-        const val DRAG_STEP = 80f
+        const val DRAG_STEP = 80.0
         const val EXPORT_MILLIS = 120_000L
         const val CHOICE_MILLIS = 3_000L
         const val METADATA_WIDTH = MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
