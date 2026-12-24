@@ -292,6 +292,31 @@ class UploadFlowTest {
     }
 
     @Test
+    fun aCapThatIsStillBeingSentCanBeDeletedOnItsOwnPageAndGoesOnWithUndo() {
+        relay.storageHold = FixtureRelay.Hold()
+        val capId = startAnUpload()
+        val uploads = app.services.uploadCenter
+        assertEquals(640f / 480f, checkNotNull(uploads.outgoing.of(capId)?.aspect), 0.001f)
+        app.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("cap://s/$capId"))
+                .setClass(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+
+        compose.onNode(hasContentDescription("More options")).performClick()
+        compose.onNode(hasText("Stop upload") and hasClickAction()).performClick()
+        compose.onNode(hasText("Upload stopped")).assertIsDisplayed()
+        compose.onNode(hasContentDescription("More options")).assertDoesNotExist()
+        assertTrue(checkNotNull(sessions.session).isDeleted(capId))
+
+        relay.storageHold = null
+        compose.onNode(hasText("Undo") and hasClickAction()).performClick()
+
+        await { uploads.visibleJob?.phase is UploadPhase.Done }
+        assertFalse(checkNotNull(sessions.session).isDeleted(capId))
+    }
+
+    @Test
     fun aStoppedUploadIsGivenUpOnceTheOfferHasGone() {
         relay.storageHold = FixtureRelay.Hold()
         val capId = startAnUpload()

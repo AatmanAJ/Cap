@@ -26,6 +26,9 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -83,16 +86,16 @@ internal fun ViewerScaffold(
     Layout(
         contents =
             listOf(
-                { Box { feed() } },
-                { Box(Modifier.toastsStandHere()) { composer() } },
+                { Box(Modifier.read(0f)) { feed() } },
+                { Box(Modifier.read(1f).toastsStandHere()) { composer() } },
                 { Box(Modifier.background(canvas)) },
                 { Box(Modifier.background(navy)) },
                 { Box(Modifier.background(navy)) },
-                { Box { bar() } },
-                { Box { strip() } },
+                { Box(Modifier.read(-4f)) { bar() } },
+                { Box(Modifier.read(-3f)) { strip() } },
                 { Box(Modifier.background(Color.Black)) },
-                { Box { stage() } },
-                { Box { timeline() } },
+                { Box(Modifier.read(-2f)) { stage() } },
+                { Box(Modifier.read(-1f)) { timeline() } },
             ),
         modifier =
             modifier.background(canvas).onGloballyPositioned { origin = it.positionInWindow() },
@@ -296,3 +299,9 @@ private fun Density.geometry(
         feedWidth = feedWidth,
         given = given,
     )
+
+/** The words are measured first and the video is drawn last, but a page is read from its top. */
+private fun Modifier.read(order: Float): Modifier = semantics {
+    isTraversalGroup = true
+    traversalIndex = order
+}
