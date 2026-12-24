@@ -7,10 +7,16 @@ import android.provider.Settings
 import android.view.OrientationEventListener
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -32,6 +38,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +61,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -70,10 +79,12 @@ import so.cap.kit.UploadPhase
 import so.cap.mobile.R
 import so.cap.mobile.app.ContentMark
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapIconButton
 import so.cap.mobile.designsystem.CapIcons
 import so.cap.mobile.designsystem.CapMediaTheme
 import so.cap.mobile.designsystem.CapMotion
+import so.cap.mobile.designsystem.CapNavMotion
 import so.cap.mobile.designsystem.CapNotice
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
@@ -88,6 +99,7 @@ fun CapDetailScreen(
     model: CapDetailModel,
     player: CapPlayer?,
     session: SessionModel,
+    uploads: UploadCenter,
     onBack: () -> Unit,
     onEdit: (CapEditState) -> Unit,
     onAnalytics: (CapSummary) -> Unit,
@@ -121,6 +133,7 @@ fun CapDetailScreen(
                             player,
                             detail,
                             session,
+                            uploads,
                             onClose = onBack,
                             onEdit = onEdit,
                             onAnalytics = onAnalytics,
@@ -181,10 +194,12 @@ private fun Viewer(
     }
     val showsPicture =
         problem == null || playable != null || (model.isOutOfReach && poster.image != null)
+    val own = remember(model) { model.leaving?.aspect }
     val shape =
         when {
             !showsPicture -> WIDE
             playable?.knowsAspect == true -> playable.videoAspect
+            own != null -> own
             else -> poster.aspect?.let { if (PictureFrame.isPage(it)) PAGE else it } ?: WIDE
         }.coerceIn(TALLEST, WIDEST)
     val aspect = animateFloatAsState(shape, CapMotion.smooth(0.001f), label = "aspect")
@@ -198,6 +213,9 @@ private fun Viewer(
     FullscreenEffect(viewer, playable, picture)
     var isWriting by remember { mutableStateOf(false) }
     KeyboardEffect(viewer, isWriting) { model.highlightedCommentId != null }
+    val conversation = rememberConversationState(model)
+    val wordsHeight =
+        remember(conversation) { derivedStateOf { conversation.height(model.currentSection) } }
     val landed = rememberLanded()
     if (landed) ContentMark("cap-landed")
     val rest = animateFloatAsState(if (landed) 1f else 0f, CapMotion.fade(), label = "rest")
@@ -260,6 +278,7 @@ private fun Viewer(
                         ViewerStrip(
                             playable,
                             model.knownCap?.title.orEmpty(),
+                            isNamed = { !conversation.showsTitle(model.currentSection) },
                             onOpen = viewer::expand,
                             Modifier.reactionLandingOnStrip(model),
                         )
@@ -280,13 +299,15 @@ private fun Viewer(
                     when {
                         problem != null -> ProblemDetails(model, problem, onBack)
                         detail == null -> LoadingDetails(model.knownCap?.title)
-                        else -> Talk(model, playable, detail, session, viewer)
+                        else -> Talk(model, playable, detail, session, conversation, viewer)
                     }
                 }
             },
             composer = {
                 if (detail != null) afterTheFlight { ConversationComposer(model, playable) }
             },
+            wordsHeight = { wordsHeight.value },
+            words = CapNavMotion.rememberOpenWords(),
             // Only a field on this page: a dialog has the keyboard to itself.
             modifier = Modifier.fillMaxSize().onFocusChanged { isWriting = it.hasFocus },
         )
@@ -340,11 +361,11 @@ private fun Talk(
     player: CapPlayer?,
     detail: CapDetail,
     session: SessionModel,
+    conversation: ConversationState,
     viewer: ViewerState,
 ) {
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
-    val conversation = rememberConversationState(model)
     ConversationEffects(model, player, detail)
     ScrolledEffect(conversation.list(model.currentSection), viewer)
     PullToRefreshBox(
@@ -399,10 +420,17 @@ private val LazyListState.place: Long
 private fun ViewerStrip(
     player: CapPlayer?,
     title: String,
+    isNamed: () -> Boolean,
     onOpen: () -> Unit,
     modifier: Modifier,
 ) {
     val label = stringResource(R.string.viewer_open_video)
+    val named by remember(isNamed) { derivedStateOf(isNamed) }
+    val timeColor by
+        animateColorAsState(
+            if (named) CapTheme.colors.onCanvasSecondary else Color.White,
+            CapMotion.fade(),
+        )
     Box(
         modifier.fillMaxSize().drawBehind {
             if (player == null) return@drawBehind
@@ -424,17 +452,26 @@ private fun ViewerStrip(
             Modifier.fillMaxSize()
                 .padding(start = ViewerSizes.stripInset)
                 .clickable(onClickLabel = label, onClick = onOpen)
+                .semantics { contentDescription = title }
                 .padding(start = ViewerSizes.stripPictureWidth + 12.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    color = Color.White,
-                    style = CapType.secondary.copy(fontWeight = CapType.control.fontWeight),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // The page's own title says it for as long as it is in sight.
+                AnimatedVisibility(
+                    named || player == null,
+                    Modifier.clearAndSetSemantics {},
+                    enter = fadeIn(CapMotion.fade()) + expandVertically(CapMotion.smooth()),
+                    exit = fadeOut(CapMotion.fade()) + shrinkVertically(CapMotion.smooth()),
+                ) {
+                    Text(
+                        title,
+                        color = Color.White,
+                        style = CapType.secondary.copy(fontWeight = CapType.control.fontWeight),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (player != null) {
                     Text(
                         stringResource(
@@ -443,8 +480,8 @@ private fun ViewerStrip(
                             CapFormat.timestamp(player.duration ?: 0.0),
                         ),
                         modifier = Modifier.clearAndSetSemantics {},
-                        color = CapTheme.colors.onCanvasSecondary,
-                        style = CapType.caption.monospacedDigit(),
+                        color = timeColor,
+                        style = CapType.secondary.monospacedDigit(),
                         maxLines = 1,
                     )
                 }

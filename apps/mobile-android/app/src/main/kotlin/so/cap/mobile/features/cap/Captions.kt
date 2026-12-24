@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -29,20 +30,22 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
+import kotlin.math.max
+import kotlin.math.roundToInt
 import so.cap.kit.TranscriptCue
 import so.cap.mobile.designsystem.CapMotion
 import so.cap.mobile.designsystem.CapType
 
 /**
- * The words keep their place when the controls come up, so the eye never has to find them again.
- * Only full screen, where the timeline lies over the picture, lifts them clear of it.
+ * The words keep their place on the picture when the controls come up, so the eye never has to find
+ * them again. They lie on top of everything that shades it.
  */
 @Composable
 internal fun CaptionOverlay(
     player: CapPlayer,
     cues: List<TranscriptCue>,
     aspect: Float,
-    isFull: Boolean,
+    viewer: ViewerState,
     presence: () -> Float,
     modifier: Modifier = Modifier,
 ) {
@@ -58,19 +61,20 @@ internal fun CaptionOverlay(
         }
     BoxWithConstraints(modifier.fillMaxSize().clearAndSetSemantics {}) {
         val raised = player.controls.visible
-        val picture = min(maxHeight, maxWidth / aspect)
-        val below = (maxHeight - picture) / 2
-        val margin = max(10.dp, picture * 0.05f)
-        val clear =
-            when {
-                !isFull || !raised -> 0.dp
-                // A wide screen has room for the words between the buttons.
-                maxWidth < BETWEEN_BUTTONS -> ViewerSizes.timeline + 16.dp + BUTTONS
-                else -> ViewerSizes.timeline + 16.dp
-            }
-        val gap by animateDpAsState(max(below + margin, clear), CapMotion.smooth())
-        val fontSize = (maxWidth * 0.038f).coerceIn(15.dp, 24.dp)
         val density = LocalDensity.current
+        // A video that was made larger stays under the controls, and only its words move up.
+        val overControls = viewer.isFull && viewer.zoom.isZoomed && raised
+        val lift by
+            animateDpAsState(
+                if (overControls) maxHeight - with(density) { viewer.room.bottom.toDp() } else 0.dp,
+                CapMotion.smooth(),
+            )
+        val screen = with(density) { Rect(0f, 0f, maxWidth.toPx(), maxHeight.toPx()) }
+        val beside = pictureOn(screen, viewer, aspect, beside = 1f)
+        val picture = with(density) { beside.height.toDp() }
+        val widest = if (viewer.isFull) with(density) { beside.width.toDp() } else maxWidth
+        val margin = max(10.dp, picture * 0.05f)
+        val fontSize = (maxWidth * 0.038f).coerceIn(15.dp, 24.dp)
         val last = remember { arrayOf("") }
         caption?.let { last[0] = it }
         val fits = picture / 2 > PLAY_BUTTON / 2 + fontSize * TWO_LINES + margin
@@ -78,7 +82,11 @@ internal fun CaptionOverlay(
             visible = caption != null && (fits || !raised),
             modifier =
                 Modifier.align(Alignment.BottomCenter)
-                    .offset { IntOffset(0, -gap.roundToPx()) }
+                    .offset {
+                        val on = pictureOn(screen, viewer, aspect, viewer.beside.value)
+                        val below = max(screen.bottom - on.bottom, lift.toPx())
+                        IntOffset(0, -(below + margin.toPx()).roundToInt())
+                    }
                     .graphicsLayer { alpha = presence() },
             enter = fadeIn(CapMotion.fade()),
             exit = fadeOut(CapMotion.fade()),
@@ -86,7 +94,7 @@ internal fun CaptionOverlay(
             Text(
                 last[0],
                 modifier =
-                    Modifier.widthIn(max = min(maxWidth * 0.9f, WIDEST_LINE))
+                    Modifier.widthIn(max = min(widest * 0.9f, WIDEST_LINE))
                         .background(
                             Color.Black.copy(alpha = 0.72f),
                             RoundedCornerShape(fontSize * 0.45f),
@@ -105,7 +113,9 @@ internal fun CaptionOverlay(
     }
 }
 
+private fun pictureOn(screen: Rect, viewer: ViewerState, aspect: Float, beside: Float): Rect =
+    if (viewer.isFull) ViewerGeometry.besideControls(aspect, screen, viewer.room, beside)
+    else ViewerGeometry.fitted(aspect, screen.width, screen.height)
+
 private const val TWO_LINES = 3.2f
 private val WIDEST_LINE = 580.dp
-private val BUTTONS = 56.dp
-private val BETWEEN_BUTTONS = WIDEST_LINE + 220.dp

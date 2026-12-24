@@ -158,6 +158,7 @@ internal fun PosterImage(
         remember(image) { image.asPainter(context) },
         contentDescription = contentDescription,
         modifier = modifier.fillMaxSize(),
-        contentScale = ContentScale.Crop,
+        // A tile has cut its picture to its own shape, but it shows the whole width of a tall one.
+        contentScale = if (poster.isWhole) ContentScale.Crop else ContentScale.FillWidth,
     )
 }

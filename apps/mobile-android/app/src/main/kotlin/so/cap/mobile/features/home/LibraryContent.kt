@@ -247,12 +247,7 @@ internal fun LibraryContent(
     val stopped = stringResource(R.string.library_upload_stopped)
     val undoLabel = stringResource(R.string.library_undo)
     val delete: (List<CapSummary>) -> Unit = { caps ->
-        val ids = caps.mapTo(mutableSetOf()) { it.id }
-        val sending = uploads.jobs.filter { it.isActive && it.capId in ids }
-        val message = stopped.takeIf { caps.size == 1 && sending.isNotEmpty() }
-        val undo = { sending.forEach { uploads.resume(it.id) } }
-        if (deleteCaps(context, session, caps, message, undo)) {
-            sending.forEach(uploads::stop)
+        if (deleteCaps(context, session, uploads, caps)) {
             opened
                 ?.selected
                 ?.takeIf { id -> caps.any { it.id == id && it.isOwned(userId) } }
@@ -435,7 +430,7 @@ internal fun LibraryContent(
 
         // The server may have made its Cap already, without this list having heard of it.
         val unlisted = unsent.filter {
-            (it.capId == null || it.capId !in shownIds) &&
+            (it.capId == null || (it.capId !in shownIds && !session.isDeleted(it.capId))) &&
                 it.folderId == library.key.folderId &&
                 isPersonal &&
                 !searching

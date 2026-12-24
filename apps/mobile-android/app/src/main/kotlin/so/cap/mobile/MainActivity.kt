@@ -133,7 +133,10 @@ class MainActivity : ComponentActivity() {
                         sessionScope,
                         deletionWork = CapDeletionWork(services::workManager, credentials.userId),
                         onDeleted = { id ->
-                            sessionScope.launch(Dispatchers.IO) { services.editFiles.forget(id) }
+                            sessionScope.launch(Dispatchers.IO) {
+                                services.editFiles.forget(id)
+                                services.recordingUploads.forget(id)
+                            }
                         },
                     )
                 }

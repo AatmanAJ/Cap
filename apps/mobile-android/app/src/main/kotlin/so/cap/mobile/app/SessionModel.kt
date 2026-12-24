@@ -98,6 +98,8 @@ class SessionModel(
     internal val profileWrites = Mutex()
     internal val organizationWrites = Mutex()
 
+    fun isDeleted(capId: String): Boolean = edits.isGone(capId)
+
     val organizationId: String?
         get() = bootstrap?.let { it.activeOrganizationId ?: it.user.activeOrganizationId }
 

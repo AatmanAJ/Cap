@@ -117,6 +117,10 @@ private class StageGestures(
                         pan(picture, down, aspect)
                     viewer.zoom.isZoomed -> pinch(aspect)
                     viewer.isFull -> leaveFull(down)
+                    viewer.given > 0f -> {
+                        viewer.expand()
+                        ignore()
+                    }
                     canPull -> pullAway(down)
                     else -> ignore()
                 }

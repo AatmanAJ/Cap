@@ -61,6 +61,7 @@ class CapDeletionWorker(context: Context, parameters: WorkerParameters) :
         } catch (_: IOException) {
             return Result.retry()
         }
+        withContext(Dispatchers.IO) { services.recordingUploads.forget(capId) }
         val id = CapId.parse(capId) ?: return Result.success()
         val deletion =
             CapDeletion(signedIn = { services.vault.credentials?.userId }, services.api::deleteCap)

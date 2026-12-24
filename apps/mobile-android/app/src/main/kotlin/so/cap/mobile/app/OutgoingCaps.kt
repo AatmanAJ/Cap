@@ -31,6 +31,8 @@ data class OutgoingCap(
     val title: String,
     val createdAt: Instant,
     val durationSeconds: Double?,
+    /** The width of its picture for its height, as it was recorded. */
+    val aspect: Float?,
     val fraction: Double,
     /** There is no network to send it over. */
     val isWaiting: Boolean,
@@ -123,6 +125,7 @@ class OutgoingCaps(
             title = fileName,
             createdAt = record.createdAt,
             durationSeconds = record.file?.durationSeconds,
+            aspect = record.file?.run { aspect(width, height) },
             fraction = fraction,
             isWaiting = isOffline || isHeldUp,
             failure = null,
@@ -138,11 +141,15 @@ class OutgoingCaps(
             title = job.title,
             createdAt = job.createdAt,
             durationSeconds = job.durationSeconds,
+            aspect = aspect(job.format.width, job.format.height),
             fraction =
                 if (job.totalBytes > 0) job.uploadedBytes.toDouble() / job.totalBytes else 0.0,
             isWaiting = job.failure == null && (isOffline || waitingForNetwork),
             failure = job.failure,
         )
+
+    private fun aspect(width: Int?, height: Int?): Float? =
+        if (width == null || height == null || height <= 0) null else width.toFloat() / height
 
     companion object {
         internal const val PICTURE_WIDTH = 1080

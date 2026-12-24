@@ -73,6 +73,8 @@ class CapEdits(private val onDeleted: (String) -> Unit = {}) {
 
     fun isHidden(id: String): Boolean = id in hidden
 
+    fun isGone(id: String): Boolean = id in hidden || id in deleted
+
     fun deleted(id: String) {
         deleted += id
         hidden -= id

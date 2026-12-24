@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
@@ -45,6 +46,7 @@ internal object ViewerSizes {
     val stripPictureWidth = 80.dp
     val stripPictureHeight = 46.dp
     val smallestStage = 132.dp
+    val smallestVideo = 112.dp
     val fullTimelineInset = 20.dp
 }
 
@@ -66,11 +68,15 @@ internal fun ViewerScaffold(
     strip: @Composable () -> Unit,
     feed: @Composable () -> Unit,
     composer: @Composable () -> Unit,
+    wordsHeight: () -> Int?,
+    words: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val window = LocalWindowInfo.current.containerSize
     val bars = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+    val cutout = WindowInsets.displayCutout
     val keyboard = WindowInsets.ime
+    val keyboardToBe = WindowInsets.imeAnimationTarget
     val navy = CapTheme.colors.viewer
     val canvas = CapTheme.colors.canvas
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -108,18 +114,21 @@ internal fun ViewerScaffold(
                 feedWidth,
                 hasTimeline,
                 room(width),
+                viewer.given,
             )
-        viewer.range = geometry.range
+        val uncut = geometry.copy(given = 0f)
         viewer.openWidth = geometry.openPicture().width
         viewer.openBeside = viewer.openWidth < geometry.stageWidth - 1f
         viewer.openTop = (bars.getTop(this) + ViewerSizes.bar.roundToPx()).toFloat()
         val feedLeft = (width - geometry.feedWidth).roundToInt().takeIf { geometry.isBeside } ?: 0
         // Under an open video the list ends at the composer, so nothing hides behind it. Once the
-        // video moves the list takes its full height, and shrinking never measures it again.
+        // video moves the list takes the most height it can get, and shrinking never measures it
+        // again.
         val feedTop =
             when {
                 geometry.isBeside -> top
-                viewer.isOpen -> geometry.openHeight.roundToInt()
+                viewer.isOpen -> uncut.openHeight.roundToInt()
+                viewer.way is Yielding.Video -> (uncut.openHeight - uncut.canGive).roundToInt()
                 else -> geometry.shrunkHeight.roundToInt()
             }
         val column = Constraints(maxWidth = width - feedLeft)
@@ -128,9 +137,17 @@ internal fun ViewerScaffold(
         val floor =
             slots[2].one().measure(Constraints.fixed(width - feedLeft, field.height + covered))
         val talk = slots[0].one().measure(Constraints.fixed(width - feedLeft, feedHeight))
+        // The keyboard is on its way for a while, and the video should make that room only once.
+        val under = if (inPane) 0 else max(keyboardToBe.getBottom(this), bottom)
+        val has = height - uncut.openHeight - field.height - under
+        viewer.measured(
+            geometry.range,
+            uncut.canGive,
+            uncut.yieldTo(wordsHeight()?.let { it - has }),
+        )
         val headerWidth = geometry.stageWidth.roundToInt()
         val header =
-            slots[3].one().measure(Constraints.fixed(headerWidth, geometry.openHeight.roundToInt()))
+            slots[3].one().measure(Constraints.fixed(headerWidth, uncut.openHeight.roundToInt()))
         val barRow =
             slots[4].one().measure(Constraints.fixed(headerWidth, ViewerSizes.bar.roundToPx()))
         val stripRow =
@@ -144,8 +161,8 @@ internal fun ViewerScaffold(
             if (full) {
                 ViewerSizes.fullTimelineInset.roundToPx() +
                     max(
-                        bars.getLeft(this, LayoutDirection.Ltr),
-                        bars.getRight(this, LayoutDirection.Ltr),
+                        cutout.getLeft(this, LayoutDirection.Ltr),
+                        cutout.getRight(this, LayoutDirection.Ltr),
                     )
             } else 0
         val fullBottom = max(bars.getBottom(this), ViewerSizes.fullTimelineInset.roundToPx() / 2)
@@ -153,23 +170,38 @@ internal fun ViewerScaffold(
             slots[8]
                 .one()
                 .measure(Constraints.fixedWidth((stageWidth - inset * 2).coerceAtLeast(0)))
+        viewer.screenHeight = window.height.toFloat()
+        viewer.room =
+            Rect(
+                0f,
+                (cutout.getTop(this) + ViewerSizes.bar.roundToPx()).toFloat(),
+                window.width.toFloat(),
+                (window.height - track.height - fullBottom).toFloat(),
+            )
         val own = ViewerGeometry.fitted(ratio, stageWidth.toFloat(), stageHeight.toFloat())
         val open = geometry.openPicture()
         val small = geometry.stripPicture(layoutDirection == LayoutDirection.Rtl)
         val whole = ViewerGeometry.fitted(ratio, window.width.toFloat(), window.height.toFloat())
         layout(width, height) {
             val headerBottom = geometry.headerHeight(viewer.shrunk).roundToInt()
-            talk.placeRelative(feedLeft, if (geometry.isBeside) feedTop else headerBottom)
+            talk.placeRelativeWithLayer(
+                feedLeft,
+                if (geometry.isBeside) feedTop else headerBottom,
+            ) {
+                alpha = words()
+            }
             floor.placeRelative(feedLeft, height - floor.height)
-            field.placeRelative(feedLeft, height - covered - field.height)
+            field.placeRelativeWithLayer(feedLeft, height - covered - field.height) {
+                alpha = words()
+            }
             header.placeRelative(0, headerBottom - header.height)
             barRow.placeRelativeWithLayer(0, top) {
                 translationY = (ViewerSizes.strip - ViewerSizes.bar).toPx() / 2f * viewer.shrunk
-                alpha = (1f - viewer.fullness * 4f).coerceIn(0f, 1f)
+                alpha = (1f - viewer.fullness * 4f).coerceIn(0f, 1f) * words()
             }
             if (viewer.showsStrip) {
                 stripRow.placeRelativeWithLayer(0, top) {
-                    alpha = ((viewer.shrunk - 0.6f) / 0.4f).coerceIn(0f, 1f)
+                    alpha = ((viewer.shrunk - 0.6f) / 0.4f).coerceIn(0f, 1f) * words()
                 }
             }
             val shift = -origin
@@ -202,10 +234,12 @@ internal fun ViewerScaffold(
                         translationY = shift.y
                         alpha =
                             viewer.controlsAlpha *
+                                viewer.clear *
                                 ((viewer.fullness - 0.7f) / 0.3f).coerceIn(0f, 1f)
                     } else {
                         alpha =
-                            (1f - viewer.shrunk / TIMELINE_GONE).coerceIn(0f, 1f) *
+                            words() *
+                                (1f - viewer.shrunk / TIMELINE_GONE).coerceIn(0f, 1f) *
                                 (1f - viewer.fullness * 4f).coerceIn(0f, 1f)
                     }
                 }
@@ -238,6 +272,7 @@ private fun Density.geometry(
     feedWidth: Float,
     hasTimeline: Boolean,
     room: Float,
+    given: Float,
 ) =
     ViewerGeometry(
         width = width.toFloat(),
@@ -253,5 +288,7 @@ private fun Density.geometry(
         stripPictureHeight = ViewerSizes.stripPictureHeight.toPx(),
         room = room,
         smallestStage = ViewerSizes.smallestStage.toPx(),
+        smallestVideo = ViewerSizes.smallestVideo.toPx(),
         feedWidth = feedWidth,
+        given = given,
     )

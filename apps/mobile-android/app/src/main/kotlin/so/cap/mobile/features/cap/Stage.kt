@@ -88,6 +88,7 @@ internal fun Stage(
     // Pictures that fly between pages are drawn over everything, the captions too.
     val shared = LocalCapSharedScope.current
     val leaving = pageLeaving()
+    val controls = rememberStageControls(player, viewer)
     val overlay = rememberComesBack {
         shared?.isTransitionActive == true ||
             player?.isPictureInPicture == true ||
@@ -107,7 +108,10 @@ internal fun Stage(
                 )
                 .then(
                     when {
-                        picture == null -> Modifier.aspectRatio(ratio).stagePicture(viewer)
+                        picture == null ->
+                            Modifier.besideControls(viewer, ratio)
+                                .aspectRatio(ratio)
+                                .stagePicture(viewer)
                         viewer.isFull -> Modifier
                         else -> Modifier.aspectRatio(ratio)
                     }
@@ -123,13 +127,14 @@ internal fun Stage(
                 )
             }
         }
+        if (player != null) ControlsShade(viewer, controls, ratio)
         val captions = model.captions
         if (player != null && player.hasFrame && captions != null && !viewer.showsStrip) {
             CaptionOverlay(
                 player,
                 captions,
                 ratio,
-                isFull = viewer.isFull,
+                viewer,
                 presence = overlay,
             )
         }
@@ -171,6 +176,7 @@ internal fun Stage(
             PlayerOverlay(
                 player,
                 viewer,
+                controls,
                 title,
                 ratio,
                 hasCaptions = captions != null,
@@ -185,6 +191,19 @@ internal val STAGE_CORNER = CapTheme.thumbnailRadius
 
 internal val CapDetail.chaptersShown
     get() = if (viewer.settings.disableChapters) emptyList() else chapters
+
+private fun Modifier.besideControls(viewer: ViewerState, aspect: Float): Modifier = graphicsLayer {
+    val shown = viewer.beside.value * viewer.fullness
+    if (shown == 0f) return@graphicsLayer
+    val screen = Rect(0f, 0f, viewer.room.width, viewer.screenHeight)
+    val whole = ViewerGeometry.besideControls(aspect, screen, viewer.room, 0f)
+    val now = ViewerGeometry.besideControls(aspect, screen, viewer.room, shown)
+    val factor = now.width / whole.width
+    scaleX = factor
+    scaleY = factor
+    // On its way out of full screen the picture is no longer as large as the screen.
+    translationY = (now.center.y - whole.center.y) * size.width / whole.width
+}
 
 private fun Modifier.stagePicture(viewer: ViewerState): Modifier = graphicsLayer {
     val zoom = viewer.zoom
@@ -226,7 +245,7 @@ private fun Modifier.stageShared(key: Any): Modifier {
 }
 
 /** Two pictures at once are hard to look at, so they only mix when the flight is nearly over. */
-internal fun melted(leaving: Float): Float = ((leaving - 0.7f) / 0.25f).coerceIn(0f, 1f)
+internal fun melted(leaving: Float): Float = ((leaving - 0.9f) / 0.08f).coerceIn(0f, 1f)
 
 /** 0 on the page and 1 once it has gone, moved by the finger that pulls it away. */
 @Composable

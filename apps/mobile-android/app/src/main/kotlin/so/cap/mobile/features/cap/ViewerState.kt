@@ -1,5 +1,6 @@
 package so.cap.mobile.features.cap
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.VectorConverter
@@ -7,6 +8,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -16,7 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Velocity
@@ -27,6 +31,8 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import so.cap.kit.PictureFrame
 import so.cap.kit.PictureZoom
@@ -43,6 +49,8 @@ internal class ViewerState(
     private val isFloating: () -> Boolean,
 ) {
     var range = 0f
+        private set
+
     var openWidth = 0f
 
     /** The open picture leaves room beside it. */
@@ -54,9 +62,40 @@ internal class ViewerState(
     /** Full screen for a still picture, which has no player to ask for it. */
     var isReading by mutableStateOf(false)
 
-    // 0 with the whole video open, 1 once it is the strip above the conversation.
+    /** 0 with the whole video open, 1 once it is the strip above the conversation. */
     var shrunk by mutableFloatStateOf(0f)
         private set
+
+    /** The pixels a video that only gets smaller has given to the conversation. */
+    var given by mutableFloatStateOf(0f)
+        private set
+
+    /** Nothing has moved yet. Which way the video will go is only known a frame after that. */
+    var isOpen by mutableStateOf(true)
+        private set
+
+    /** The way the video makes room, for as long as it is not open. */
+    var way by mutableStateOf<Yielding?>(null)
+        private set
+
+    var wanted by mutableStateOf<Yielding?>(null)
+        private set
+
+    private var canGive = 0f
+    private var waiting = 0f
+    private var goal = 0f
+
+    /** Up to 1 while a video that fills the screen has moved out from under its controls. */
+    val beside = Animatable(0f)
+
+    /** 0 while the controls would still lie on the video that is moving out from under them. */
+    val clear: Float
+        get() = if (zoom.isZoomed) 1f else ((beside.value - 0.4f) / 0.6f).coerceIn(0f, 1f)
+
+    /** Between the title and the timeline in full screen, in pixels of the window. */
+    var room by mutableStateOf(Rect.Zero)
+
+    var screenHeight = 0f
 
     private var isFilled by mutableStateOf(false)
     private var filledPart by mutableFloatStateOf(0f)
@@ -72,7 +111,6 @@ internal class ViewerState(
 
     var controlsAlpha by mutableFloatStateOf(0f)
 
-    val isOpen: Boolean by derivedStateOf { shrunk == 0f }
     val isStrip: Boolean by derivedStateOf { shrunk > 0.5f }
     val showsStrip: Boolean by derivedStateOf { shrunk > 0f && !isFull }
     val showsTimeline: Boolean by derivedStateOf { shrunk < TIMELINE_GONE || isFull }
@@ -89,17 +127,76 @@ internal class ViewerState(
     fun corner(width: Float, open: Float): Float =
         open * (1f - fullness) * if (openWidth > 0f) max(1f, width / openWidth) else 1f
 
+    /**
+     * What the page has just been measured with. Only [next] can tell whether the conversation
+     * already fits, and how far the video has to go for it when it doesn't.
+     */
+    fun measured(range: Float, canGive: Float, next: Yielding) {
+        this.range = range
+        this.canGive = canGive
+        wanted = next
+        if (!isOpen && way == null) way = next
+    }
+
+    private val fits: Boolean
+        get() = (wanted as? Yielding.Video)?.by == 0f
+
+    /** Words that don't fit under the smallest video either scroll there. */
+    private val reach: Float
+        get() = if (way == Yielding.Strip) range else (wanted as? Yielding.Video)?.by ?: canGive
+
+    private val moved: Float
+        get() = if (way == Yielding.Strip) shrunk * range else given
+
+    private fun moveTo(distance: Float) {
+        if (way == Yielding.Strip) shrunk = (distance / range).coerceIn(0f, 1f)
+        else given = distance.coerceIn(0f, max(reach, given))
+    }
+
+    private val isMoving: Boolean
+        get() = !isOpen && (way == null || (moved > 0f && moved < reach))
+
+    /** The strip is open again, on the whole video or on one that had already given something. */
+    private fun arrived() {
+        if (way == Yielding.Strip && given > 0f) way = Yielding.Video(given) else opened()
+    }
+
+    private fun opened() {
+        shrunk = 0f
+        given = 0f
+        waiting = 0f
+        goal = 0f
+        way = null
+        isOpen = true
+    }
+
     fun shrink() = settle(1f)
 
-    fun expand() = settle(0f)
+    fun expand() {
+        if (way == Yielding.Strip) given = 0f
+        settle(0f)
+    }
 
     fun drag(distance: Float): Float {
         if (range <= 0f) return 0f
+        if (isOpen) {
+            if (distance <= 0f || fits) return 0f
+            isOpen = false
+        }
         shrinking?.cancel()
-        val before = shrunk
-        if (before == 0f) leftOpen = true else if (before == 1f) leftOpen = false
-        shrunk = (before + distance / range).coerceIn(0f, 1f)
-        return (shrunk - before) * range
+        if (way == null) {
+            waiting += distance
+            return distance
+        }
+        val before = moved
+        if (before == 0f) leftOpen = true else if (before == reach) leftOpen = false
+        val held = waiting
+        waiting = 0f
+        moveTo(before + held + distance)
+        val taken = moved - before - held
+        if (moved == reach) goal = 1f
+        if (moved == 0f) arrived()
+        return taken
     }
 
     fun release(velocity: Float) {
@@ -107,7 +204,7 @@ internal class ViewerState(
             when {
                 velocity > FLING -> 1f
                 velocity < -FLING -> 0f
-                shrunk > 0.5f -> 1f
+                moved > reach / 2f -> 1f
                 else -> 0f
             }
         settle(target, velocity)
@@ -118,17 +215,38 @@ internal class ViewerState(
      * steps can be too short to pass halfway, so any step carries the video the way it was going.
      */
     fun rest(moved: Boolean) {
-        if (shrunk <= 0f || shrunk >= 1f || shrinking?.isActive == true) return
+        if (!isMoving || shrinking?.isActive == true) return
         if (moved || leftOpen) shrink() else expand()
     }
 
     private fun settle(target: Float, velocity: Float = 0f) {
+        if (range <= 0f) return
+        if (isOpen) {
+            if (target == 0f || fits) return
+            isOpen = false
+        }
         shrinking?.cancel()
-        if (shrunk == target || range <= 0f) return
+        goal = target
         shrinking = scope.launch {
-            animate(shrunk, target, velocity / range, CapMotion.smooth(0.001f)) { value, _ ->
-                shrunk = value.coerceIn(0f, 1f)
+            snapshotFlow { way }.filterNotNull().first()
+            val from = moved + waiting
+            waiting = 0f
+            animate(from, target * reach, velocity, CapMotion.smooth(0.5f)) { value, _ ->
+                moveTo(value)
             }
+            if (moved == 0f) arrived()
+        }
+    }
+
+    /** Words that come or go ask for more room, or for less. */
+    fun follow(next: Yielding) {
+        if (goal == 0f || way == null || next !is Yielding.Video) return
+        if (way == Yielding.Strip) {
+            given = next.by
+            settle(0f)
+            goal = 1f
+        } else if (given != next.by) {
+            shrink()
         }
     }
 
@@ -221,7 +339,7 @@ internal class ViewerState(
             ): Offset = if (available.y > 0f) Offset(0f, -drag(-available.y)) else Offset.Zero
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (shrunk > 0f && shrunk < 1f) release(-available.y)
+                if (isMoving) release(-available.y)
                 return Velocity.Zero
             }
         }
@@ -235,7 +353,11 @@ internal class ViewerState(
 internal fun rememberViewerState(player: CapPlayer?): ViewerState {
     val scope = rememberCoroutineScope()
     val shown by rememberUpdatedState(player)
-    return remember(scope) { ViewerState(scope) { shown?.isPictureInPicture == true } }
+    val viewer = remember(scope) { ViewerState(scope) { shown?.isPictureInPicture == true } }
+    LaunchedEffect(viewer) {
+        snapshotFlow { viewer.wanted }.filterNotNull().collect(viewer::follow)
+    }
+    return viewer
 }
 
 /** Pulling the video down is the same gesture as the system's back, so the same motion answers. */

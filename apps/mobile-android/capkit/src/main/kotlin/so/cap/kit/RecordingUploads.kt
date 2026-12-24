@@ -245,6 +245,11 @@ class RecordingUploads(
 
     fun discard(jobId: String): String? = discard(jobId, failedFor = null)
 
+    /** Its Cap was deleted, so there is nothing left to send the rest to. */
+    fun forget(capId: String) {
+        jobs.filter { it.capId == capId }.forEach { discard(it.id) }
+    }
+
     private fun discard(jobId: String, failedFor: String?): String? {
         val (job, transfer) =
             synchronized(lock) {

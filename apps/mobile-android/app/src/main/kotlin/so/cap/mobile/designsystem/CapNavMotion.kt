@@ -2,8 +2,10 @@ package so.cap.mobile.designsystem
 
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -95,20 +97,36 @@ object CapNavMotion {
         rise + NavDisplay.transitionSpec { appear() togetherWith fadeOut(tween(AWAY_MILLIS)) }
 
     // For a Cap, whose picture flies between its thumbnail and the player. A page that slid would
-    // carry the picture off its path, and two half-faded pages would print text over text, so one
-    // page is gone before the other appears and the picture holds the gap.
+    // carry the picture off its path. The page under it lies there whole all the time, and the
+    // Cap's
+    // page only dissolves over it. Its words are gone before the ones under it can be read.
     val open: Map<String, Any> =
         NavDisplay.transitionSpec {
-            appear() togetherWith disappear() + scaleOut(CapMotion.smooth(), OPENED_SCALE)
+            fadeIn(tween(COVER_MILLIS, easing = LinearEasing)) togetherWith
+                scaleOut(CapMotion.smooth(), OPENED_SCALE)
         } +
             NavDisplay.popTransitionSpec {
-                appear() + scaleIn(CapMotion.smooth(), OPENED_SCALE) togetherWith disappear()
+                scaleIn(CapMotion.smooth(), OPENED_SCALE) togetherWith uncover()
             } +
             NavDisplay.predictivePopTransitionSpec {
-                appear() + scaleIn(followFinger(), OPENED_SCALE) togetherWith disappear()
+                scaleIn(followFinger(), OPENED_SCALE) togetherWith uncover()
             }
 
-    private fun disappear() = fadeOut(tween(AWAY_MILLIS, easing = LinearEasing))
+    private fun uncover() =
+        fadeOut(tween(COVER_MILLIS, FOLLOW_MILLIS - COVER_MILLIS, easing = LinearEasing))
+
+    /** The words of a page that goes with [open], 1 while they can be read. */
+    @Composable
+    internal fun rememberOpenWords(): () -> Float {
+        val page = LocalCapSharedVisibility.current?.transition ?: return { 1f }
+        val shown =
+            page.animateFloat({ followFinger() }, label = "words") {
+                if (it == EnterExitState.Visible) 1f else 0f
+            }
+        return remember(shown) {
+            { ((shown.value - WORDS_FROM) / (1f - WORDS_FROM)).coerceIn(0f, 1f) }
+        }
+    }
 
     private fun appear() =
         fadeIn(tween(FOLLOW_MILLIS - AWAY_MILLIS, AWAY_MILLIS, easing = LinearEasing))
@@ -124,6 +142,8 @@ object CapNavMotion {
     private const val OPENED_SCALE = 0.97f
     private const val FOLLOW_MILLIS = 300
     private const val AWAY_MILLIS = 100
+    private const val COVER_MILLIS = 230
+    private const val WORDS_FROM = 0.76f
 }
 
 // What a page holds with `retain` stays while another page covers it, and goes when it is closed.

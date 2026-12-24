@@ -14,6 +14,7 @@ import so.cap.mobile.R
 import so.cap.mobile.app.SessionModel
 import so.cap.mobile.app.Toast
 import so.cap.mobile.app.ToastCenter
+import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapIcons
 
 enum class CapAction(@StringRes val label: Int, @DrawableRes val icon: Int) {
@@ -42,13 +43,15 @@ enum class CapAction(@StringRes val label: Int, @DrawableRes val icon: Int) {
     }
 }
 
-/** Deletes the person's own [caps] at once and offers Undo. False when there was nothing to do. */
+/**
+ * Deletes the person's own [caps] at once, with what this phone is still sending of them, and
+ * offers Undo. False when there was nothing to do.
+ */
 fun deleteCaps(
     context: Context,
     session: SessionModel,
+    uploads: UploadCenter,
     caps: List<CapSummary>,
-    message: String? = null,
-    onUndo: () -> Unit = {},
 ): Boolean {
     val resources = context.resources
     val owned = caps.filter { it.isOwned(session.credentials.userId) }
@@ -60,14 +63,19 @@ fun deleteCaps(
         )
         return false
     }
+    val ids = owned.mapTo(mutableSetOf()) { it.id }
+    val sending = uploads.jobs.filter { it.isActive && it.capId in ids }
+    val stopsUpload = owned.any { uploads.outgoing.of(it.id) != null } || sending.isNotEmpty()
     if (!session.deletions.delete(owned)) return false
+    sending.forEach(uploads::stop)
     session.toasts.show(
-        message ?: deletionMessage(resources, owned.size, caps.size - owned.size),
+        if (caps.size == 1 && stopsUpload) resources.getString(R.string.library_upload_stopped)
+        else deletionMessage(resources, owned.size, caps.size - owned.size),
         CapIcons.Delete,
         Toast.Style.Info,
         Toast.Action(resources.getString(R.string.library_undo)) {
             session.deletions.undo()
-            onUndo()
+            sending.forEach { uploads.resume(it.id) }
         },
     )
     return true

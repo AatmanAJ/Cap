@@ -24,6 +24,7 @@ import so.cap.kit.CapSummary
 import so.cap.kit.SafeUrl
 import so.cap.mobile.R
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.UploadCenter
 import so.cap.mobile.designsystem.CapButton
 import so.cap.mobile.designsystem.CapButtonSize
 import so.cap.mobile.designsystem.CapButtonStyle
@@ -34,6 +35,7 @@ import so.cap.mobile.designsystem.CapMenuDivider
 import so.cap.mobile.designsystem.CapMenuItem
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.openInBrowser
+import so.cap.mobile.features.home.CapAction
 import so.cap.mobile.features.home.deleteCaps
 
 private enum class DetailDialog {
@@ -49,6 +51,7 @@ internal fun CapMoreActions(
     player: CapPlayer?,
     detail: CapDetail,
     session: SessionModel,
+    uploads: UploadCenter,
     onClose: () -> Unit,
     onEdit: (CapEditState) -> Unit,
     onAnalytics: (CapSummary) -> Unit,
@@ -66,7 +69,8 @@ internal fun CapMoreActions(
         detail,
         onEdit,
         onAnalytics,
-        onDelete = { if (deleteCaps(context, session, listOf(detail.cap))) onClose() },
+        isUploading = uploads.jobs.any { it.capId == detail.cap.id && it.isActive },
+        onDelete = { if (deleteCaps(context, session, uploads, listOf(detail.cap))) onClose() },
     ) {
         dialog = it
     }
@@ -132,13 +136,15 @@ private fun MoreMenu(
     detail: CapDetail,
     onEdit: (CapEditState) -> Unit,
     onAnalytics: (CapSummary) -> Unit,
+    isUploading: Boolean,
     onDelete: () -> Unit,
     onDialog: (DetailDialog) -> Unit,
 ) {
     val context = LocalContext.current
     val cap = detail.cap
     val link = SafeUrl.web(cap.shareUrl)
-    val canChange = model.detail != null
+    val reachable = model.hasNetwork && !model.isOffline
+    val canChange = reachable && model.detail != null
     var open by remember { mutableStateOf(false) }
 
     @Composable
@@ -181,16 +187,20 @@ private fun MoreMenu(
                     ) {
                         onDialog(DetailDialog.Rename)
                     }
-                    Item(R.string.cap_action_analytics, CapIcons.Chart) { onAnalytics(cap) }
+                    Item(R.string.cap_action_analytics, CapIcons.Chart, enabled = reachable) {
+                        onAnalytics(cap)
+                    }
                 }
                 if (link != null) {
-                    Item(R.string.cap_open_in_browser, CapIcons.External) {
+                    Item(R.string.cap_open_in_browser, CapIcons.External, enabled = reachable) {
                         openInBrowser(context, link)
                     }
                 }
                 CapMenuDivider()
                 if (model.isOwner) {
-                    Item(R.string.cap_action_delete, CapIcons.Delete, canChange, onDelete)
+                    // Works without a network too: the server hears about it once there is one.
+                    val action = if (isUploading) CapAction.StopUpload else CapAction.Delete
+                    Item(action.label, action.icon, onClick = onDelete)
                 } else {
                     Item(R.string.cap_action_report, CapIcons.Flag, canChange) {
                         onDialog(DetailDialog.Report)

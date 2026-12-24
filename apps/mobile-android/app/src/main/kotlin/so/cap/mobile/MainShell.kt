@@ -551,6 +551,7 @@ fun MainShell(
                             model = model,
                             player = capModels.player(route),
                             session = session,
+                            uploads = uploads,
                             onBack = { backStack.popCurrent(route) },
                             onEdit = { state ->
                                 if (backStack.lastOrNull() == route) {

@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -82,6 +84,23 @@ internal class ConversationState(
     val summary: LazyListState,
     val reading: TranscriptReading,
 ) {
+    var titleHeight by mutableIntStateOf(0)
+
+    /** All that the open tab has to show, in pixels, or null when it doesn't fit in its room. */
+    fun height(section: Section?): Int? {
+        val list = list(section)
+        if (list.canScrollForward || list.canScrollBackward) return null
+        val shown = list.layoutInfo
+        val last = shown.visibleItemsInfo.lastOrNull() ?: return 0
+        return shown.beforeContentPadding + last.offset + last.size + shown.afterContentPadding
+    }
+
+    fun showsTitle(section: Section?): Boolean {
+        val list = list(section)
+        val top = list.layoutInfo.beforeContentPadding + titleHeight
+        return list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < top
+    }
+
     fun list(section: Section?): LazyListState =
         when (section) {
             Section.Transcript -> reading.list
@@ -265,7 +284,13 @@ internal fun ConversationFeed(
                 ),
         ) {
             item(key = HEADER_KEY, contentType = HEADER_KEY) {
-                CapHeader(model, player, detail, Modifier.padding(horizontal = MARGIN))
+                CapHeader(
+                    model,
+                    player,
+                    detail,
+                    onTitleHeight = { state.titleHeight = it },
+                    Modifier.padding(horizontal = MARGIN),
+                )
             }
             if (current != null) {
                 stickyHeader(key = SECTIONS_KEY, contentType = SECTIONS_KEY) {
@@ -475,6 +500,7 @@ private fun CapHeader(
     model: CapDetailModel,
     player: CapPlayer?,
     detail: CapDetail,
+    onTitleHeight: (Int) -> Unit,
     modifier: Modifier,
 ) {
     val cap = detail.cap
@@ -498,7 +524,9 @@ private fun CapHeader(
         modifier.padding(bottom = HEADER_GAP),
         verticalArrangement = Arrangement.spacedBy(HEADER_GAP),
     ) {
-        SelectionContainer { CapTitle(cap.title.ifEmpty { stringResource(R.string.cap_untitled) }) }
+        SelectionContainer(Modifier.onSizeChanged { onTitleHeight(it.height) }) {
+            CapTitle(cap.title.ifEmpty { stringResource(R.string.cap_untitled) })
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
