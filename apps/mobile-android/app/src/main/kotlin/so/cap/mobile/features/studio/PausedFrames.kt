@@ -2,6 +2,7 @@ package so.cap.mobile.features.studio
 
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import java.io.File
 import java.io.IOException
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
@@ -57,46 +59,63 @@ class PausedFrames(
     private class Request(val source: Double, val generation: Int, val number: Int)
 
     private val moving = Channel<Request>(Channel.CONFLATED)
+    private val movingCamera = Channel<Request>(Channel.CONFLATED)
     private val resting = Channel<Request>(Channel.CONFLATED)
     private var generation = 0
     private var asked = 0
     private var shown = 0
+    private var cameraShown = 0
+    private var finger: Request? = null
 
     /**
-     * A sharp picture can take a second, so the ones a finger is waiting for have a queue of their
-     * own. A picture that comes after one that was asked for later is left out.
+     * A sharp picture can take a second and the camera's has its own decoder, so what a finger is
+     * waiting for has a queue of its own. A picture that comes after one that was asked for later
+     * is left out.
      */
     init {
         scope.launch { followFinger() }
+        scope.launch { followFingerOnCamera() }
         scope.launch { sharpen() }
     }
 
     private suspend fun followFinger() {
         val quick = MovingFrames(screen, recording.screen, MOVING_LONG_EDGE)
-        val quickCamera =
-            recording.camera?.let { track ->
-                camera?.let { MovingFrames(it, track, MOVING_CAMERA_EDGE) }
-            }
         try {
             for (request in moving) {
-                withContext(Dispatchers.IO) { quick.nearby(request.source) }
-                    ?.let { if (isNews(request)) screenStill = it }
-                withContext(Dispatchers.IO) { quick.at(request.source) }
-                    ?.let { if (isNews(request)) screenStill = it }
-                val cameraTime = cameraTime(request.source)
-                val cameraImage = cameraTime?.let {
-                    withContext(Dispatchers.IO) { quickCamera?.at(it) }
-                }
-                if (!isNews(request)) continue
-                if (cameraTime == null) cameraFrame = null
-                else if (cameraImage != null) cameraFrame = cameraImage.drawn
-                shown = request.number
+                val nearby = withContext(Dispatchers.IO) { quick.nearby(request.source) }
+                if (nearby != null) showMoving(nearby, request)
+                do {
+                    val from = screenStill?.time
+                    val still =
+                        withContext(Dispatchers.IO) { quick.towards(request.source, from) } ?: break
+                    showMoving(still, request)
+                } while (request === finger && isNews(request, shown))
             }
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) {
-                quick.release()
-                quickCamera?.release()
+            withContext(NonCancellable + Dispatchers.IO) { quick.release() }
+        }
+    }
+
+    private fun showMoving(still: StillFrame, request: Request) {
+        if (!isNews(request, shown)) return
+        screenStill = still
+        shown = request.number
+    }
+
+    private suspend fun followFingerOnCamera() {
+        val track = recording.camera ?: return
+        val quick = MovingFrames(camera ?: return, track, MOVING_CAMERA_EDGE)
+        try {
+            for (request in movingCamera) {
+                val time = cameraTime(request.source)
+                val image = time?.let { withContext(Dispatchers.IO) { quick.at(it) } }
+                if (!isNews(request, cameraShown)) continue
+                if (time == null) cameraFrame = null
+                else if (image != null) cameraFrame = image.drawn
+                cameraShown = request.number
             }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { quick.release() }
         }
     }
 
@@ -114,7 +133,7 @@ class PausedFrames(
                         val at = times?.shownAt(request.source) ?: request.source
                         sharp?.at(at, longEdge)?.let { StillFrame(it, at) }
                     }
-                if (screenStill == null && isNews(request)) screenStill = screenImage
+                if (screenStill == null && isNews(request, shown)) screenStill = screenImage
                 val cameraImage =
                     withContext(Dispatchers.IO) {
                         if (sharpCamera == null) sharpCamera = camera?.let { Frames.open(it) }
@@ -122,10 +141,14 @@ class PausedFrames(
                             sharpCamera?.at(it, longEdge)?.uploaded()
                         }
                     }
-                if (!isNews(request)) continue
-                screenStill = screenImage
-                cameraFrame = cameraImage
-                shown = request.number
+                if (isNews(request, shown)) {
+                    screenStill = screenImage
+                    shown = request.number
+                }
+                if (isNews(request, cameraShown)) {
+                    cameraFrame = cameraImage
+                    cameraShown = request.number
+                }
             }
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
@@ -136,15 +159,18 @@ class PausedFrames(
         }
     }
 
-    private fun isNews(request: Request) =
-        request.generation == generation && request.number > shown
+    private fun isNews(request: Request, shown: Int) =
+        request.generation == generation && request.number >= shown
 
     fun show(source: Double) {
         resting.trySend(Request(source, generation, ++asked))
     }
 
     fun follow(source: Double) {
-        moving.trySend(Request(source, generation, ++asked))
+        val request = Request(source, generation, ++asked)
+        finger = request
+        moving.trySend(request)
+        movingCamera.trySend(request)
     }
 
     /** Nothing asked for so far is shown any more. What is on show stays until it is hidden. */
@@ -196,6 +222,20 @@ class PausedFrames(
         }
 
         fun at(time: Double): StillFrame? = reading { it.follow(micros(time), sampler) }
+
+        /**
+         * The frame at [time], or when that takes long one on the way there that is closer to it
+         * than [from]. Null when it was given already.
+         */
+        fun towards(time: Double, from: Double?): StillFrame? {
+            val late = SystemClock.elapsedRealtime() + PATIENCE_MILLIS
+            return reading {
+                it.follow(micros(time), sampler) { passed ->
+                    SystemClock.elapsedRealtime() > late &&
+                        (from == null || abs(passed.toDouble() / MICROS - time) < abs(from - time))
+                }
+            }
+        }
 
         private fun reading(read: (FrameDecoder) -> Bitmap?): StillFrame? = using { open ->
             read(open)?.let {
@@ -265,6 +305,7 @@ class PausedFrames(
         const val TAG = "PausedFrames"
         const val MICROS = 1_000_000
         const val MOST_FAILURES = 3
+        const val PATIENCE_MILLIS = 80L
         const val LAST_FRAME = 0.05
         const val MOVING_LONG_EDGE = 800
         const val MOVING_CAMERA_EDGE = 240
