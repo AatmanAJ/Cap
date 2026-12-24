@@ -2,11 +2,15 @@ package so.cap.mobile.baselineprofile
 
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import so.cap.mobile.baselineprofile.Journeys.awaitLibrary
+import so.cap.mobile.baselineprofile.Journeys.dragShareSheet
+import so.cap.mobile.baselineprofile.Journeys.find
 import so.cap.mobile.baselineprofile.Journeys.freshHome
+import so.cap.mobile.baselineprofile.Journeys.holdFirstCap
 import so.cap.mobile.baselineprofile.Journeys.openAnalytics
 import so.cap.mobile.baselineprofile.Journeys.openCapEditor
 import so.cap.mobile.baselineprofile.Journeys.openFirstCap
@@ -17,7 +21,10 @@ import so.cap.mobile.baselineprofile.Journeys.resumeStudio
 import so.cap.mobile.baselineprofile.Journeys.returnHome
 import so.cap.mobile.baselineprofile.Journeys.scrollLibrary
 import so.cap.mobile.baselineprofile.Journeys.switchModes
+import so.cap.mobile.baselineprofile.Journeys.tapDelete
 import so.cap.mobile.baselineprofile.Journeys.tapLibrary
+import so.cap.mobile.baselineprofile.Journeys.tapShare
+import so.cap.mobile.baselineprofile.Journeys.tapSignOut
 
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -38,10 +45,18 @@ class BaselineProfileGenerator {
             returnHome()
             tapLibrary()
             awaitLibrary()
+            holdFirstCap()
+            tapDelete()
+            device.waitForIdle()
             openFirstCap()
+            tapShare()
+            dragShareSheet()
             openCapEditor()
             returnHome()
             openSettings()
+            tapSignOut()
+            find(listOf(By.res("confirm-leave")))
+            device.waitForIdle()
             returnHome()
             openSettingsPages()
             returnHome()
