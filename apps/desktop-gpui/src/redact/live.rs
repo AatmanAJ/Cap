@@ -54,7 +54,7 @@ pub(crate) fn start(project: &Path) -> Option<Arc<dyn SegmentObserver>> {
     if !crate::store::GeneralSettings::load().auto_redact_new_recordings {
         return None;
     }
-    let requested = super::project_mode(project);
+    let requested = super::project_mode(project, Some(&crate::presets::PresetsStore::load()))?;
     let model_dir = match requested {
         ScanMode::Text => Some(super::installed_model_dir()?),
         ScanMode::TextAndFaces => super::installed_model_dir(),

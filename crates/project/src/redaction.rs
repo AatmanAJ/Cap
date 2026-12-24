@@ -366,7 +366,10 @@ pub fn export_blocker(
     project_path: &Path,
     config: &AutoRedactConfiguration,
 ) -> Option<&'static str> {
-    if !config.enabled || Redactions::load(project_path).is_some_and(|r| r.complete_for(config)) {
+    if !config.enabled
+        || config.categories.is_empty()
+        || Redactions::load(project_path).is_some_and(|r| r.complete_for(config))
+    {
         return None;
     }
     Some(
@@ -703,6 +706,19 @@ mod tests {
             loaded.auto_redact.categories,
             RedactCategory::DEFAULTS.to_vec()
         );
+    }
+
+    #[test]
+    fn deselecting_the_last_category_needs_no_detector_for_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = AutoRedactConfiguration {
+            enabled: true,
+            categories: Vec::new(),
+            ..Default::default()
+        };
+        assert!(export_blocker(dir.path(), &config).is_none());
+        config.categories.push(RedactCategory::Face);
+        assert!(export_blocker(dir.path(), &config).is_some());
     }
 
     #[test]

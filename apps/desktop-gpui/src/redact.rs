@@ -254,16 +254,27 @@ impl Drop for RedactJob {
 }
 
 pub fn start_background(project: PathBuf) {
-    let mode = project_mode(&project);
+    let Some(mode) = project_mode(&project, None) else {
+        #[cfg(target_os = "macos")]
+        live::discard(&project);
+        return;
+    };
     scan_for(project, None, true, mode);
 }
 
-fn project_mode(project: &Path) -> ScanMode {
-    std::fs::read(project.join("project-config.json"))
+fn project_mode(
+    project: &Path,
+    presets: Option<&crate::presets::PresetsStore>,
+) -> Option<ScanMode> {
+    let config = std::fs::read(project.join("project-config.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<cap_project::ProjectConfiguration>(&bytes).ok())
-        .map(|project| ScanMode::for_categories(&project.auto_redact.categories))
-        .unwrap_or_default()
+        .unwrap_or_else(cap_project::ProjectConfiguration::for_new_project);
+    let config = presets
+        .and_then(|store| store.apply_default(&config))
+        .unwrap_or(config);
+    let categories = &config.auto_redact.categories;
+    (!categories.is_empty()).then(|| ScanMode::for_categories(categories))
 }
 
 #[cfg(test)]
@@ -607,6 +618,28 @@ fn run(scan: &Scan) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_scan_uses_the_recording_preset_before_the_project_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut presets = crate::presets::PresetsStore::default();
+        assert_eq!(
+            project_mode(dir.path(), Some(&presets)),
+            Some(ScanMode::Text)
+        );
+        let mut config = cap_project::ProjectConfiguration::for_new_project();
+        config.auto_redact.categories = vec![cap_project::RedactCategory::Face];
+        config.auto_redact.excluded.push("prior-face".into());
+        presets.create("Faces".into(), crate::presets::preset_config(&config), true);
+        assert_eq!(
+            project_mode(dir.path(), Some(&presets)),
+            Some(ScanMode::Faces)
+        );
+        let next = presets
+            .apply_default(&cap_project::ProjectConfiguration::for_new_project())
+            .unwrap();
+        assert!(next.auto_redact.excluded.is_empty());
+    }
 
     fn test_scan(project: &Path, background: bool) -> Arc<Scan> {
         let scan = Arc::new(Scan {

@@ -625,7 +625,7 @@ impl EditorWindow {
                 }
             });
         let scanning = self.redact_scan_shown();
-        let can_rescan = on && self.redact.job.is_none();
+        let can_rescan = on && !config.categories.is_empty() && self.redact.job.is_none();
         let text_unavailable = self.redact_text_unavailable();
         let shown = self.redact.progress;
         let status: Option<AnyElement> = on.then(|| {
@@ -1007,16 +1007,18 @@ impl EditorWindow {
                 .redactions
                 .set(self.redact.redactions.clone());
         }
-        if !self.project.auto_redact.enabled {
+        if !self.project.auto_redact.enabled || self.project.auto_redact.categories.is_empty() {
             if let Some(job) = self.redact.job.take() {
                 job.cancel();
             }
             self.redact.poll_task = None;
             self.redact.quiet = false;
-            if matches!(
-                self.redact.phase,
-                Some(JobPhase::Scanning | JobPhase::Preparing)
-            ) {
+            if self.project.auto_redact.categories.is_empty()
+                || matches!(
+                    self.redact.phase,
+                    Some(JobPhase::Scanning | JobPhase::Preparing)
+                )
+            {
                 self.redact.phase = None;
             }
             self.invalidate_redact_progress(cx);
@@ -1172,6 +1174,9 @@ impl EditorWindow {
         }
         if screen_track {
             return Some(tr::editor::redact::export_screen_track());
+        }
+        if self.project.auto_redact.categories.is_empty() {
+            return None;
         }
         if self.redact_text_unavailable() {
             return Some(tr::editor::redact::text_unavailable());
@@ -1500,6 +1505,7 @@ pub(crate) fn redact_panel_groups(
         };
         if let Some(group) = groups.iter_mut().find(|g| {
             g.category == region.category
+                && (region.category != RedactCategory::Face || g.ids.contains(&region.id))
                 && tenth(g.start) == tenth(*start)
                 && tenth(g.end) == tenth(*end)
         }) {
@@ -1632,6 +1638,18 @@ mod tests {
         let (left, top, w, h) = place_mark(rect, 44., 27.);
         assert_eq!((left, w), (0., 44.));
         assert!(top >= 0. && top + h <= 27.);
+    }
+
+    #[test]
+    fn keeping_a_face_visible_does_not_reveal_another_in_the_same_span() {
+        let regions = [
+            region("right", RedactCategory::Face, 0., 4., 0.7, 0.1),
+            region("left", RedactCategory::Face, 0., 4., 0.2, 0.1),
+        ];
+        let groups = redact_panel_groups(&regions);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].ids, ["left"]);
+        assert_eq!(groups[1].ids, ["right"]);
     }
 
     #[test]
