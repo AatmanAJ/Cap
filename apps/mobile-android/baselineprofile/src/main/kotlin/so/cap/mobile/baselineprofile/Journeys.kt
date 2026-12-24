@@ -191,6 +191,26 @@ internal object Journeys {
         device.waitForIdle()
     }
 
+    /** Everything said around the video of an open Cap: each tab, scrolled, and Share. */
+    fun MacrobenchmarkScope.walkConversation() {
+        listOf("Transcript", "Summary", "Comments").forEach {
+            tap(listOf(By.textStartsWith(it)))
+            device.waitForIdle()
+            val x = device.displayWidth / 2
+            val low = device.displayHeight * 4 / 5
+            val high = device.displayHeight / 2
+            for ((from, to) in listOf(low to high, low to high, high to low, high to low)) {
+                device.swipe(x, from, x, to, FLING_STEPS)
+                device.waitForIdle()
+            }
+        }
+        tap(listOf(By.text("Share")))
+        find(listOf(By.text("Copy link")))
+        device.waitForIdle()
+        device.pressBack()
+        device.waitForIdle()
+    }
+
     /** Opens the editor of a Cap that is already shared, from the Cap's own page. */
     fun MacrobenchmarkScope.openCapEditor() {
         tap(listOf(By.desc("More options")))

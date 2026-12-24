@@ -18,6 +18,7 @@ import so.cap.mobile.baselineprofile.Journeys.returnHome
 import so.cap.mobile.baselineprofile.Journeys.scrollLibrary
 import so.cap.mobile.baselineprofile.Journeys.switchModes
 import so.cap.mobile.baselineprofile.Journeys.tapLibrary
+import so.cap.mobile.baselineprofile.Journeys.walkConversation
 
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -39,6 +40,7 @@ class BaselineProfileGenerator {
             tapLibrary()
             awaitLibrary()
             openFirstCap()
+            walkConversation()
             openCapEditor()
             returnHome()
             openSettings()

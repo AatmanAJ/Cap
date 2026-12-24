@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -94,6 +95,13 @@ internal fun ShareSheet(
     val asks = step != ShareStep.Share
     val saving = asks && management.savingPassword
     val goBack = { step = ShareStep.Share }
+    // The first frame opens the window and has no time for all of it. Nothing shows yet, as the
+    // sheet starts below the screen, and it rises from there whatever its height.
+    var whole by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos {}
+        whole = true
+    }
     LaunchedEffect(management) { if (manages) management.loadSharingAudience() }
     DisposableEffect(management) {
         management.shareOpened()
@@ -138,7 +146,7 @@ internal fun ShareSheet(
         ) { shown ->
             Column {
                 if (shown == ShareStep.Share) {
-                    ShareChoices(model, player, detail, manages) { changes ->
+                    ShareChoices(model, player, detail, manages, whole) { changes ->
                         management.forgetPasswordOutcome()
                         step = if (changes) ShareStep.ChangePassword else ShareStep.AddPassword
                     }
@@ -161,6 +169,7 @@ private fun ColumnScope.ShareChoices(
     player: CapPlayer?,
     detail: CapDetail,
     manages: Boolean,
+    whole: Boolean,
     onPassword: (changes: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -175,6 +184,7 @@ private fun ColumnScope.ShareChoices(
     val notes = management.shareNotes
     val link = SafeUrl.web(cap.shareUrl)
     if (link != null) LinkBlock(model, player, detail, link)
+    if (!whole) return
     if (manages) {
         CapListGroup(
             Modifier.padding(top = 24.dp),
