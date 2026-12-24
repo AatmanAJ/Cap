@@ -1211,8 +1211,8 @@ class StudioTest {
 
     @Test
     fun draggingTheTimelineOfANewRecordingMovesThePictureBeforeAnythingPlays() {
-        var blue = 0.0
-        record(beforeStop = { blue = showBlue(app.services.studioProjects.screen(it)) })
+        val project = record(beforeStop = { showBlue(app.services.studioProjects.screen(it)) })
+        val blue = blueSecond(project)
         assertTrue("${blueShare()}", blueShare() < BLUE_SHARE)
         val timeline = compose.onNode(hasTestTag("studio-timeline"))
         fun drag(by: Double) = timeline.performTouchInput { moveBy(Offset(-by.toFloat(), 0f)) }
@@ -1242,8 +1242,21 @@ class StudioTest {
         return minutes.toInt() * 60 + seconds.toDouble()
     }
 
-    /** Fills the screen with blue for a while and gives a second of the recording that is blue. */
-    private fun showBlue(screen: File): Double {
+    /** The last moment of the recording that is blue. How far in that is differs a lot. */
+    private fun blueSecond(project: StudioProject): Double =
+        MediaMetadataRetriever().use { video ->
+            video.setDataSource(app.services.studioProjects.screen(project.id).path)
+            generateSequence(project.recording.duration) { it - 0.25 }
+                .takeWhile { it > 0 }
+                .first {
+                    val at = (it * 1_000_000).toLong()
+                    val option = MediaMetadataRetriever.OPTION_CLOSEST
+                    val frame = checkNotNull(video.getScaledFrameAtTime(at, option, 64, 64))
+                    isBlue(frame[frame.width / 2, frame.height / 2])
+                }
+        }
+
+    private fun showBlue(screen: File) {
         val tests = InstrumentationRegistry.getInstrumentation().context
         app.startActivity(
             Intent()
@@ -1251,12 +1264,14 @@ class StudioTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
         compose.waitUntil(WAIT_MILLIS) { blueShare() > 0.5 }
-        val until = recordedSeconds(screen) + 3
-        compose.waitUntil(SAVE_MILLIS) { recordedSeconds(screen) >= until }
+        val from = recordedSeconds(screen)
+        compose.waitUntil(SAVE_MILLIS) { recordedSeconds(screen) >= from + 3 }
         device.pressBack()
         compose.waitUntil(WAIT_MILLIS) { blueShare() < BLUE_SHARE }
-        return until - 0.2
     }
+
+    private fun isBlue(colour: Int) =
+        Color.blue(colour) > 200 && Color.red(colour) < 60 && Color.green(colour) < 60
 
     private fun blueShare(): Double {
         val shot =
@@ -1266,8 +1281,7 @@ class StudioTest {
         for (y in 0 until shot.height step 16) for (x in 0 until shot.width step 16) {
             val colour = shot[x, y]
             all++
-            if (Color.blue(colour) > 200 && Color.red(colour) < 60 && Color.green(colour) < 60)
-                blue++
+            if (isBlue(colour)) blue++
         }
         shot.recycle()
         return blue.toDouble() / all
