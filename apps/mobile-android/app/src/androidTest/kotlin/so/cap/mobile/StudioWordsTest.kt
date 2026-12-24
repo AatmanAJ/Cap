@@ -19,11 +19,13 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -54,8 +56,12 @@ class StudioWordsTest {
     private lateinit var words: WordsModel
     private var page: WordsPageState? = null
     private var asked = 0
+    private var tried = 0
     private var status: SpeechModelStatus by mutableStateOf(SpeechModelStatus.Ready)
     private var analysis: SpeechAnalysis? by mutableStateOf(null)
+    private var state: StudioSpeech.State by mutableStateOf(StudioSpeech.State.Idle)
+    private var duration = 20.0
+    private var height by mutableStateOf(440.dp)
 
     private val read =
         SpeechAnalysis(
@@ -96,24 +102,24 @@ class StudioWordsTest {
                             "words-test",
                             "Words test",
                             0,
-                            StudioRecording(20.0, StudioTrack(1080, 1920), microphone = true),
+                            StudioRecording(duration, StudioTrack(1080, 1920), microphone = true),
                         ),
                         scope,
                     ) {}
                 }
                 words = remember { WordsModel(editor) }
-                Box(Modifier.requiredSize(360.dp, 440.dp).background(CapTheme.colors.tray)) {
+                Box(Modifier.requiredSize(360.dp, height).background(CapTheme.colors.tray)) {
                     WordsPanel(
                         words,
                         editor,
                         analysis,
-                        StudioSpeech.State.Idle,
+                        state,
                         status,
                         60_000_000,
                         Connection.FREE,
                         onShowWords = { asked++ },
                         onUseMobileData = {},
-                        onTryAgain = {},
+                        onTryAgain = { tried++ },
                         onDone = {},
                         onPage = { page = it },
                     )
@@ -165,6 +171,91 @@ class StudioWordsTest {
             assertEquals(emptyList<Int>(), gone())
             assertEquals(listOf(EditRange(0.0, 20.0)), editor.timeline.clips)
         }
+    }
+
+    /** A minute of short sentences, of which the first [until] seconds were read. */
+    private fun talk(until: Double): SpeechAnalysis {
+        duration = 60.0
+        val sentences = List(20) { EditRange(it * 3.0, it * 3.0 + 2.2) }
+        return SpeechAnalysis(
+            silences = sentences.map { EditRange(it.end, it.start + 3.0) },
+            speech = sentences,
+            transcript =
+                Transcript(
+                    "whisper.cpp",
+                    "base.en-q8_0",
+                    "en",
+                    sentences
+                        .flatMapIndexed { index, sentence ->
+                            List(6) {
+                                val start = sentence.start + it * 0.35
+                                word(
+                                    if (it == 5) "end$index." else "word$index$it",
+                                    start,
+                                    start + 0.3,
+                                )
+                            }
+                        }
+                        .filter { it.end <= until },
+                    aligned = true,
+                ),
+            heardUntil = until,
+        )
+    }
+
+    @Test
+    fun theWordBeingFixedStaysInSightWhileThePageGetsShorter() {
+        show(talk(60.0))
+        val foot = compose.runOnIdle { checkNotNull(page).list.layoutInfo.viewportSize.height }
+        val token = compose.runOnIdle {
+            words.page.tokens.indices.last {
+                checkNotNull(page).shows(it) && words.page.tokens[it].text.startsWith("word")
+            }
+        }
+        compose.runOnIdle { words.select(token..token) }
+        compose.onNodeWithTag("words-fix").performClick()
+        assertTrue(place(token).y > foot / 2)
+
+        while (height > 220.dp) {
+            compose.runOnIdle { height -= 20.dp }
+            compose.runOnIdle { assertTrue("$height", checkNotNull(page).shows(token)) }
+        }
+    }
+
+    @Test
+    fun wordsThatArriveDoNotMoveWhatIsOnTheScreen() {
+        show(talk(30.0))
+        compose.runOnIdle { runBlocking { checkNotNull(page).list.scrollToItem(3, 40) } }
+        val token = compose.runOnIdle {
+            words.page.tokens.indices.first { checkNotNull(page).shows(it) }
+        }
+        val before = place(token)
+        val said = compose.runOnIdle { words.page.tokens[token] }
+        compose.runOnIdle { words.select(token..token) }
+
+        compose.runOnIdle { analysis = talk(60.0) }
+        compose.waitUntil { words.page.tokens.any { it.text == "end19." } }
+
+        compose.runOnIdle {
+            assertEquals(said, words.page.tokens[token])
+            assertEquals(token..token, words.selection)
+        }
+        assertEquals(before.y, place(token).y, 1.5f)
+    }
+
+    @Test
+    fun nothingChangesUnderAFinger() {
+        show(talk(30.0))
+        val at = place(2)
+        val paper = compose.onNodeWithTag("studio-words-page")
+        paper.performTouchInput { down(at) }
+
+        compose.runOnIdle { analysis = talk(60.0) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue(words.page.tokens.none { it.text == "end19." }) }
+
+        paper.performTouchInput { up() }
+        compose.waitUntil { words.page.tokens.any { it.text == "end19." } }
     }
 
     @Test
@@ -256,6 +347,31 @@ class StudioWordsTest {
         }
         compose.waitUntil { words.page.hasWords }
         compose.onNodeWithTag("words-paragraph-0").assertIsDisplayed()
+    }
+
+    @Test
+    fun aDamagedModelIsDownloadedAgain() {
+        state = StudioSpeech.State.Failed(R.string.captions_model_damaged)
+        show(unread, SpeechModelStatus.Absent)
+
+        compose.onNode(hasText("Download again")).performClick()
+
+        compose.runOnIdle {
+            assertEquals(1, asked)
+            assertEquals(0, tried)
+        }
+    }
+
+    @Test
+    fun aSearchWithNoMatchSaysSoAndIsClearedInOneTap() {
+        show(read)
+        compose.onNodeWithContentDescription("Search the words").performClick()
+        compose.onNodeWithTag("words-search").performTextReplacement("zebra")
+        compose.onNode(hasText("Not found")).assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Clear the search").performClick()
+
+        compose.runOnIdle { assertEquals("", words.query) }
     }
 
     @Test

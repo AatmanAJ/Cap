@@ -53,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -239,7 +240,7 @@ internal fun WordsPanel(
                         editor,
                         PaddingValues(
                             top = 8.dp,
-                            bottom = with(density) { room.height.toDp() } + 28.dp,
+                            bottom = with(density) { room.most.toDp() } + 28.dp,
                         ),
                         { if (room.isSettled) covered else room.height },
                         Modifier.fillMaxWidth().weight(1f),
@@ -458,11 +459,19 @@ private class FootRoom {
 
     private var latest = 0
 
+    /**
+     * The most the page has had to make room for. It keeps that much to scroll, so a foot that
+     * leaves never pulls the last lines down.
+     */
+    var most by mutableIntStateOf(0)
+        private set
+
     val height: Int
         get() = if (target == Foot.None::class) 0 else heights[target] ?: latest
 
     fun measured(foot: Foot, height: Int) {
         heights[foot::class] = height
+        if (foot !is Foot.Show) most = maxOf(most, height)
         latest = height
     }
 }
@@ -556,14 +565,26 @@ private fun WordsHeader(
             color = Color.White,
             style = CapType.control,
         )
-        Text(
+        AnimatedContent(
             status.orEmpty(),
-            Modifier.weight(1f).padding(horizontal = 12.dp).testTag("words-status"),
-            color = CapTheme.colors.onCanvasSecondary,
-            style = CapType.bodyText.monospacedDigit(),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+            Modifier.weight(1f).padding(horizontal = 12.dp),
+            transitionSpec = {
+                fadeIn(tween(FOOT_IN, FOOT_IN_AFTER)) togetherWith
+                    fadeOut(tween(FOOT_OUT)) using
+                    null
+            },
+            contentAlignment = Alignment.CenterStart,
+            contentKey = { it.filterNot(Char::isDigit) },
+            label = "words status",
+        ) {
+            Text(
+                it,
+                color = CapTheme.colors.onCanvasSecondary,
+                style = CapType.bodyText.monospacedDigit(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (words.page.hasWords) {
             EditorIcon(
                 CapIcons.Search,
@@ -666,7 +687,12 @@ private fun WordsFoot(
             Modifier.fillMaxWidth()
                 .onSizeChanged { room.measured(shown, it.height) }
                 .pointerInput(Unit) {}
-                .padding(start = SIDE, end = SIDE, top = 4.dp, bottom = 12.dp)
+                .padding(
+                    start = SIDE,
+                    end = SIDE,
+                    top = if (shown is Foot.Fix) 12.dp else 4.dp,
+                    bottom = 12.dp,
+                )
         ) {
             when (shown) {
                 is Foot.Fix -> FixBar(shown, words)
