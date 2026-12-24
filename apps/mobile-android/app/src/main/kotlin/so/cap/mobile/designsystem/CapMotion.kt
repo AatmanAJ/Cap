@@ -25,6 +25,13 @@ object CapMotion {
     fun <T> smooth(visibilityThreshold: T? = null): SpringSpec<T> =
         spring(dampingRatio = 0.95f, stiffness = 420f, visibilityThreshold)
 
+    /**
+     * For what crosses the screen, a page or a sheet. It is still after 300 ms and has no rebound:
+     * a whole page that comes back by a pixel looks undecided.
+     */
+    fun <T> across(visibilityThreshold: T? = null): SpringSpec<T> =
+        spring(dampingRatio = 1f, stiffness = 900f, visibilityThreshold)
+
     fun <T> gentle(visibilityThreshold: T? = null): SpringSpec<T> =
         spring(dampingRatio = 1f, stiffness = 240f, visibilityThreshold)
 
@@ -36,7 +43,7 @@ object CapMotion {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 internal object CapMotionScheme : MotionScheme {
-    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = CapMotion.smooth()
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = CapMotion.across()
 
     override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = CapMotion.snappy()
 

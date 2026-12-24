@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -50,15 +49,15 @@ import androidx.navigationevent.NavigationEvent
 
 object CapNavMotion {
     val push: AnimatedContentTransitionScope<*>.() -> ContentTransform = {
-        slideInHorizontally(turn(IntOffset(1, 1))) { it } togetherWith
-            slideOutHorizontally(turn(IntOffset(1, 1))) { -it / PARALLAX } +
-                fadeOut(turn(), targetAlpha = COVERED_ALPHA)
+        slideInHorizontally(page()) { it } togetherWith
+            slideOutHorizontally(page()) { -it / PARALLAX } +
+                fadeOut(CapMotion.across(), targetAlpha = COVERED_ALPHA)
     }
 
     val pop: AnimatedContentTransitionScope<*>.() -> ContentTransform = {
-        slideInHorizontally(turn(IntOffset(1, 1))) { -it / PARALLAX } +
-            fadeIn(turn(), initialAlpha = COVERED_ALPHA) togetherWith
-            slideOutHorizontally(turn(IntOffset(1, 1))) { it }
+        slideInHorizontally(page()) { -it / PARALLAX } +
+            fadeIn(CapMotion.across(), initialAlpha = COVERED_ALPHA) togetherWith
+            slideOutHorizontally(page()) { it }
     }
 
     // The gesture seeks through these, so they are linear: the page stays under the finger.
@@ -77,12 +76,12 @@ object CapNavMotion {
     val rise: Map<String, Any> =
         NavDisplay.transitionSpec {
             slideInVertically(page()) { it } togetherWith
-                scaleOut(CapMotion.smooth(), targetScale = COVERED_SCALE) +
-                    fadeOut(CapMotion.smooth(), targetAlpha = COVERED_ALPHA)
+                scaleOut(CapMotion.across(), targetScale = COVERED_SCALE) +
+                    fadeOut(CapMotion.across(), targetAlpha = COVERED_ALPHA)
         } +
             NavDisplay.popTransitionSpec {
-                scaleIn(CapMotion.smooth(), initialScale = COVERED_SCALE) +
-                    fadeIn(CapMotion.smooth(), initialAlpha = COVERED_ALPHA) togetherWith
+                scaleIn(CapMotion.across(), initialScale = COVERED_SCALE) +
+                    fadeIn(CapMotion.across(), initialAlpha = COVERED_ALPHA) togetherWith
                     slideOutVertically(page()) { it }
             } +
             NavDisplay.predictivePopTransitionSpec {
@@ -114,11 +113,7 @@ object CapNavMotion {
     private fun appear() =
         fadeIn(tween(FOLLOW_MILLIS - AWAY_MILLIS, AWAY_MILLIS, easing = LinearEasing))
 
-    // Still at 300 ms, and without a rebound: a page that comes back by a pixel looks undecided.
-    private fun <T> turn(threshold: T? = null): FiniteAnimationSpec<T> =
-        spring(dampingRatio = 1f, stiffness = 900f, threshold)
-
-    private fun page() = CapMotion.smooth(IntOffset(1, 1))
+    private fun page() = CapMotion.across(IntOffset(1, 1))
 
     private fun <T> followFinger(): FiniteAnimationSpec<T> =
         tween(FOLLOW_MILLIS, easing = LinearEasing)
