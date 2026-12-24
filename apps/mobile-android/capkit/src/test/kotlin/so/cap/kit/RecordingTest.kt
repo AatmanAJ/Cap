@@ -825,6 +825,23 @@ class RecordingUploadTest {
     }
 
     @Test
+    fun aDeletedCapTakesItsRecordingOffThePhone() = runTest {
+        world().use { world ->
+            val deleted = recording(false).copy(capId = "cap_rec", segments = listOf(video(0)))
+            val other = recording(false).copy(capId = "cap_other", segments = listOf(video(0)))
+            world.save(deleted, video(0))
+            world.save(other, video(0))
+            val uploads = world.uploads(backgroundScope)
+
+            uploads.forget("cap_rec")
+
+            assertFalse(File(world.root, deleted.id).exists())
+            assertEquals(listOf(other.id), uploads.jobs.map { it.id })
+            assertEquals(listOf(other.id), world.uploads(backgroundScope).jobs.map { it.id })
+        }
+    }
+
+    @Test
     fun anotherAccountsRecordingIsDiscarded() = runTest {
         world().use { world ->
             val uploads = world.uploads(backgroundScope)
@@ -1623,13 +1640,17 @@ class RecordingUploadTest {
             try {
                 val uploads = world.uploads(threads)
                 val recording = recording(hasAudio = true)
+                val completed =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        uploads.events.first { it is RecordingUploadEvent.Completed }
+                    }
                 uploads.begin(recording)
                 for (index in 0..40) {
                     write(uploads, recording.id, video(index))
                     write(uploads, recording.id, audio(index))
                 }
                 uploads.finish(recording.id, durationSeconds = 80.0)
-                uploads.events.first { it is RecordingUploadEvent.Completed }
+                completed.await()
                 val completion: RecordingCompletion =
                     CapJson.json.decodeFromJsonElement(world.completed.single())
                 assertEquals((1..40).toList(), completion.videoSegments.map { it.index })

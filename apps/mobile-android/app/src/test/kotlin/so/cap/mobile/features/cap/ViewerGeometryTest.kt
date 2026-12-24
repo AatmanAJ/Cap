@@ -1,5 +1,6 @@
 package so.cap.mobile.features.cap
 
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,6 +28,7 @@ class ViewerGeometryTest {
             stripPictureHeight = 46f,
             room = 208f,
             smallestStage = 132f,
+            smallestVideo = 112f,
             feedWidth = feedWidth,
         )
 
@@ -92,5 +94,52 @@ class ViewerGeometryTest {
         assertEquals(840f, page.openPicture().width, 0.01f)
         assertTrue(page.stageTop > 92f)
         assertTrue(page.stageTop + page.stageHeight + page.timeline <= 776f)
+    }
+
+    @Test
+    fun theVideoGivesOnlyTheHeightTheConversationIsMissing() {
+        val page = page()
+
+        assertEquals(Yielding.Video(0f), page.yieldTo(-300f))
+        assertEquals(Yielding.Video(40f), page.yieldTo(40f))
+        assertEquals(Yielding.Video(225f - 112f), page.yieldTo(900f))
+        assertEquals(Yielding.Strip, page.yieldTo(null))
+    }
+
+    @Test
+    fun aVideoThatGaveHeightKeepsItsTimelineAndItsPlace() {
+        val whole = page()
+        val given = whole.copy(given = 60f)
+
+        assertEquals(whole.openHeight - 60f, given.openHeight, 0.01f)
+        assertEquals(whole.stageTop, given.stageTop, 0.01f)
+        assertEquals(165f, given.openPicture().height, 0.01f)
+        assertEquals(200f, given.openPicture().center.x, 0.01f)
+        assertEquals(whole.canGive, given.canGive, 0.01f)
+    }
+
+    @Test
+    fun aVideoThatFillsTheScreenStepsBetweenItsControls() {
+        val screen = Rect(0f, 0f, 400f, 860f)
+        val room = Rect(0f, 90f, 400f, 760f)
+        val tall = 400f / 860f
+
+        assertEquals(screen, ViewerGeometry.besideControls(tall, screen, room, 0f))
+        val beside = ViewerGeometry.besideControls(tall, screen, room, 1f)
+        assertEquals(90f, beside.top, 0.01f)
+        assertEquals(760f, beside.bottom, 0.01f)
+        assertEquals(200f, beside.center.x, 0.01f)
+        assertEquals(tall, beside.width / beside.height, 0.001f)
+    }
+
+    @Test
+    fun aVideoWithBarsOfItsOwnStaysWhereItIs() {
+        val screen = Rect(0f, 0f, 400f, 860f)
+        val room = Rect(0f, 90f, 400f, 760f)
+
+        assertEquals(
+            ViewerGeometry.besideControls(16f / 9f, screen, room, 0f),
+            ViewerGeometry.besideControls(16f / 9f, screen, room, 1f),
+        )
     }
 }

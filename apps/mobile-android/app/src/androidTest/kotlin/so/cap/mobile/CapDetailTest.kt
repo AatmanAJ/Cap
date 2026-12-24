@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -411,37 +412,52 @@ class CapDetailTest {
         compose.onNode(hasText("This video can't play right now.")).assertDoesNotExist()
     }
 
+    /** Miami as this phone made it, a tall video of three seconds that hasn't been sent yet. */
+    private fun sendingMiami(): PendingUpload {
+        val video = solidVideo(app, "own.mp4", 360, 640, listOf(Color.RED to 3_000L))
+        return PendingUpload(
+            userId = "user_richie",
+            organizationId = null,
+            folderId = null,
+            title = "Uploading from Photos",
+            isImage = false,
+            pickedFrom = "content://media/picked/1",
+            file =
+                StagedFile(
+                    video.path,
+                    "Video.mp4",
+                    "video/mp4",
+                    video.length(),
+                    width = 360,
+                    height = 640,
+                ),
+            cap =
+                UploadCreated(
+                    "cap_miami",
+                    "https://cap.so/s/cap_miami",
+                    "user_richie/cap_miami/raw-upload.mp4",
+                    UploadTarget.Put("https://cap.so/none", emptyMap()),
+                ),
+        )
+    }
+
+    private fun openInTheSameApp(link: String) =
+        app.startActivity(
+            Intent(Intent.ACTION_VIEW, link.toUri())
+                .setClass(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+
     @Test
     fun aCapStillUploadingPlaysFromThisPhoneUntilTheServerHasIt() {
         open("cap://s/cap_stress")
         player(Route.Cap("cap_stress"))
-        val video = solidVideo(app, "own.mp4", 360, 640, listOf(Color.RED to 3_000L))
         val uploads = app.services.pendingUploads
-        val pending =
-            PendingUpload(
-                userId = "user_richie",
-                organizationId = null,
-                folderId = null,
-                title = "Uploading from Photos",
-                isImage = false,
-                pickedFrom = "content://media/picked/1",
-                file = StagedFile(video.path, "Video.mp4", "video/mp4", video.length()),
-                cap =
-                    UploadCreated(
-                        "cap_miami",
-                        "https://cap.so/s/cap_miami",
-                        "user_richie/cap_miami/raw-upload.mp4",
-                        UploadTarget.Put("https://cap.so/none", emptyMap()),
-                    ),
-            )
+        val pending = sendingMiami()
         uploads.add(pending)
         val route = Route.Cap("cap_miami")
         try {
-            app.startActivity(
-                Intent(Intent.ACTION_VIEW, "cap://s/cap_miami".toUri())
-                    .setClass(app, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            openInTheSameApp("cap://s/cap_miami")
             val own = player(route)
             val model = model(route)
 
@@ -458,6 +474,37 @@ class CapDetailTest {
             assertFalse(model.playsOwnFilm)
             assertFalse(model.playbackFailed)
             assertTrue("GET /api/mobile/caps/cap_miami/playback" in relay.requests)
+        } finally {
+            uploads.removeAll()
+        }
+    }
+
+    @Test
+    fun aCapThatWaitsToBeSentOpensInItsShapeAndCanBeDeleted() {
+        open("cap://s/cap_stress")
+        player(Route.Cap("cap_stress"))
+        val uploads = app.services.pendingUploads
+        uploads.add(sendingMiami())
+        try {
+            openInTheSameApp("cap://s/cap_miami")
+            val own = player(Route.Cap("cap_miami"))
+            await { own.hasFrame }
+            val session = checkNotNull(sessions.session)
+            assertEquals(
+                360f / 640f,
+                checkNotNull(app.services.uploadCenter.outgoing.of("cap_miami")?.aspect),
+                0.001f,
+            )
+
+            compose.onNode(hasContentDescription("More options")).performClick()
+            compose.onNode(hasText("Delete") and hasClickAction()).performClick()
+            compose.onNode(hasText("Upload stopped")).assertIsDisplayed()
+            assertTrue(session.isDeleted("cap_miami"))
+
+            compose.onNode(hasText("Undo") and hasClickAction()).performClick()
+            compose.waitForIdle()
+            assertFalse(session.isDeleted("cap_miami"))
+            assertNotNull(uploads.ofCap("cap_miami"))
         } finally {
             uploads.removeAll()
         }
