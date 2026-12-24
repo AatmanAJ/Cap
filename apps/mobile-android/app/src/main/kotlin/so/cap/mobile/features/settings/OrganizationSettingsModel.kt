@@ -19,6 +19,7 @@ class OrganizationSettingsModel(private val session: SessionModel) {
     var settings: OrganizationSettings? by mutableStateOf(null)
         private set
 
+    /** Why the last load failed, also while [settings] still shows an earlier one. */
     var loadError: CapApiError? by mutableStateOf(null)
         private set
 
@@ -129,11 +130,11 @@ class OrganizationSettingsModel(private val session: SessionModel) {
             loadError = null
             session.keep(OrganizationSettings.serializer(), loaded, key(organization))
         } catch (failure: CapApiException) {
-            if (settings == null) loadError = failure.error
+            if (organization == session.organizationId) loadError = failure.error
         }
     }
 
-    fun save(done: String, undo: String? = null): Job? {
+    fun save(done: String?, undo: String? = null): Job? {
         val current = settings ?: return null
         if (!canSave) return null
         val organization = current.id
@@ -155,10 +156,12 @@ class OrganizationSettingsModel(private val session: SessionModel) {
                     apply(answer, keepEdits = true)
                     session.keep(OrganizationSettings.serializer(), answer, key(organization))
                     session.reloadBootstrap().join()
-                    session.toasts.show(
-                        done,
-                        action = undo?.let { Toast.Action(it) { restore(current, done) } },
-                    )
+                    done?.let { message ->
+                        session.toasts.show(
+                            message,
+                            action = undo?.let { Toast.Action(it) { restore(current) } },
+                        )
+                    }
                 } catch (failure: CapApiException) {
                     if (save == saves) {
                         saved?.let {
@@ -174,11 +177,11 @@ class OrganizationSettingsModel(private val session: SessionModel) {
         }
     }
 
-    private fun restore(earlier: OrganizationSettings, done: String) {
+    private fun restore(earlier: OrganizationSettings) {
         if (settings?.id != earlier.id) return
         name.show(earlier.name)
         domain.show(earlier.allowedEmailDomain.orEmpty())
-        save(done)
+        save(done = null)
     }
 
     fun changeIcon(

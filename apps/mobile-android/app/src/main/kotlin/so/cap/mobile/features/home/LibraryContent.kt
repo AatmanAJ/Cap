@@ -2,6 +2,8 @@ package so.cap.mobile.features.home
 
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +59,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -79,10 +82,14 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.ZoneId
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import so.cap.kit.CapApiError
 import so.cap.kit.CapId
 import so.cap.kit.CapSummary
 import so.cap.kit.Folder
@@ -95,8 +102,12 @@ import so.cap.mobile.app.LibraryLayout
 import so.cap.mobile.app.LibraryModel
 import so.cap.mobile.app.LibraryScope
 import so.cap.mobile.app.SessionModel
+import so.cap.mobile.app.Toast
 import so.cap.mobile.app.UploadCenter
+import so.cap.mobile.app.UploadJob
 import so.cap.mobile.app.UploadPhase
+import so.cap.mobile.designsystem.CapIcons
+import so.cap.mobile.designsystem.CapMotion
 import so.cap.mobile.designsystem.CapSpinner
 import so.cap.mobile.designsystem.CapTheme
 import so.cap.mobile.designsystem.CapType
@@ -106,6 +117,8 @@ import so.cap.mobile.designsystem.rememberCapHaptics
 import so.cap.mobile.designsystem.thumbnailBucket
 import so.cap.mobile.designsystem.toastsStandHere
 import so.cap.mobile.features.cap.RenameSheet
+
+private val BACK_ONLINE = listOf(Duration.ZERO, 2.seconds, 8.seconds)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,6 +215,7 @@ internal fun LibraryContent(
     val browseMorph = remember { LibraryMorph(browseState).apply { layout = preferences.layout } }
     val searchMorph = remember { LibraryMorph(searchState).apply { layout = LibraryLayout.LIST } }
     val morph = if (searching) searchMorph else browseMorph
+    val screen = rememberGraphicsLayer()
     // Before the new matches are laid out: the list would otherwise hold on to the Cap at its top.
     val results = remember { SearchResults(query) }
     SideEffect {
@@ -230,8 +244,15 @@ internal fun LibraryContent(
     }
 
     val userId = session.credentials.userId
+    val stopped = stringResource(R.string.library_upload_stopped)
+    val undoLabel = stringResource(R.string.library_undo)
     val delete: (List<CapSummary>) -> Unit = { caps ->
-        if (deleteCaps(context, session, caps)) {
+        val ids = caps.mapTo(mutableSetOf()) { it.id }
+        val sending = uploads.jobs.filter { it.isActive && it.capId in ids }
+        val message = stopped.takeIf { caps.size == 1 && sending.isNotEmpty() }
+        val undo = { sending.forEach { uploads.resume(it.id) } }
+        if (deleteCaps(context, session, caps, message, undo)) {
+            sending.forEach(uploads::stop)
             opened
                 ?.selected
                 ?.takeIf { id -> caps.any { it.id == id && it.isOwned(userId) } }
@@ -248,8 +269,13 @@ internal fun LibraryContent(
             CapAction.Rename -> renaming = cap
             CapAction.MakePrivate -> session.setPublic(cap, isPublic = false)
             CapAction.MakePublic -> session.setPublic(cap, isPublic = true)
-            CapAction.Delete -> delete(listOf(cap))
+            CapAction.Delete,
+            CapAction.StopUpload -> delete(listOf(cap))
         }
+    }
+    val stop: (UploadJob) -> Unit = { job ->
+        val undo = Toast.Action(undoLabel) { uploads.resume(job.id) }.takeIf { uploads.stop(job) }
+        session.toasts.show(stopped, CapIcons.Upload, Toast.Style.Info, undo)
     }
     val keyboard = LocalSoftwareKeyboardController.current
     val open: (CapSummary) -> Unit = { cap ->
@@ -287,7 +313,7 @@ internal fun LibraryContent(
     val changeLayout: (LibraryLayout) -> Unit = { next ->
         if (next != browseMorph.layout) {
             preferences.show(next)
-            scope.launch { browseMorph.fly { browseMorph.layout = next } }
+            scope.launch { browseMorph.fly(screen) { browseMorph.layout = next } }
         }
     }
 
@@ -374,28 +400,44 @@ internal fun LibraryContent(
         }
         LoadsAhead(library, grid, enabled = !searching)
 
-        val job = uploads.visibleJob
         val jobs = uploads.jobs
         val ownFrames = remember { mutableStateMapOf<String, ImageBitmap>() }
         val outgoing = uploads.outgoing
+        LaunchedEffect(library, outgoing.isOffline) {
+            if (outgoing.isOffline) return@LaunchedEffect
+            // The first request on a network that has just come back is often lost.
+            for (wait in BACK_ONLINE) {
+                if (library.refreshError != CapApiError.Offline) break
+                delay(wait)
+                library.refresh().join()
+            }
+        }
         val unsent = outgoing.items.filter { it.userId == userId }
-        val sent = jobs.mapNotNull { it.capId } + unsent.map { it.capId ?: it.id }
-        LaunchedEffect(sent) {
+        val sent = jobs.map { it.capId ?: it.id } + unsent.map { it.capId ?: it.id }
+        // An import has a picture only once its file has been copied here.
+        LaunchedEffect(sent, jobs.count { it.keptBytes != null }) {
             sent
                 .filter { it !in ownFrames }
                 .forEach { id -> outgoing.picture(id)?.let { ownFrames[id] = it.asImageBitmap() } }
         }
         val shownIds = remember(entries) { entries.mapTo(mutableSetOf()) { it.cap.id } }
-        val waiting = job?.takeIf {
+        val isPersonal = library.key.scope == LibraryScope.Personal
+        val leavingHere = jobs.filter {
+            val isHere =
+                it.folderId == library.key.folderId ||
+                    (library.key.folderId == null && it.phase is UploadPhase.Failed)
             !searching &&
+                isPersonal &&
+                isHere &&
                 it.phase !is UploadPhase.Done &&
                 (it.capId == null || it.capId !in shownIds)
         }
 
-        val nameless = unsent.filter {
-            it.capId == null &&
+        // The server may have made its Cap already, without this list having heard of it.
+        val unlisted = unsent.filter {
+            (it.capId == null || it.capId !in shownIds) &&
                 it.folderId == library.key.folderId &&
-                library.key.scope == LibraryScope.Personal &&
+                isPersonal &&
                 !searching
         }
         val waitingForNetwork = stringResource(R.string.library_waiting_for_network)
@@ -406,14 +448,11 @@ internal fun LibraryContent(
         val state: (LibraryEntry) -> CapItemState = { entry ->
             val cap = entry.cap
             val leaving = outgoing.of(cap.id)
+            val job = jobs.firstOrNull { it.capId == cap.id && it.isActive }
             CapItemState(
                 owned = cap.isOwned(userId),
-                progress =
-                    CapProgress.of(
-                        cap,
-                        jobs.firstOrNull { it.capId == cap.id && it.isActive },
-                        leaving,
-                    ),
+                progress = CapProgress.of(cap, job, leaving),
+                isUploading = job != null,
                 isChoosing = selection.isActive,
                 isChosen = cap.id in selection.ids,
                 isOpen = opened?.selected == cap.id,
@@ -488,7 +527,8 @@ internal fun LibraryContent(
                         Modifier.fillMaxSize()
                             .testTag("library")
                             .onGloballyPositioned { touch.origin = it.positionInRoot() }
-                            .pointerInput(touch) { detectLibraryTouch(touch) },
+                            .pointerInput(touch) { detectLibraryTouch(touch) }
+                            .drawsMorph(morph, screen),
                     state = grid,
                     contentPadding =
                         PaddingValues(
@@ -571,6 +611,8 @@ internal fun LibraryContent(
                                 contents = {
                                     session.library(library.key.copy(folderId = it.id))
                                 },
+                                known = { session.foldered.known(session.credentials.userId, it) },
+                                isOffline = outgoing.isOffline,
                                 onOpen = openFolder,
                                 onManage = manageFolder?.let { manage -> { manage(it.id) } },
                                 phone = phone,
@@ -602,34 +644,40 @@ internal fun LibraryContent(
                             RefreshNotice(library, if (isRefreshing) null else refresh)
                         }
                     }
-                    if (waiting != null) {
-                        wide("upload:${waiting.id}") {
-                            val picture = waiting.picture
-                            val early = remember(picture) { picture?.asImageBitmap() }
+                    leavingHere.asReversed().forEach { job ->
+                        wide("upload:${job.id}") {
                             UploadTile(
-                                waiting,
-                                ownFrame = waiting.capId?.let(ownFrames::get) ?: early,
+                                job,
+                                ownFrame = ownFrames[job.capId ?: job.id],
                                 isOffline = outgoing.isOffline,
+                                onRetry = { uploads.retry(job.id) },
+                                onStop = { stop(job) },
                                 onChooseFile =
                                     if (showsAdd) ({ onAdd(AddAction.UploadFiles) }) else null,
-                                onDismiss = { uploads.dismiss(waiting) },
+                                onGiveUp = { uploads.giveUp(job) },
                                 modifier =
                                     Modifier.animateItem().padding(top = 8.dp, bottom = 12.dp),
                             )
                         }
                     }
-                    nameless.asReversed().forEach { cap ->
+                    unlisted.asReversed().forEach { cap ->
                         wide("unsent:${cap.id}") {
                             UnsentTile(
                                 cap,
-                                ownFrames[cap.id],
-                                onOpen = { onOpenUnsent(cap.id) },
+                                ownFrames[cap.capId ?: cap.id],
+                                onOpen = {
+                                    val made = cap.capId?.let(CapId::parse)
+                                    if (made != null) onOpenCap(made) else onOpenUnsent(cap.id)
+                                },
                                 Modifier.animateItem().padding(top = 8.dp, bottom = 12.dp),
                             )
                         }
                     }
                     if (
-                        library.isEmpty && !library.hasMore && waiting == null && nameless.isEmpty()
+                        library.isEmpty &&
+                            !library.hasMore &&
+                            leavingHere.isEmpty() &&
+                            unlisted.isEmpty()
                     ) {
                         wide("empty") {
                             LibraryEmptyState(
@@ -699,19 +747,10 @@ internal fun LibraryContent(
             }
         }
 
-        val canvas = CapTheme.colors.canvas
         Box(
             Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .drawBehind {
-                    drawRect(
-                        Brush.verticalGradient(
-                            0f to canvas.copy(alpha = 0f),
-                            0.4f to canvas.copy(alpha = 0.86f),
-                            0.7f to canvas,
-                        )
-                    )
-                }
+                .dockGround(isSolid = searching, isNarrow = maxWidth > DOCK_WIDTH + 96.dp)
                 .windowInsetsPadding(
                     dockEdge.union(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 )
@@ -750,6 +789,7 @@ internal fun LibraryContent(
         CapPeek(
             peek = peek,
             owned = { it.isOwned(userId) },
+            isUploading = { cap -> jobs.any { it.capId == cap.id && it.isActive } },
             pixels = { if (it.isWide) pixels.wide else pixels.tile },
             onOpen = {
                 if (opened != null) peek.close()
@@ -783,6 +823,32 @@ internal fun LibraryContent(
     }
 }
 
+// The list ends softly behind the dock. While a keyboard is open the ground under the field is
+// solid, so no strip of the list shows between the two. A dock with room beside it lets the list
+// run on past its sides.
+@Composable
+private fun Modifier.dockGround(isSolid: Boolean, isNarrow: Boolean): Modifier {
+    val canvas = CapTheme.colors.canvas
+    val solidAt by animateDpAsState(if (isSolid) 40.dp else 78.dp, CapMotion.snappy())
+    val ground by
+        animateFloatAsState(
+            if (isNarrow && !isSolid) 0f else 1f,
+            CapMotion.fade(),
+            label = "ground",
+        )
+    return drawBehind {
+        drawRect(
+            Brush.verticalGradient(
+                0f to canvas.copy(alpha = 0f),
+                0.56f to canvas.copy(alpha = 0.86f),
+                1f to canvas,
+                endY = solidAt.toPx(),
+            ),
+            alpha = ground,
+        )
+    }
+}
+
 private class SearchResults(var query: String?)
 
 private class PicturePixels(val tile: Int, val wide: Int)
@@ -790,6 +856,8 @@ private class PicturePixels(val tile: Int, val wide: Int)
 internal val GAP = 12.dp
 
 internal fun pictureColumns(width: Dp): Int {
+    // Two beside each other in less leaves no room for their names.
+    if (width < 300.dp) return 1
     val least = if (width >= 800.dp) 220.dp else 176.dp
     return ((width + GAP) / (least + GAP)).toInt().coerceAtLeast(2)
 }
