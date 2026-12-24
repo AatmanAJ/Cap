@@ -10,7 +10,12 @@
     <color name="widget_action">#FFFFFF</color>
     <color name="widget_primary">#326CE2</color>
     <color name="widget_stop">#FF345C</color>
-    <color name="widget_ripple">#1F2356BD</color>
+    <color name="widget_second">#DCE8FD</color>
+    <color name="widget_touched">#326CE2</color>
+    <color name="widget_primary_pressed">#2A5FCC</color>
+    <color name="widget_action_pressed">#E9F1FF</color>
+    <color name="widget_second_pressed">#CADCFB</color>
+    <color name="widget_text_pressed">#20252E</color>
     <color name="widget_on_primary">#FFFFFF</color>
     <color name="widget_on_primary_secondary">#E6FFFFFF</color>
 </resources>

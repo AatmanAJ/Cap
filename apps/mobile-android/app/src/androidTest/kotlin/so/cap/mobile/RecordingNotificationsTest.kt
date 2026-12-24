@@ -116,7 +116,7 @@ class RecordingNotificationsTest {
 
         val paused = notifications.recording(0, withCamera = false, stopping = false, paused = true)
         assertEquals(
-            "Paused. Nothing is being recorded.",
+            "Nothing is being recorded.",
             paused.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString(),
         )
         assertEquals(listOf("Resume", "Stop"), paused.actions?.map { it.title.toString() })
@@ -130,7 +130,7 @@ class RecordingNotificationsTest {
                 pausedAtMillis = 84_000,
             )
         assertEquals(
-            "Paused at 01:24. Nothing is being recorded.",
+            "01:24 so far. Nothing is being recorded.",
             timed.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString(),
         )
     }

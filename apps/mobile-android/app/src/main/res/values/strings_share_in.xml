@@ -6,6 +6,8 @@
     <string name="share_in_folder">Folder</string>
     <string name="share_in_choose_folder">Choose a folder</string>
     <string name="share_in_upload">Upload and copy link</string>
+    <string name="share_in_sending">Uploading</string>
+    <string name="share_in_sending_many">Uploading %1$d</string>
     <string name="share_in_done">Uploading. Your link is copied.</string>
     <string name="share_in_waiting">Saved. It uploads when you’re back online.</string>
     <plurals name="share_in_done_many">
@@ -27,6 +29,7 @@
     <string name="share_in_photo">Photo</string>
     <string name="share_in_more">+%d</string>
     <string name="shortcut_latest">Latest Cap</string>
+    <string name="shortcut_latest_named">Latest: %1$s</string>
     <string name="shortcut_instant">Instant recording</string>
     <string name="shortcut_studio">Studio recording</string>
 </resources>

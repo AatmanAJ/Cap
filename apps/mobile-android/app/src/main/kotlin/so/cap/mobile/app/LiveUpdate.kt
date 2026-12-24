@@ -1,5 +1,6 @@
 package so.cap.mobile.app
 
+import androidx.annotation.StringRes
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -12,12 +13,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import so.cap.kit.CapId
 import so.cap.kit.RecordingCut
+import so.cap.mobile.R
 
-enum class LiveKind {
-    Video,
-    Image,
-    Loom,
-    Recording,
+enum class LiveKind(@StringRes internal val label: Int) {
+    Video(R.string.notice_kind_video),
+    Image(R.string.notice_kind_image),
+    Loom(R.string.notice_kind_loom),
+    Recording(R.string.notice_kind_recording),
 }
 
 enum class LivePhase {
@@ -46,6 +48,9 @@ class LiveState(
 
     val isActive: Boolean
         get() = phase != LivePhase.Done && phase != LivePhase.Failed
+
+    fun waiting() =
+        LiveState(LivePhase.Waiting, fraction, message, capId, shareUrl, linkCopied, artKey)
 }
 
 object LiveCopy {
@@ -71,9 +76,10 @@ object LiveCopy {
 fun capLink(id: CapId): String = "cap://s/${id.rawValue}"
 
 object RecordingCopy {
-    fun title(withCamera: Boolean, stopping: Boolean): String =
+    fun title(withCamera: Boolean, stopping: Boolean, paused: Boolean = false): String =
         when {
             stopping -> "Saving your recording"
+            paused -> "Recording paused"
             withCamera -> "Recording screen and camera"
             else -> "Recording your screen"
         }
@@ -87,8 +93,8 @@ object RecordingCopy {
     ): String? =
         when {
             stopping -> null
-            paused && clock != null -> "Paused at $clock. Nothing is being recorded."
-            paused -> "Paused. Nothing is being recorded."
+            paused && clock != null -> "$clock so far. Nothing is being recorded."
+            paused -> "Nothing is being recorded."
             studio -> "Ready to edit when you stop"
             refused -> "Cap couldn't take the upload. It's kept on this phone."
             else -> "Your link is ready when you stop"

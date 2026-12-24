@@ -2,7 +2,6 @@ package so.cap.mobile.services
 
 import android.Manifest
 import android.app.Activity
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -155,6 +154,7 @@ class StudioRecordingService : Service() {
     private var preparing: Job? = null
     private var status: LiveRecording? = null
     private var writerFailure: SegmentWriterException.Reason? = null
+    private var noticeId = 0
 
     private val projectionStopped =
         object : MediaProjection.Callback() {
@@ -235,6 +235,7 @@ class StudioRecordingService : Service() {
         val status = LiveRecordings.begin(RecordingKind.STUDIO)
         this.status = status
         writerFailure = null
+        noticeId = services.notifications.freeStudioId()
         val seconds = intent.getIntExtra(EXTRA_COUNTDOWN, 0).seconds
         val recordingAt = System.currentTimeMillis() + seconds.inWholeMilliseconds
         val microphone =
@@ -252,7 +253,7 @@ class StudioRecordingService : Service() {
             services.notifications.recordingCountdown(recordingAt, stopFromNotification(this), seen)
         }
         startForeground(
-            NOTIFICATION_ID,
+            noticeId,
             if (seconds > ZERO) {
                 counting(countdownSeen)
             } else {
@@ -278,7 +279,7 @@ class StudioRecordingService : Service() {
                         .also { prepared = it }
                 if (countdown.counts && !countdownSeen) {
                     delay(countdown.untilNoticeGoes())
-                    services.notifications.post(NOTIFICATION_ID, counting(true))
+                    services.notifications.post(noticeId, counting(true))
                 }
                 delay(countdown.untilMicrophone())
                 opened.audio =
@@ -451,7 +452,7 @@ class StudioRecordingService : Service() {
         live = id
         saveProgress()
         services.notifications.post(
-            NOTIFICATION_ID,
+            noticeId,
             recordingNotification(startedAt, withCamera = prepared.camera != null),
         )
         state.value = StudioRecordingState.Recording(startedAt)
@@ -556,7 +557,7 @@ class StudioRecordingService : Service() {
         saveProgress()
         state.value = StudioRecordingState.Recording(clock.startedAt, clock.pausedAt)
         services.notifications.post(
-            NOTIFICATION_ID,
+            noticeId,
             services.notifications.recording(
                 clock.startedAt,
                 current.camera != null,
@@ -656,7 +657,7 @@ class StudioRecordingService : Service() {
         current.feed.saving()
         unregisterReceiver(screenOff)
         services.notifications.post(
-            NOTIFICATION_ID,
+            noticeId,
             services.notifications.recording(
                 clock.startedAt,
                 current.camera != null,
@@ -775,19 +776,16 @@ class StudioRecordingService : Service() {
             else null
         val said =
             ending ?: if (lost) getString(R.string.studio_recording_kept, seconds.toInt()) else null
-        fun say(id: Int, loud: Boolean) =
-            services.notifications.post(
-                id,
-                services.notifications.studioSaved(project.id, project.title, picture, loud, said),
-            )
+        fun notice(loud: Boolean) =
+            services.notifications.studioSaved(project.id, project.title, picture, loud, said)
         val card =
             services.captureCards.recording(project.id, picture, seconds) {
-                if (said == null && services.notifications.isPosted(NOTIFICATION_ID)) {
-                    say(NOTIFICATION_ID, loud = true)
+                if (said == null && services.notifications.isPosted(noticeId)) {
+                    services.notifications.post(noticeId, notice(loud = true))
                 }
             }
-        if (said != null) say(CUT_SHORT_NOTIFICATION_ID, loud = false)
-        else if (away) say(NOTIFICATION_ID, loud = !card)
+        if (said != null) services.notifications.post(project.id, notice(loud = false))
+        else if (away) services.notifications.post(noticeId, notice(loud = !card))
         return said == null && away
     }
 
@@ -885,9 +883,7 @@ class StudioRecordingService : Service() {
         private const val EXTRA_COUNTDOWN = "countdown"
         private const val EXTRA_COUNTDOWN_SEEN = "countdown-seen"
         private const val EXTRA_ONE_APP = "one-app"
-        private const val NOTIFICATION_ID = 5
         private const val PROBLEM_NOTIFICATION_ID = 6
-        private const val CUT_SHORT_NOTIFICATION_ID = 11
         private const val MICROS = 1_000_000.0
 
         private val state = MutableStateFlow<StudioRecordingState>(StudioRecordingState.Idle)
@@ -987,7 +983,10 @@ class StudioRecordingService : Service() {
         }
 
         fun opened(context: Context, projectId: String) {
-            context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+            (context.applicationContext as CapApplication)
+                .services
+                .notifications
+                .cancelStudio(projectId)
             opened(projectId)
         }
 

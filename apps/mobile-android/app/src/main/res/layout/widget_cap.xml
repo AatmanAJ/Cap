@@ -4,7 +4,6 @@
     android:layout_width="match_parent"
     android:layout_height="0dp"
     android:layout_weight="1"
-    android:background="@drawable/widget_row_touch"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="0dp"
@@ -22,11 +21,14 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
         android:layout_weight="1"
+        android:duplicateParentState="true"
         android:orientation="vertical">
 
         <TextView
             android:id="@+id/widget_cap_title"
-            style="@style/Widget.Cap.Label" />
+            style="@style/Widget.Cap.Label"
+            android:duplicateParentState="true"
+            android:textColor="@color/widget_touch_text" />
 
         <TextView
             android:id="@+id/widget_cap_meta"
@@ -38,8 +40,8 @@
         android:id="@+id/widget_cap_copy"
         android:layout_width="48dp"
         android:layout_height="48dp"
-        android:background="@drawable/widget_row_touch"
         android:contentDescription="@string/notice_copy_link"
         android:padding="13dp"
-        android:src="@drawable/ic_widget_link" />
+        android:src="@drawable/ic_link"
+        android:tint="@color/widget_touch_glyph" />
 </LinearLayout>

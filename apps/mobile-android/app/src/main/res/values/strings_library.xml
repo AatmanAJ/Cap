@@ -109,4 +109,8 @@
     <string name="made_studio">Studio recording %1$s</string>
     <string name="made_camera">Camera recording %1$s</string>
     <string name="made_screenshot">Screenshot %1$s</string>
+    <string name="made_screen_short">Screen, %1$s</string>
+    <string name="made_studio_short">Studio, %1$s</string>
+    <string name="made_camera_short">Camera, %1$s</string>
+    <string name="made_screenshot_short">Screenshot, %1$s</string>
 </resources>

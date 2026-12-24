@@ -1,5 +1,6 @@
 package so.cap.mobile.services
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -101,6 +102,7 @@ class RecorderStartActivity : ComponentActivity() {
         val mode = mode()
         val defaults = services.settings.recordingDefaults()
         val overlay = Settings.canDrawOverlays(this)
+        // The widget counts down itself, so nothing has to drop down over it.
         val countdownSeen = overlay || intent.hasExtra(EXTRA_FROM_WIDGET)
         val microphone = defaults.microphoneOn && RuntimeAppPermission.Microphone.granted(this)
         val camera = defaults.cameraOn && RuntimeAppPermission.Camera.granted(this)
@@ -171,8 +173,26 @@ class RecorderStartActivity : ComponentActivity() {
     }
 
     companion object {
-        /** The widget counts down itself, so nothing has to drop down over it. */
-        const val EXTRA_FROM_WIDGET = "so.cap.mobile.from-widget"
+        private const val EXTRA_FROM_WIDGET = "so.cap.mobile.from-widget"
+
+        internal fun fromWidget(
+            context: Context,
+            mode: RecorderLaunchMode,
+            place: StartPlace,
+        ): Intent =
+            Intent(
+                    Intent.ACTION_VIEW,
+                    DeepLink.recorderUrl(mode, true).toUri(),
+                    context,
+                    RecorderStartActivity::class.java,
+                )
+                // Android takes intents that only differ in their extras for one and the same.
+                .setIdentifier(place.toString())
+                .putExtra(
+                    EXTRA_FROM_WIDGET,
+                    intArrayOf(place.layout.ordinal, place.index, place.count, place.heightDp),
+                )
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
         // Set in res/xml/shortcuts.xml.
         private const val EXTRA_FROM_LAUNCHER = "so.cap.mobile.from-launcher"

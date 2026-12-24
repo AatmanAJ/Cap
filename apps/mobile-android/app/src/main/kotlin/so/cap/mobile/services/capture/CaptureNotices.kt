@@ -19,7 +19,6 @@ import so.cap.mobile.CapApplication
 import so.cap.mobile.R
 import so.cap.mobile.app.Notifications
 import so.cap.mobile.app.ScreenshotProjects
-import so.cap.mobile.app.top
 import so.cap.mobile.designsystem.CapIcons
 import so.cap.mobile.features.screenshot.ScreenshotDoorActivity
 import so.cap.mobile.features.screenshot.copyImage
@@ -92,30 +91,6 @@ class CaptureNotices(
                 .build(),
         )
     }
-
-    /**
-     * The card for a recording as a heads-up. It goes by itself like the card does, because the
-     * recording has a lasting notification of its own.
-     */
-    fun recording(picture: Bitmap?, length: String, status: String, open: Intent, share: Intent?) {
-        val builder =
-            builder(CapIcons.CheckCircle)
-                .setContentTitle(context.getString(R.string.screen_recording_saved))
-                .setContentText("$length · $status")
-                .setLargeIcon(picture?.top(1f))
-                .setTimeoutAfter(RECORDING_MILLIS)
-                .setContentIntent(activity(OPEN_REQUEST, open))
-                .addAction(action(R.string.capture_card_open, activity(OPEN_REQUEST, open)))
-        share?.let {
-            builder.addAction(action(R.string.capture_card_share, activity(SHARE_REQUEST, it)))
-        }
-        if (share == null) return notifications.post(RECORDING, builder.build())
-        // Android drops updates while the upload is posting its own, but not something new.
-        manager.cancel(RECORDING)
-        notifications.post(RECORDING_LINK, builder.build())
-    }
-
-    fun showsRecording(): Boolean = manager.activeNotifications.any { it.id == RECORDING }
 
     private fun activity(request: Int, intent: Intent) =
         PendingIntent.getActivity(
@@ -209,17 +184,12 @@ class CaptureNotices(
 
     internal companion object {
         const val SCREENSHOT = 8
-        const val RECORDING = 9
-        const val RECORDING_LINK = 11
         const val COPY = "so.cap.mobile.capture.copy"
         const val SAVE = "so.cap.mobile.capture.save"
         const val ID = "id"
         const val FILE = "file"
         private const val PICTURE_HEIGHT_PIXELS = 720
         private const val SAID_MILLIS = 4_000L
-        const val RECORDING_MILLIS = 8_000L
-        private const val OPEN_REQUEST = 9
-        private const val SHARE_REQUEST = 10
     }
 }
 

@@ -1,9 +1,0 @@
-<ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="@color/widget_ripple">
-    <item android:id="@android:id/mask">
-        <shape>
-            <solid android:color="#FFFFFF" />
-            <corners android:radius="@dimen/widget_inner_radius" />
-        </shape>
-    </item>
-</ripple>

@@ -143,7 +143,8 @@ class Notifications(
     /** Opens the video that was [saved], or the recording it was made from. */
     fun exported(projectId: String, title: String, saved: Uri?, onPhone: Boolean): Notification {
         val line = context.getString(if (onPhone) R.string.export_saved else R.string.export_ready)
-        val name = title.ifEmpty { context.getString(R.string.studio_recording_name) }
+        val name =
+            context.shortTitle(title).ifEmpty { context.getString(R.string.studio_recording_name) }
         return builder(EXPORTS, name, null)
             .setContentIntent(saved?.let(::watch) ?: openStudio(projectId))
             .setSmallIcon(CapIcons.CheckCircle)
@@ -193,7 +194,7 @@ class Notifications(
     ): Notification =
         builder(
                 RECORDING,
-                RecordingCopy.title(withCamera, stopping),
+                RecordingCopy.title(withCamera, stopping, paused),
                 link = null,
             )
             .setContentIntent(
@@ -236,7 +237,9 @@ class Notifications(
             .setWhen(startedAtMillis)
             .setUsesChronometer(!paused && !stopping)
             .also {
-                if (!stopping) {
+                if (stopping) {
+                    it.setProgress(0, 0, true)
+                } else {
                     it.addAction(
                         Notification.Action.Builder(
                                 Icon.createWithResource(
@@ -263,7 +266,7 @@ class Notifications(
                     )
                 }
             }
-            .keptOnTop()
+            .let { if (stopping) it else it.keptOnTop() }
             .build()
 
     // Behind older notices Android folds a running recording shut, with Pause and Stop inside. It
@@ -312,13 +315,14 @@ class Notifications(
         val channel = if (loud) CAPTURES else RECORDING
         val detail = ending ?: context.getString(R.string.studio_recording_saved)
         val studio = context.getString(R.string.studio_recording_name)
-        return builder(channel, name.ifEmpty { studio }, null)
+        return builder(channel, context.shortTitle(name).ifEmpty { studio }, null)
             .setContentIntent(openStudio(projectId))
             .setSmallIcon(CapIcons.CheckCircle)
             .setContentText(detail)
             .setPublicVersion(discreet(channel, studio, detail))
             .setOnlyAlertOnce(!loud)
             .setAutoCancel(true)
+            .addExtras(Bundle().apply { putString(PROJECT, projectId) })
             .illustrated(picture, whole = ending == null)
             .also {
                 if (ending == null) it.ready()
@@ -382,7 +386,8 @@ class Notifications(
         failed: FailedRecording? = null,
         ending: String? = null,
         retry: String? = null,
-    ): Notification = uploadBuilder(title, kind, state, stale, failed, ending, retry).build()
+        loud: Boolean = false,
+    ): Notification = uploadBuilder(title, kind, state, stale, failed, ending, retry, loud).build()
 
     internal fun temporaryPreparation(title: String, kind: LiveKind): Notification =
         uploadBuilder(title, kind, LiveState(LivePhase.Preparing), stale = false)
@@ -397,18 +402,23 @@ class Notifications(
         failed: FailedRecording? = null,
         ending: String? = null,
         retry: String? = null,
+        loud: Boolean = false,
     ): Notification.Builder {
         val line = LiveCopy.line(kind, state, stale)
         val done = state.phase == LivePhase.Done
         val channel =
-            if (state.phase == LivePhase.Failed || (done && ending != null)) PROBLEMS else UPLOADS
+            when {
+                state.phase == LivePhase.Failed || (done && ending != null) -> PROBLEMS
+                loud -> CAPTURES
+                else -> UPLOADS
+            }
         val icon =
             when (state.phase) {
                 LivePhase.Done -> CapIcons.CheckCircle
                 LivePhase.Failed -> CapIcons.Error
                 else -> CapIcons.Upload
             }
-        val name = title.ifEmpty { context.getString(R.string.app_name) }
+        val name = context.shortTitle(title).ifEmpty { context.getString(kind.label) }
         val builder =
             builder(
                     channel,
@@ -424,7 +434,7 @@ class Notifications(
                     else Notification.CATEGORY_STATUS
                 )
                 .setPublicVersion(
-                    builder(channel, context.getString(R.string.app_name), null)
+                    builder(channel, context.getString(kind.label), null)
                         .setSmallIcon(icon)
                         .setContentText(line)
                         .build()
@@ -571,8 +581,36 @@ class Notifications(
     fun post(tag: String, notification: Notification) = post(tag, ID, notification)
 
     fun post(id: Int, notification: Notification) {
-        if (id == CAPTURE) upload = notification.takeIf { it.channelId == UPLOADS }
+        if (id == CAPTURE) {
+            upload = notification.takeIf { it.category == Notification.CATEGORY_PROGRESS }?.quiet()
+        }
         post(null, id, notification)
+    }
+
+    /** Drops it down over other apps, also where a quiet one stood in its place. */
+    fun announce(id: Int, notification: Notification) = post(id, notification.alerting())
+
+    fun announce(tag: String, notification: Notification) = post(tag, notification.alerting())
+
+    private fun Notification.alerting(): Notification =
+        Notification.Builder.recoverBuilder(context, this).setOnlyAlertOnce(false).build()
+
+    private fun Notification.quiet(): Notification =
+        if (flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) this
+        else Notification.Builder.recoverBuilder(context, this).setOnlyAlertOnce(true).build()
+
+    /** One that no Studio recording's notice stands under, so that each keeps its own. */
+    fun freeStudioId(): Int {
+        val taken = manager.activeNotifications.map { it.id }.toSet()
+        return generateSequence(FIRST_STUDIO) { it + 1 }.first { it !in taken }
+    }
+
+    fun cancelStudio(projectId: String) {
+        for (it in manager.activeNotifications) {
+            if (it.tag == null && it.notification.extras.getString(PROJECT) == projectId) {
+                cancel(it.id)
+            }
+        }
     }
 
     private data class Key(val tag: String?, val id: Int)
@@ -764,6 +802,8 @@ class Notifications(
         internal const val FINISHED = "finished"
         private const val ALONE = "alone"
         private const val READY = "so.cap.mobile.ready"
+        private const val PROJECT = "so.cap.mobile.project"
+        private const val FIRST_STUDIO = 100
         internal const val SUMMARY = 10
 
         const val UPLOADS = "uploads"

@@ -9,17 +9,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,11 +43,13 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import so.cap.mobile.R
 import so.cap.mobile.designsystem.CapButton
@@ -67,7 +73,8 @@ internal fun ShareInSheet(
 ) {
     if (model.status == ShareInStatus.Opening) return
     var choosing by rememberSaveable { mutableStateOf(false) }
-    val sending = model.status == ShareInStatus.Sending
+    // It leaves looking the way it did while it was sending.
+    val sending = model.status == ShareInStatus.Sending || model.status is ShareInStatus.Sent
     CapSheet(
         onDismiss = onClose,
         title =
@@ -137,14 +144,35 @@ private fun Form(model: ShareInModel, sending: Boolean, onChooseFolder: () -> Un
                 color = CapTheme.colors.warning,
             )
         }
-        val count = model.items.size
-        CapButton(
-            if (single != null) stringResource(R.string.share_in_upload)
-            else pluralStringResource(R.plurals.share_in_upload_many, count, count),
-            model::send,
-            Modifier.fillMaxWidth(),
-            loading = sending,
+        UploadButton(model.items.size, sending, model::send)
+    }
+}
+
+// The words stay in the middle of the button, with or without the ring beside them.
+@Composable
+private fun UploadButton(count: Int, sending: Boolean, onClick: () -> Unit) {
+    CapButton(onClick, Modifier.fillMaxWidth(), enabled = !sending, dimmed = false) {
+        Box(Modifier.size(RING)) {
+            if (sending) {
+                CircularProgressIndicator(
+                    Modifier.fillMaxSize().clearAndSetSemantics {},
+                    color = LocalContentColor.current,
+                    trackColor = LocalContentColor.current.copy(alpha = 0.35f),
+                    strokeWidth = 2.5.dp,
+                )
+            }
+        }
+        Text(
+            when {
+                sending && count == 1 -> stringResource(R.string.share_in_sending)
+                sending -> stringResource(R.string.share_in_sending_many, count)
+                count == 1 -> stringResource(R.string.share_in_upload)
+                else -> pluralStringResource(R.plurals.share_in_upload_many, count, count)
+            },
+            Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
+            textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.size(RING))
     }
 }
 
@@ -312,6 +340,7 @@ private fun CapSheetScope.Message(message: Int, action: Int, onAction: () -> Uni
     }
 }
 
+private val RING = 20.dp
 private const val SHOWN = 4
 private const val NARROWEST = 0.6f
 private const val WIDEST = 1.6f

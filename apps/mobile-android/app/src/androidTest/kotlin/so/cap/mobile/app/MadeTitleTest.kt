@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.MonthDay
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -44,5 +45,38 @@ class MadeTitleTest {
             "Screenshot Dec 24, ${american.time("02:28", "2:28 AM")}",
             american.titles().last(),
         )
+    }
+
+    @Test
+    fun outsideCapAMadeTitleIsShortAndOnlyAnOlderOneSaysItsDay() {
+        for (locale in listOf(Locale.US, Locale.UK, Locale.GERMANY)) {
+            val phone = phone(locale)
+            val today = MonthDay.of(12, 24)
+            fun short(kind: MadeKind, on: MonthDay) =
+                phone.shortTitle(phone.madeTitle(kind, at), on).replace('\u202f', ' ')
+            val time =
+                when (locale) {
+                    Locale.US -> phone.time("02:28", "2:28 AM")
+                    Locale.UK -> phone.time("02:28", "2:28 am")
+                    else -> phone.time("02:28", "2:28 AM")
+                }
+            assertEquals(
+                listOf("Screen, $time", "Studio, $time", "Camera, $time", "Screenshot, $time"),
+                MadeKind.entries.map { short(it, today) },
+            )
+            assertEquals(
+                phone.madeTitle(MadeKind.Studio, at).replace("Studio recording ", "Studio, "),
+                phone.shortTitle(phone.madeTitle(MadeKind.Studio, at), today.withDayOfMonth(25)),
+            )
+        }
+    }
+
+    @Test
+    fun aNameSomebodyGaveStaysWhole() {
+        for (name in listOf("Kyoto, day two", "Studio recording", "Screenshot of the bug", "")) {
+            assertEquals(name, context.shortTitle(name))
+        }
+        val short = context.shortTitle(context.madeTitle(MadeKind.Studio))
+        assertEquals(short, context.shortTitle(short))
     }
 }

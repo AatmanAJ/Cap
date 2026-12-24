@@ -61,7 +61,8 @@
                 android:layout_height="48dp"
                 android:contentDescription="@null"
                 android:padding="13dp"
-                android:src="@drawable/ic_widget_link" />
+                android:src="@drawable/ic_link"
+                android:tint="@color/widget_text_secondary" />
         </LinearLayout>
 
         <LinearLayout
@@ -101,7 +102,8 @@
                 android:layout_height="48dp"
                 android:contentDescription="@null"
                 android:padding="13dp"
-                android:src="@drawable/ic_widget_link" />
+                android:src="@drawable/ic_link"
+                android:tint="@color/widget_text_secondary" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

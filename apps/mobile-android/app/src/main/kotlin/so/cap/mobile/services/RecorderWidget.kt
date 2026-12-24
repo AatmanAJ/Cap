@@ -18,6 +18,8 @@ import so.cap.mobile.MainActivity
 import so.cap.mobile.R
 import so.cap.mobile.app.LatestCap
 import so.cap.mobile.app.capLink
+import so.cap.mobile.app.shortTitle
+import so.cap.mobile.designsystem.CapIcons
 import so.cap.mobile.features.record.RecorderSurfaceState
 import so.cap.mobile.features.record.RecorderSurfaceStatus
 
@@ -30,14 +32,15 @@ internal class RecorderWidget(
     private val idle = state.status == RecorderSurfaceStatus.Idle
     private val chosen = RecorderSurfaceAvailability.supported(state.mode)
 
-    fun views(shape: WidgetShape): RemoteViews =
+    fun views(shape: WidgetShape, heightDp: Int = 0): RemoteViews =
         when (shape.layout) {
             WidgetLayout.Button -> button()
-            WidgetLayout.Column -> layout(R.layout.widget_column).also { recorder(it, shape) }
-            WidgetLayout.Row -> layout(R.layout.widget_row).also { recorder(it, shape) }
+            WidgetLayout.Column ->
+                layout(R.layout.widget_column).also { recorder(it, shape, heightDp) }
+            WidgetLayout.Row -> layout(R.layout.widget_row).also { recorder(it, shape, heightDp) }
             WidgetLayout.Recents ->
                 layout(R.layout.widget_list).also {
-                    recorder(it, shape)
+                    recorder(it, shape, heightDp)
                     recents(it, shape.caps)
                 }
         }
@@ -45,58 +48,66 @@ internal class RecorderWidget(
     private fun button(): RemoteViews {
         if (idle) {
             return layout(R.layout.widget_button).apply {
+                setImageViewResource(R.id.widget_glyph, icon(chosen))
                 setTextViewText(R.id.widget_button_label, context.getString(chosen.title))
                 setContentDescription(android.R.id.background, startDescription(chosen))
-                setOnClickPendingIntent(android.R.id.background, startIntent(chosen))
+                setOnClickPendingIntent(
+                    android.R.id.background,
+                    startIntent(chosen, StartPlace(WidgetLayout.Button, 0, 1, 0)),
+                )
             }
         }
-        val seconds = secondsLeft()
+        secondsLeft()?.let {
+            return countingButton(it)
+        }
         val stop = stop()
         return layout(R.layout.widget_button_live).apply {
             clock(this)
             if (state.status == RecorderSurfaceStatus.Paused) {
                 setTextViewText(R.id.widget_clock, context.getString(R.string.widget_paused))
             }
-            shown(R.id.widget_stop, seconds == null)
-            shown(R.id.widget_counting, seconds != null && stop == null)
-            shown(R.id.widget_seconds, seconds != null && stop != null)
-            shown(R.id.widget_cancel, seconds != null && stop != null)
-            if (seconds != null) {
-                setTextViewText(R.id.widget_counting, startingIn(seconds))
-                setTextViewText(R.id.widget_seconds, seconds.toString())
-            }
             setContentDescription(
                 android.R.id.background,
-                when {
-                    seconds != null && stop == null -> startingIn(seconds)
-                    seconds != null -> context.getString(R.string.action_cancel)
-                    stop == null -> context.getString(R.string.widget_recording)
-                    else -> context.getString(R.string.widget_stop_recording)
-                },
+                context.getString(
+                    if (stop == null) R.string.widget_recording else R.string.widget_stop_recording
+                ),
             )
             setOnClickPendingIntent(android.R.id.background, stop ?: openRecorder())
         }
     }
 
+    // There is room for a word or for a number, not for both.
+    private fun countingButton(seconds: Int): RemoteViews =
+        layout(R.layout.widget_button_counting).apply {
+            shown(R.id.widget_starting, floats)
+            shown(R.id.widget_seconds, !floats)
+            setTextViewText(R.id.widget_seconds, seconds.toString())
+            setContentDescription(
+                android.R.id.background,
+                if (floats) context.getString(R.string.widget_starting)
+                else context.getString(R.string.widget_cancel_start, seconds),
+            )
+            setOnClickPendingIntent(android.R.id.background, stop() ?: openRecorder())
+        }
+
     private fun secondsLeft(): Int? = state.start?.secondsLeft(System.currentTimeMillis())
 
-    private fun startingIn(seconds: Int) = context.getString(R.string.widget_starting_in, seconds)
+    /** The countdown that stands over other apps has the number and the Cancel. */
+    private val floats
+        get() = state.start?.floats == true && secondsLeft() != null
 
-    // The countdown that stands over other apps has the Cancel.
-    private fun stop(): PendingIntent? =
-        if (state.start?.floats == true && secondsLeft() != null) null
-        else stopFromSurface(context, state.mode)
+    private fun stop(): PendingIntent? = if (floats) null else stopFromSurface(context, state.mode)
 
     private fun RemoteViews.shown(view: Int, shown: Boolean) =
         setViewVisibility(view, if (shown) View.VISIBLE else View.GONE)
 
-    private fun recorder(views: RemoteViews, shape: WidgetShape) {
+    private fun recorder(views: RemoteViews, shape: WidgetShape, heightDp: Int) {
         views.shown(R.id.widget_starts, idle)
         views.shown(R.id.widget_progress, !idle)
-        if (idle) starts(views, shape) else live(views)
+        if (idle) starts(views, shape, heightDp) else live(views)
     }
 
-    private fun starts(views: RemoteViews, shape: WidgetShape) {
+    private fun starts(views: RemoteViews, shape: WidgetShape, heightDp: Int) {
         val offered = offered(shape.starts)
         for (mode in RecorderLaunchMode.entries) {
             val ids = StartIds.of(mode)
@@ -118,7 +129,8 @@ internal class RecorderWidget(
             )
             views.shown(ids.detail, shape.details)
             views.setContentDescription(ids.start, startDescription(mode))
-            views.setOnClickPendingIntent(ids.start, startIntent(mode))
+            val place = StartPlace(shape.layout, offered.indexOf(mode), offered.size, heightDp)
+            views.setOnClickPendingIntent(ids.start, startIntent(mode, place))
         }
     }
 
@@ -139,7 +151,13 @@ internal class RecorderWidget(
         )
         views.shown(R.id.widget_clocks, seconds == null)
         views.shown(R.id.widget_counting, seconds != null)
-        if (seconds != null) views.setTextViewText(R.id.widget_counting, startingIn(seconds))
+        if (seconds != null) {
+            views.setTextViewText(
+                R.id.widget_counting,
+                if (floats) context.getString(R.string.widget_starting)
+                else context.getString(R.string.widget_starting_in, seconds),
+            )
+        }
         val stop = stop()
         val pause = if (seconds != null) null else pauseFromSurface(context, state.mode)
         views.shown(R.id.widget_cancel, seconds != null && stop != null)
@@ -158,7 +176,10 @@ internal class RecorderWidget(
     }
 
     private fun clock(views: RemoteViews) {
-        val elapsed = state.elapsedMillis(System.currentTimeMillis())
+        // The same clock as the dial's. Only the camera inside Cap has none.
+        val elapsed =
+            LiveRecordings.current.value?.elapsedMillis()
+                ?: state.elapsedMillis(System.currentTimeMillis())
         val running = state.status == RecorderSurfaceStatus.Live
         views.shown(R.id.widget_chronometer, running)
         views.shown(R.id.widget_clock, !running && secondsLeft() == null)
@@ -168,7 +189,13 @@ internal class RecorderWidget(
             null,
             running,
         )
-        views.setTextViewText(R.id.widget_clock, DateUtils.formatElapsedTime(elapsed / 1000))
+        val time = DateUtils.formatElapsedTime(elapsed / 1000)
+        // Android rounds the first time it shows, so from half a second on it is a second ahead
+        // until its next tick. Close to that tick it may as well be.
+        if (running && elapsed % 1000 in ROUNDED_UP) {
+            views.setTextViewText(R.id.widget_chronometer, time)
+        }
+        views.setTextViewText(R.id.widget_clock, time)
     }
 
     private fun recents(views: RemoteViews, count: Int) {
@@ -206,7 +233,8 @@ internal class RecorderWidget(
         } else {
             row.setImageViewResource(R.id.widget_cap_picture, 0)
         }
-        row.setTextViewText(R.id.widget_cap_title, cap.title)
+        val title = context.shortTitle(cap.title)
+        row.setTextViewText(R.id.widget_cap_title, title)
         row.setTextViewText(R.id.widget_cap_meta, meta(latest))
         row.setOnClickPendingIntent(
             R.id.widget_cap,
@@ -219,7 +247,7 @@ internal class RecorderWidget(
         if (link != null) {
             row.setContentDescription(
                 R.id.widget_cap_copy,
-                context.getString(R.string.widget_copy_link, cap.title),
+                context.getString(R.string.widget_copy_link, title),
             )
             row.setOnClickPendingIntent(
                 R.id.widget_cap_copy,
@@ -247,16 +275,18 @@ internal class RecorderWidget(
             context.getString(R.string.widget_start_mode, context.getString(mode.title))
         }
 
-    private fun startIntent(mode: RecorderLaunchMode): PendingIntent =
+    private fun icon(mode: RecorderLaunchMode): Int =
+        when (mode) {
+            RecorderLaunchMode.INSTANT -> CapIcons.Link
+            RecorderLaunchMode.STUDIO -> CapIcons.Studio
+            RecorderLaunchMode.SCREENSHOT -> CapIcons.Screenshot
+        }
+
+    private fun startIntent(mode: RecorderLaunchMode, place: StartPlace): PendingIntent =
         activity(
-            Intent(
-                    Intent.ACTION_VIEW,
-                    DeepLink.recorderUrl(mode, true).toUri(),
-                    context,
-                    RecorderStartActivity::class.java,
-                )
-                .putExtra(RecorderStartActivity.EXTRA_FROM_WIDGET, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            RecorderStartActivity.fromWidget(context, mode, place),
+            // The launcher adds where the button is, which it can't to one that never changes.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
         )
 
     private fun openRecorder(): PendingIntent =
@@ -277,12 +307,15 @@ internal class RecorderWidget(
                 .addCategory(Intent.CATEGORY_LAUNCHER)
         )
 
-    private fun activity(intent: Intent): PendingIntent =
+    private fun activity(
+        intent: Intent,
+        mutability: Int = PendingIntent.FLAG_IMMUTABLE,
+    ): PendingIntent =
         PendingIntent.getActivity(
             context,
             0,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutability,
         )
 
     private fun RemoteViews.textColor(view: Int, color: Int) {
@@ -294,6 +327,10 @@ internal class RecorderWidget(
     }
 
     private fun layout(id: Int) = RemoteViews(context.packageName, id)
+
+    private companion object {
+        val ROUNDED_UP = 500L..850L
+    }
 
     private class StartIds(val start: Int, val label: Int, val detail: Int) {
         companion object {

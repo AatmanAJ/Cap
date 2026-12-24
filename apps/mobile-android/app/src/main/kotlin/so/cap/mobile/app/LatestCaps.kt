@@ -130,7 +130,7 @@ class LatestCaps(
     }
 
     private suspend fun publish(cap: CapSummary) {
-        val now = cap.id to cap.title + cap.thumbnailKey
+        val now = cap.id to context.shortTitle(cap.title) + cap.thumbnailKey
         if (published == now) return
         publishLatestCap(context, cap, cover(cap))
         published = now

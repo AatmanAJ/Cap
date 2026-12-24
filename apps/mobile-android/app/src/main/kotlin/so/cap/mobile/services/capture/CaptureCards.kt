@@ -81,6 +81,7 @@ class CaptureCards(
     private val screenshots: ScreenshotProjects,
     private val notices: CaptureNotices,
     private val appearance: Flow<Appearance>,
+    private val announce: (jobId: String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
     private var current: Shown? = null
@@ -178,7 +179,7 @@ class CaptureCards(
     /**
      * An Instant recording, which goes on uploading: [recent] is how far it is. Its link can be on
      * the clipboard a while after it ends, and never is when the phone is offline. If it was
-     * [cutShort], the notice that says why is the only one.
+     * [cutShort], a notice says why. Without a card the recording's own notice drops down.
      */
     suspend fun recording(
         jobId: String,
@@ -188,25 +189,8 @@ class CaptureCards(
     ): Boolean {
         val picture = notices.picture(jobId)
         val length = CapFormat.timestamp(seconds)
-        val copied = { recent()?.takeIf { it.linkCopied } }
-        val post = { cap: RecentRecording?, online: Boolean ->
-            val share = cap?.shareUrl?.let(::shareLink)
-            val status = context.getString(status(recent(), online))
-            notices.recording(picture, length, status, open(cap, home()), share)
-        }
-        val notice: suspend () -> Unit = {
-            val now = copied()
-            post(now, context.online().first())
-            if (now == null) {
-                withTimeoutOrNull(CaptureNotices.RECORDING_MILLIS) {
-                        snapshotFlow(copied).filterNotNull().first()
-                    }
-                    ?.takeIf { notices.showsRecording() }
-                    ?.let { post(it, true) }
-            }
-        }
-        val shown = recording(picture, length, home(), recent) { if (!cutShort) notice() }
-        if (!shown && !cutShort && !context.capOnScreen()) scope.launch { notice() }
+        val shown = recording(picture, length, home(), recent) { if (!cutShort) announce(jobId) }
+        if (!shown && !cutShort) announce(jobId)
         return shown
     }
 
@@ -258,7 +242,7 @@ class CaptureCards(
         length: String,
         unlinked: Intent,
         recent: (() -> RecentRecording?)?,
-        hidden: suspend () -> Unit,
+        hidden: () -> Unit,
     ): Boolean {
         val copied = { recent?.invoke()?.takeIf { it.linkCopied } }
         return show(CardState(picture?.asImageBitmap(), length)) { card ->

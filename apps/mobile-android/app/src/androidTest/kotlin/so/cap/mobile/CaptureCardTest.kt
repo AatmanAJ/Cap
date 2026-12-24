@@ -28,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -176,12 +177,31 @@ class CaptureCardTest {
     }
 
     @Test
-    fun aRecordingIsANotificationWithTheSameActionsWithoutTheOverlay() {
+    fun withoutTheOverlayTheFinishedNoticeItselfDropsDown() {
         recordWithoutTheOverlay(app)
         record()
 
         val notice = posted("Link copied")
-        assertEquals(listOf("Open", "Share"), notice.actions.map { it.title.toString() })
+        assertEquals(listOf("Share"), notice.actions.map { it.title.toString() })
+        val name = notice.extras.getString(Notification.EXTRA_TITLE).orEmpty()
+        assertTrue(name, name.startsWith("Screen, "))
+        assertTrue(notice.extras.containsKey(Notification.EXTRA_PICTURE))
+        assertEquals(1, shownNotices().size)
+    }
+
+    @Test
+    fun withTheCardOnTheScreenNothingDropsDown() {
+        overlay(allowed = true)
+        record()
+        card("Link copied")
+
+        compose.waitUntil(WAIT_MILLIS) {
+            shownNotices().any { it.notification.said("Link copied") }
+        }
+        assertEquals(
+            emptyList<String>(),
+            shownNotices().map { it.notification.channelId } - "uploads",
+        )
     }
 
     @Test
@@ -202,28 +222,39 @@ class CaptureCardTest {
         recordWithoutTheOverlay(app)
         val link = FixtureRelay.Hold().also { relay.recordingHold = it }
         record()
-        assertEquals(1, posted("Uploading").actions.size)
+        compose.waitUntil(WAIT_MILLIS) { loud().isNotEmpty() }
+        assertNull(loud().single().actions)
 
         link.release()
 
-        assertEquals(2, posted("Link copied").actions.size)
+        assertEquals("Share", posted("Link copied").actions.single().title.toString())
+        assertEquals(1, shownNotices().size)
+    }
+
+    @Test
+    fun aSecondStudioRecordingLeavesTheFirstItsNotice() {
+        recordWithoutTheOverlay(app)
+        app.services.capture.setMode("STUDIO")
+        val ids =
+            List(2) {
+                recordInStudio()
+                val saved = StudioRecordingService.current.value as StudioRecordingState.Saved
+                StudioRecordingService.opened(saved.projectId)
+                if (it == 0) scenario.close()
+                saved.projectId
+            }
+
+        compose.waitUntil(WAIT_MILLIS) { shownNotices().size == 2 }
+        assertEquals(2, shownNotices().map { it.id }.toSet().size)
+        StudioRecordingService.opened(app, ids.first())
+        compose.waitUntil(WAIT_MILLIS) { shownNotices().size == 1 }
     }
 
     @Test
     fun aStudioRecordingHasOneNoticeThatTurnsIntoItsPicture() {
         recordWithoutTheOverlay(app)
         app.services.capture.setMode("STUDIO")
-        launchCap()
-        compose.onNode(hasContentDescription("Start recording")).performClick()
-        acceptCaptureConsent()
-        awaiting { StudioRecordingService.current.first { it is StudioRecordingState.Recording } }
-        device.pressHome()
-        compose.waitUntil(WAIT_MILLIS) { !app.capOnScreen() && shownNotices().size == 1 }
-        val running = shownNotices().single().id
-
-        val live = checkNotNull(LiveRecordings.current.value)
-        awaiting { snapshotFlow { live.transfer.recordedBytes }.first { it > A_FRAGMENT } }
-        StudioRecordingService.stop(app)
+        val running = recordInStudio()
 
         assertTrue(posted("Ready to edit").extras.containsKey(Notification.EXTRA_PICTURE))
         assertEquals(running, shownNotices().single().id)
@@ -231,6 +262,27 @@ class CaptureCardTest {
         StudioRecordingService.opened(app, saved.projectId)
         compose.waitUntil(WAIT_MILLIS) { shownNotices().isEmpty() }
     }
+
+    /** Returns the notification it ran under. */
+    private fun recordInStudio(): Int {
+        launchCap()
+        compose.onNode(hasContentDescription("Start recording")).performClick()
+        acceptCaptureConsent()
+        awaiting { StudioRecordingService.current.first { it is StudioRecordingState.Recording } }
+        device.pressHome()
+        compose.waitUntil(WAIT_MILLIS) {
+            !app.capOnScreen() && shownNotices().any { it.isOngoing }
+        }
+        val running = shownNotices().single { it.isOngoing }.id
+        val live = checkNotNull(LiveRecordings.current.value)
+        awaiting { snapshotFlow { live.transfer.recordedBytes }.first { it > A_FRAGMENT } }
+        StudioRecordingService.stop(app)
+        awaiting { StudioRecordingService.current.first { it is StudioRecordingState.Saved } }
+        return running
+    }
+
+    private fun loud() =
+        shownNotices().map { it.notification }.filter { it.channelId == "captures" }
 
     private fun shownNotices() =
         notifications.activeNotifications.filter {
@@ -255,12 +307,12 @@ class CaptureCardTest {
     private fun said(text: String): Notification? =
         notifications.activeNotifications
             .map { it.notification }
-            .firstOrNull {
-                it.channelId == "captures" &&
-                    listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT).any { key ->
-                        it.extras.getCharSequence(key)?.endsWith(text) == true
-                    }
-            }
+            .firstOrNull { it.channelId == "captures" && it.said(text) }
+
+    private fun Notification.said(text: String) =
+        listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT).any {
+            extras.getCharSequence(it)?.endsWith(text) == true
+        }
 
     private fun launchCap() {
         scenario =

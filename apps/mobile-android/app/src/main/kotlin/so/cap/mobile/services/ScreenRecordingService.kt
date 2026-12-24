@@ -60,6 +60,7 @@ import so.cap.mobile.app.MadeKind
 import so.cap.mobile.app.Notifications
 import so.cap.mobile.app.capOnScreen
 import so.cap.mobile.app.madeTitle
+import so.cap.mobile.app.network
 import so.cap.mobile.features.record.RecordingVideoFormats
 
 /** What Android asks the person to share. Before Android 14 it is always the whole screen. */
@@ -633,7 +634,7 @@ class ScreenRecordingService : Service() {
         if (kept) services.recordingCoordinator.screenRecordingStopped(job.id)
         current.feed.stop()
         LiveRecordings.end(current.feed.live, end, kept)
-        handedToUpload = kept && !refused
+        handedToUpload = kept && !refused && network.value.online
         if (kept) {
             if (!refused) {
                 services.captureCards.recording(job.id, duration, cutShort = end.cut != null) {

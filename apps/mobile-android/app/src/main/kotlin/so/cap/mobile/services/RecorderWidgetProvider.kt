@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.util.SizeF
 import android.widget.RemoteViews
 import androidx.core.os.BundleCompat
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -95,13 +96,14 @@ class RecorderWidgetProvider : AppWidgetProvider() {
         private fun views(widget: RecorderWidget, options: Bundle): RemoteViews {
             val sizes = sizes(options)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                return RemoteViews(
-                    sizes.associateWith { widget.views(widgetShape(it.width, it.height)) }
-                )
+                return RemoteViews(sizes.associateWith { widget.views(it) })
             }
-            val (portrait, landscape) = sizes.map { widget.views(widgetShape(it.width, it.height)) }
+            val (portrait, landscape) = sizes.map { widget.views(it) }
             return RemoteViews(landscape, portrait)
         }
+
+        private fun RecorderWidget.views(size: SizeF) =
+            views(widgetShape(size.width, size.height), size.height.roundToInt())
 
         private fun sizes(options: Bundle): List<SizeF> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

@@ -28,32 +28,4 @@
         android:fontFeatureSettings="tnum"
         android:gravity="center"
         android:textColor="@color/widget_action" />
-
-    <TextView
-        android:id="@+id/widget_counting"
-        style="@style/Widget.Cap.Label"
-        android:fontFeatureSettings="tnum"
-        android:gravity="center"
-        android:maxLines="2"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:textColor="@color/widget_action"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/widget_seconds"
-        style="@style/Widget.Cap.Label"
-        android:fontFeatureSettings="tnum"
-        android:gravity="center"
-        android:textColor="@color/widget_action"
-        android:textSize="22sp"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/widget_cancel"
-        style="@style/Widget.Cap.Label"
-        android:gravity="center"
-        android:text="@string/action_cancel"
-        android:textColor="@color/widget_action"
-        android:visibility="gone" />
 </LinearLayout>

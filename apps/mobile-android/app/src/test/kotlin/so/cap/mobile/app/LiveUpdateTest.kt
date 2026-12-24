@@ -118,16 +118,22 @@ class LiveUpdateTest {
 
     @Test
     fun aPausedRecordingSaysNothingIsBeingRecorded() {
+        for (withCamera in listOf(false, true)) {
+            assertEquals(
+                "Recording paused",
+                RecordingCopy.title(withCamera, stopping = false, paused = true),
+            )
+        }
         assertEquals(
-            "Paused. Nothing is being recorded.",
+            "Nothing is being recorded.",
             RecordingCopy.detail(stopping = false, paused = true),
         )
         assertEquals(
-            "Paused. Nothing is being recorded.",
+            "Nothing is being recorded.",
             RecordingCopy.detail(stopping = false, studio = true, paused = true),
         )
         assertEquals(
-            "Paused at 01:24. Nothing is being recorded.",
+            "01:24 so far. Nothing is being recorded.",
             RecordingCopy.detail(stopping = false, paused = true, clock = "01:24"),
         )
         assertNull(RecordingCopy.detail(stopping = true, paused = true))

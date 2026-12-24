@@ -8,6 +8,10 @@
     <string name="notice_copy_link">Copy link</string>
     <string name="notice_try_again">Try again</string>
     <string name="notice_percent">%1$d%%</string>
+    <string name="notice_kind_video">Video</string>
+    <string name="notice_kind_image">Photo</string>
+    <string name="notice_kind_loom">Loom video</string>
+    <string name="notice_kind_recording">Recording</string>
     <plurals name="notice_caps_ready">
         <item quantity="one">%1$d Cap ready</item>
         <item quantity="other">%1$d Caps ready</item>

@@ -1,5 +1,8 @@
 package so.cap.mobile.services
 
+import kotlin.math.roundToInt
+import so.cap.kit.OverlayBounds
+
 internal enum class WidgetLayout {
     Button,
     Column,
@@ -31,6 +34,46 @@ internal fun widgetShape(widthDp: Float, heightDp: Float): WidgetShape {
         else -> WidgetShape(WidgetLayout.Row, starts, details = heightDp >= DETAIL_HEIGHT)
     }
 }
+
+/** Which of its widget's starts a button is, counted from the left or the top. */
+internal data class StartPlace(
+    val layout: WidgetLayout,
+    val index: Int,
+    val count: Int,
+    val heightDp: Int,
+) {
+    /** The whole widget, from where on the screen this [button] of it is. */
+    fun widget(button: OverlayBounds, density: Float): OverlayBounds {
+        val inset = (INSET * density).roundToInt()
+        val gap = (GAP * density).roundToInt()
+        val across = button.right - button.left + gap
+        val down = button.bottom - button.top + gap
+        val after = count - 1 - index
+        val row =
+            OverlayBounds(
+                button.left - inset - index * across,
+                button.top - inset,
+                button.right + inset + after * across,
+                button.bottom + inset,
+            )
+        return when (layout) {
+            WidgetLayout.Button -> button
+            WidgetLayout.Column ->
+                OverlayBounds(
+                    button.left - inset,
+                    button.top - inset - index * down,
+                    button.right + inset,
+                    button.bottom + inset + after * down,
+                )
+            WidgetLayout.Row -> row
+            WidgetLayout.Recents -> row.copy(bottom = row.top + (heightDp * density).roundToInt())
+        }
+    }
+}
+
+// As in the layouts.
+private const val INSET = 8f
+private const val GAP = 8f
 
 internal const val MOST_CAPS = 5
 private const val COLUMN_WIDTH = 110f

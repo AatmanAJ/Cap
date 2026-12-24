@@ -143,7 +143,24 @@ class AppServices(
     val screenshotAhead = ScreenshotAhead(context, screenshotProjects)
 
     val captureCards by lazy {
-        CaptureCards(context, screenshotProjects, captureNotices, settings.appearance)
+        CaptureCards(
+            context,
+            screenshotProjects,
+            captureNotices,
+            settings.appearance,
+            announce = recordingNotices::announce,
+        )
+    }
+
+    private val recordingNotices by lazy {
+        RecordingNotices(
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            notifications,
+            capturing = ScreenRecordingService::isCapturing,
+            onScreen = context::capOnScreen,
+            online = context.online(),
+            resources = context.resources,
+        )
     }
 
     val captureNotices by lazy { CaptureNotices(context, notifications, screenshotProjects) }
@@ -202,15 +219,7 @@ class AppServices(
                     }
                 },
             )
-            .also {
-                RecordingNotices(
-                        notifications,
-                        capturing = ScreenRecordingService::isCapturing,
-                        onScreen = context::capOnScreen,
-                        resources = context.resources,
-                    )
-                    .follow(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), it)
-            }
+            .also(recordingNotices::follow)
     }
 
     val images: ImageLoader =

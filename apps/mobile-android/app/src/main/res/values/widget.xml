@@ -13,7 +13,9 @@
     <string name="widget_recording">Recording</string>
     <string name="widget_paused">Paused</string>
     <string name="widget_choose_mode">Choose a mode</string>
+    <string name="widget_starting">Starting</string>
     <string name="widget_starting_in">Starting in %1$d</string>
+    <string name="widget_cancel_start">Cancel, starts in %1$d</string>
     <string name="widget_stop_recording">Stop recording</string>
     <string name="widget_no_caps">Your latest Caps show up here.</string>
     <string name="widget_signed_out">Sign in to see your Caps here.</string>
@@ -88,6 +90,6 @@
         <item name="android:textColor">@color/widget_text</item>
         <item name="android:textSize">14sp</item>
         <item name="android:maxLines">1</item>
-        <item name="android:background">@drawable/widget_quiet</item>
+        <item name="android:background">@drawable/widget_second</item>
     </style>
 </resources>

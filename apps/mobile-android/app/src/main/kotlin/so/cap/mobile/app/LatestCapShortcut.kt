@@ -30,7 +30,9 @@ internal fun publishLatestCap(context: Context, cap: CapSummary, cover: Bitmap?)
     val icon =
         if (cover == null) Icon.createWithResource(context, R.mipmap.ic_launcher)
         else Icon.createWithAdaptiveBitmap(cover.inRing(context.resources.displayMetrics.density))
-    val title = cap.title.ifBlank { context.getString(R.string.shortcut_latest) }
+    val title =
+        if (cap.title.isBlank()) context.getString(R.string.shortcut_latest)
+        else context.getString(R.string.shortcut_latest_named, context.shortTitle(cap.title))
     context
         .getSystemService(ShortcutManager::class.java)
         .addDynamicShortcuts(

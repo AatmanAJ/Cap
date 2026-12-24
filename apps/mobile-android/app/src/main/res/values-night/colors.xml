@@ -5,5 +5,9 @@
     <color name="widget_text">#F3F6FB</color>
     <color name="widget_text_secondary">#AFBBD0</color>
     <color name="widget_action">#0A0C10</color>
-    <color name="widget_ripple">#33ADC9FF</color>
+    <color name="widget_second">#223252</color>
+    <color name="widget_touched">#ADC9FF</color>
+    <color name="widget_action_pressed">#111A2B</color>
+    <color name="widget_second_pressed">#2B3F67</color>
+    <color name="widget_text_pressed">#DCE5F4</color>
 </resources>

@@ -162,6 +162,7 @@ class RecorderSurfaceUiTest {
                 assertFalse(shown(R.id.widget_clocks))
 
                 widget(true, 60_000, layout).reapply(context, root)
+                assertEquals("Starting", said().text.toString())
                 assertTrue(shown(R.id.widget_counting))
                 assertFalse(shown(R.id.widget_cancel))
                 assertFalse(shown(R.id.widget_stop))
@@ -174,6 +175,37 @@ class RecorderSurfaceUiTest {
                     "00:00",
                     root.requireViewById<TextView>(R.id.widget_clock).text.toString(),
                 )
+            }
+        }
+    }
+
+    @Test
+    fun theSmallestWidgetCountsWithOneWordOrOneNumber() {
+        compose.runOnIdle {
+            val context = compose.activity
+            for (floats in listOf(false, true)) {
+                val start =
+                    RecorderStart(
+                        RecorderLaunchMode.INSTANT,
+                        System.currentTimeMillis() + 3_000,
+                        floats,
+                    )
+                val root =
+                    RecorderWidget(
+                            context,
+                            recorderSurfaceState(emptyList(), null, start),
+                            emptyList(),
+                            signedIn = true,
+                        )
+                        .views(WidgetShape(WidgetLayout.Button))
+                        .apply(context, FrameLayout(context))
+                val words =
+                    listOf(R.id.widget_starting, R.id.widget_seconds)
+                        .map { root.requireViewById<TextView>(it) }
+                        .filter { it.visibility == View.VISIBLE }
+                        .map { it.text.toString() }
+                assertEquals(listOf(if (floats) "Starting" else "3"), words)
+                assertTrue(root.hasOnClickListeners())
             }
         }
     }
