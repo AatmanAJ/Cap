@@ -10,6 +10,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,6 +34,9 @@ import so.cap.kit.BackgroundConfiguration
 import so.cap.kit.BackgroundSource
 import so.cap.kit.EditRange
 import so.cap.kit.HiddenArea
+import so.cap.kit.HideBox
+import so.cap.kit.HideKey
+import so.cap.kit.HideLoss
 import so.cap.kit.HideStyle
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioRecording
@@ -145,6 +149,9 @@ class HideEditorTest {
         val scrolled = -4.0 * LIST_ROW / LIST_HEIGHT
         assertTrue("moved $moved of $scrolled", abs(moved - scrolled) < 0.12 * abs(scrolled))
         compose.onNodeWithTag("hidden-area-1").assertExists()
+        compose.waitUntil {
+            compose.onAllNodesWithText("Hidden all the way").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNode(hasContentDescription("Undo hiding it")).performClick()
         compose.waitUntil { hidden.isEmpty() }
     }
@@ -167,6 +174,40 @@ class HideEditorTest {
         assertTrue(finished.result is StudioBatchResult.Done)
         assertEquals(StudioDelivery.Phone, finished.delivery)
         compose.runOnUiThread { exports.seen() }
+    }
+
+    @Test
+    fun anExportBringsUpWhereACoverWasLostAndLeadsThere() {
+        val projects = app.services.studioProjects
+        val whole = EditRange(0.0, SECONDS.toDouble())
+        projects.save(
+            checkNotNull(projects.load(id))
+                .copy(
+                    hidden =
+                        listOf(
+                            HiddenArea(
+                                "a",
+                                whole.start,
+                                whole.end,
+                                listOf(HideKey(0.0, HideBox(0.2, 0.4, 0.5, 0.05), placed = true)),
+                                followed = whole,
+                                lost = listOf(HideLoss(1.0, 2.0)),
+                            )
+                        )
+                )
+        )
+        hiding {
+            compose.onNodeWithTag("studio-export").performClick()
+            compose.onNodeWithTag("export-hidden-doubt").performClick()
+            compose.onNodeWithText("Lost it here").assertIsDisplayed()
+            compose.waitUntil { hidden.single().lost.single().checked }
+            compose.onNodeWithTag("hide-leave-out").performClick()
+            compose.waitUntil { hidden.single().endChosen }
+            assertEquals(1.0, hidden.single().end, 0.05)
+            compose.onNodeWithTag("studio-export").performClick()
+            compose.onNodeWithTag("export-save").assertIsDisplayed()
+            compose.onAllNodesWithTag("export-hidden-doubt").assertCountEquals(0)
+        }
     }
 
     @Test

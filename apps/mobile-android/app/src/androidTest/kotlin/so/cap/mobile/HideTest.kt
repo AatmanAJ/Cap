@@ -162,7 +162,7 @@ class HideTest {
         val scroll = { time: Double ->
             (420 - 420 * kotlin.math.cos(time * Math.PI / SECONDS * 2)).roundToInt()
         }
-        listVideo(screen, 3 * HEIGHT / LIST_ROW, SECONDS, scroll)
+        listVideo(screen, 3 * HEIGHT / LIST_ROW, SECONDS, scroll = scroll)
         val row = 9
         fun place(time: Double) =
             HideBox(
