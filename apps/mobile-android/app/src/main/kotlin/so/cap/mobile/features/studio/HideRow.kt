@@ -3,6 +3,7 @@ package so.cap.mobile.features.studio
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -22,10 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,7 +46,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -110,7 +111,10 @@ internal fun HideRow(editor: StudioEditorModel, hide: HideModel, modifier: Modif
                 else -> HideRowState.Hint(hide.areas.none { hide.shown(it) != null })
             },
             Modifier.weight(1f).fillMaxHeight(),
-            transitionSpec = { fadeIn(CapMotion.fade()) togetherWith fadeOut(CapMotion.fade()) },
+            // What leaves is gone before the next comes, so no words are read through others.
+            transitionSpec = {
+                fadeIn(tween(COMES, LEAVES)) togetherWith fadeOut(tween(LEAVES)) using null
+            },
             contentAlignment = Alignment.CenterStart,
             contentKey = {
                 when (it) {
@@ -131,9 +135,9 @@ internal fun HideRow(editor: StudioEditorModel, hide: HideModel, modifier: Modif
 }
 
 /** The buttons after what can be said or picked. Without room for their names they are icons. */
-private class HideButtons(room: Dp, count: Int, scale: Float) {
+private class HideButtons(room: Dp, count: Int, scale: Float, least: Dp = SAID_AT_LEAST * scale) {
     private val named = ActionWidth * scale.coerceIn(1f, 1.4f)
-    val width: Dp? = named.takeIf { room - it * count >= SAID_AT_LEAST * scale }
+    val width: Dp? = named.takeIf { room - it * count >= least }
     val rest = room - (width ?: ICON) * count
 }
 
@@ -183,16 +187,23 @@ private fun HideCaption(editor: StudioEditorModel, area: HiddenArea) {
         when {
             editor.hideHints.following?.area == area.id || played.isEmpty() -> null
             starts && stops ->
-                stringResource(R.string.hide_all) to stringResource(R.string.hide_all_short)
+                listOf(stringResource(R.string.hide_all), stringResource(R.string.hide_all_short))
             starts ->
-                stringResource(R.string.hide_until, to) to
-                    stringResource(R.string.hide_until_short, to)
+                listOf(
+                    stringResource(R.string.hide_until, to),
+                    stringResource(R.string.hide_until_short, to),
+                )
             stops ->
-                stringResource(R.string.hide_from, from) to
-                    stringResource(R.string.hide_from_short, from)
+                listOf(
+                    stringResource(R.string.hide_from, from),
+                    stringResource(R.string.hide_from_short, from),
+                )
             else ->
-                stringResource(R.string.hide_range, from, to) to
-                    stringResource(R.string.hide_range_short, from, to)
+                listOf(
+                    stringResource(R.string.hide_range, from, to),
+                    stringResource(R.string.hide_range_short, from, to),
+                    stringResource(R.string.hide_range_shortest, from, to),
+                )
         }
     val style = CapType.caption.monospacedDigit()
     val measurer = rememberTextMeasurer()
@@ -207,11 +218,11 @@ private fun HideCaption(editor: StudioEditorModel, area: HiddenArea) {
         label = "hidden from",
     ) { words ->
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val (long, short) = words ?: (" " to " ")
-            val fits =
-                measurer.measure(long, style, maxLines = 1).size.width <= constraints.maxWidth
+            val wordings = words ?: listOf(" ")
             Text(
-                if (fits) long else short,
+                wordings.firstOrNull {
+                    measurer.measure(it, style, maxLines = 1).size.width <= constraints.maxWidth
+                } ?: wordings.last(),
                 style = style,
                 color = CapTheme.colors.onCanvasSecondary,
                 maxLines = 1,
@@ -229,63 +240,106 @@ private fun HideLost(
     doubt: HideDoubt,
     area: HiddenArea?,
 ) {
+    val title =
+        when (doubt) {
+            is HideDoubt.At -> stringResource(R.string.hide_lost, CapFormat.timestamp(doubt.time))
+            is HideDoubt.Here -> stringResource(R.string.hide_lost_here)
+            is HideDoubt.Everywhere -> stringResource(R.string.hide_not_followed)
+        }
+    val action =
+        when (doubt) {
+            is HideDoubt.At -> stringResource(R.string.hide_check)
+            is HideDoubt.Here ->
+                stringResource(
+                    if (doubt.before) R.string.hide_start_later else R.string.hide_until_here
+                )
+            is HideDoubt.Everywhere -> null
+        }
+    val measurer = rememberTextMeasurer()
+    val style = CapType.control.monospacedDigit()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val here = doubt is HideDoubt.Here
-        val buttons = HideButtons(maxWidth, if (here) 1 else 2, LocalDensity.current.fontScale)
+        val density = LocalDensity.current
+        val scale = density.fontScale
+        val (least, taken) =
+            with(density) {
+                val button = action?.let { measurer.measure(it, CapType.control).size.width.toDp() }
+                measurer.measure(title, style).size.width.toDp() to
+                    8.dp + (button?.plus(BUTTON_SIDES) ?: 0.dp)
+            }
+        val both = HideButtons(maxWidth - taken, 2, scale, least)
+        val timed = doubt !is HideDoubt.Here && both.width != null
+        val buttons = if (timed) both else HideButtons(maxWidth - taken, 1, scale, least)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(
+            HideSaid(
+                listOf(title),
                 Modifier.weight(1f)
                     .padding(end = 8.dp)
                     .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-                    .testTag("hide-status")
+                    .testTag("hide-status"),
+                when (doubt) {
+                    is HideDoubt.At -> null
+                    is HideDoubt.Here -> stringResource(R.string.hide_lost_here_move)
+                    is HideDoubt.Everywhere -> stringResource(R.string.hide_not_followed_check)
+                },
             ) {
-                Text(
-                    when (doubt) {
-                        is HideDoubt.At ->
-                            stringResource(R.string.hide_lost, CapFormat.timestamp(doubt.time))
-                        is HideDoubt.Here -> stringResource(R.string.hide_lost_here)
-                        is HideDoubt.Everywhere -> stringResource(R.string.hide_not_followed)
+                if (doubt is HideDoubt.At && area != null) HideCaption(editor, area)
+            }
+            if (action != null)
+                CapButton(
+                    action,
+                    {
+                        when (doubt) {
+                            is HideDoubt.At -> editor.check(doubt)
+                            is HideDoubt.Here -> hide.leaveOutLoss(doubt.area)
+                            is HideDoubt.Everywhere -> Unit
+                        }
                     },
-                    style = CapType.control.monospacedDigit(),
-                    color = CapTheme.colors.onCanvas,
+                    Modifier.testTag(if (doubt is HideDoubt.At) "hide-check" else "hide-leave-out"),
+                    if (doubt is HideDoubt.At) CapButtonStyle.Primary else CapButtonStyle.Quiet,
+                    CapButtonSize.Medium,
                 )
-                val more =
-                    when (doubt) {
-                        is HideDoubt.At -> null
-                        is HideDoubt.Here -> R.string.hide_lost_here_move
-                        is HideDoubt.Everywhere -> R.string.hide_not_followed_check
-                    }
-                if (more != null)
-                    Text(
-                        stringResource(more),
-                        style = CapType.caption,
-                        color = CapTheme.colors.onCanvasSecondary,
-                    )
-            }
-            when (doubt) {
-                is HideDoubt.At ->
-                    CapButton(
-                        stringResource(R.string.hide_check),
-                        { editor.check(doubt) },
-                        Modifier.testTag("hide-check"),
-                        size = CapButtonSize.Medium,
-                    )
-                is HideDoubt.Here ->
-                    CapButton(
-                        stringResource(
-                            if (doubt.before) R.string.hide_start_later
-                            else R.string.hide_until_here
-                        ),
-                        { hide.leaveOutLoss(doubt.area) },
-                        Modifier.testTag("hide-leave-out"),
-                        CapButtonStyle.Quiet,
-                        CapButtonSize.Medium,
-                    )
-                is HideDoubt.Everywhere -> Unit
-            }
             if (area == null) return@Row
-            if (!here) WhenButton(hide, area, buttons.width)
+            if (timed) WhenButton(hide, area, buttons.width)
             DeleteButton(hide, area, buttons.width)
+        }
+    }
+}
+
+/**
+ * The first of [titles] that fits on one line, above [more]. Both get smaller before anything they
+ * say is cut off.
+ */
+@Composable
+private fun HideSaid(
+    titles: List<String>,
+    modifier: Modifier = Modifier,
+    more: String? = null,
+    below: @Composable () -> Unit = {},
+) {
+    val large = CapType.control.monospacedDigit()
+    val small = CapType.secondary.copy(fontWeight = large.fontWeight).monospacedDigit()
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+        val room = Constraints(maxWidth = constraints.maxWidth)
+        fun height(text: String, style: TextStyle) =
+            measurer.measure(text, style, constraints = room).size.height
+        val (title, style) =
+            (titles.map { it to large } + (titles.last() to small)).firstOrNull { (text, style) ->
+                measurer.measure(text, style, maxLines = 1).size.width <= room.maxWidth
+            } ?: (titles.last() to small)
+        val left = constraints.maxHeight - height(title, style)
+        Column {
+            Text(title, style = style, color = CapTheme.colors.onCanvas)
+            if (more != null)
+                Text(
+                    more,
+                    style =
+                        if (style == large && height(more, CapType.secondary) <= left)
+                            CapType.secondary
+                        else CapType.caption,
+                    color = CapTheme.colors.onCanvasSecondary,
+                )
+            below()
         }
     }
 }
@@ -352,32 +406,16 @@ private fun StylePicker(
     }
 }
 
-/** The first of the hint's wordings that fits on one line, above what becomes of it. */
 @Composable
-private fun HideHint(first: Boolean) {
-    val long = stringResource(if (first) R.string.hide_hint else R.string.hide_hint_more)
-    val short =
-        stringResource(if (first) R.string.hide_hint_short else R.string.hide_hint_more_short)
-    val small = CapType.secondary.copy(fontWeight = CapType.control.fontWeight)
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-        val (text, style) =
-            listOf(long to CapType.control, short to CapType.control).firstOrNull { (text, style) ->
-                measurer.measure(text, style, maxLines = 1).size.width <= constraints.maxWidth
-            } ?: (short to small)
-        Column(
-            Modifier.verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(text, style = style, color = CapTheme.colors.onCanvas)
-            Text(
-                stringResource(R.string.hide_for_good),
-                style = if (style == small) CapType.caption else CapType.secondary,
-                color = CapTheme.colors.onCanvasSecondary,
-            )
-        }
-    }
-}
+private fun HideHint(first: Boolean) =
+    HideSaid(
+        listOf(
+            stringResource(if (first) R.string.hide_hint else R.string.hide_hint_more),
+            stringResource(if (first) R.string.hide_hint_short else R.string.hide_hint_more_short),
+        ),
+        Modifier.fillMaxWidth(),
+        stringResource(R.string.hide_for_good),
+    )
 
 /** An action with its name under it, or without where there is no [width] for one. */
 @Composable
@@ -501,6 +539,7 @@ private fun WhenButton(hide: HideModel, area: HiddenArea, width: Dp?) {
 private val SAMPLE = RoundedCornerShape(6.dp)
 private val ICON = 48.dp
 private val MENU = 216.dp
+private val BUTTON_SIDES = 32.dp
 private val SAID_AT_LEAST = 104.dp
 private const val SOON = 0.05
 private val BLACK = Rgb(0, 0, 0)

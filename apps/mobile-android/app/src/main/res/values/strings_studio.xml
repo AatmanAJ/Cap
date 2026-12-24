@@ -178,7 +178,8 @@
     <string name="hide_until">Hidden until %1$s</string>
     <string name="hide_until_short">Until %1$s</string>
     <string name="hide_range">Hidden from %1$s to %2$s</string>
-    <string name="hide_range_short">%1$s to %2$s</string>
+    <string name="hide_range_short">Hidden %1$s to %2$s</string>
+    <string name="hide_range_shortest">%1$s to %2$s</string>
     <string name="hide_all">Hidden all the way</string>
     <string name="hide_all_short">All the way</string>
     <string name="hide_from_here">Start here</string>

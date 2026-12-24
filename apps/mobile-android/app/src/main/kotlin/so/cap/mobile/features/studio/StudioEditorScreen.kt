@@ -673,7 +673,7 @@ private fun Notes(model: StudioEditorModel, onRetrySave: (() -> Unit)?, modifier
     }
 }
 
-private const val LEAVES = 70
-private const val COMES = 130
+internal const val LEAVES = 70
+internal const val COMES = 130
 private const val NOTE_MILLIS = 8_000L
 private const val SAID_MILLIS = 2_000L

@@ -157,13 +157,15 @@ class HideModel(
 
     private fun HiddenArea.isBefore(gap: HideLoss) = gap.end <= placedKeys.first().time
 
-    /** Leaves out the loss in the picture on show, and what lies beyond it. */
+    /**
+     * Leaves out what comes after the picture on show, or up to the end of a loss on the way back.
+     */
     fun leaveOutLoss(id: String) {
         val area = areas.firstOrNull { it.id == id } ?: return
         val gap = area.lossAt(time) ?: return
         change(
             if (area.isBefore(gap)) editor.project.trimmingHidden(id, gap.end, area.end)
-            else editor.project.trimmingHidden(id, area.start, gap.start - BEFORE)
+            else editor.project.trimmingHidden(id, area.start, time - BEFORE)
         )
     }
 
