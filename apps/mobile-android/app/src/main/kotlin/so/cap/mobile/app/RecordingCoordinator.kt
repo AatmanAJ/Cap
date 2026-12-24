@@ -195,10 +195,7 @@ class RecordingCoordinator(
         }
     }
 
-    /** The recording if its link is the one that has just been copied. */
-    fun copied(jobId: String): RecentRecording? = recent.firstOrNull {
-        it.jobId == jobId && it.linkCopied
-    }
+    fun recent(jobId: String): RecentRecording? = recent.firstOrNull { it.jobId == jobId }
 
     fun copyLink(item: RecentRecording) {
         val shareUrl = item.shareUrl ?: return
@@ -436,6 +433,15 @@ class RecordingCoordinator(
                 if (!isRecorderVisible) {
                     session?.toasts?.show(event.message, CapIcons.Warning, Toast.Style.Error)
                 }
+            }
+            is RecordingUploadEvent.Retried -> {
+                update(event.jobId) {
+                    if (it.status is RecentStatus.Failed)
+                        it.copy(status = RecentStatus.Uploading(0.0))
+                    else it
+                }
+                refreshFailures()
+                recordings.job(event.jobId)?.let { publish(it, LivePhase.Uploading) }
             }
             is RecordingUploadEvent.Discarded -> {
                 if (event.job.phase == RecordingJob.Phase.FAILED) refreshFailures()
