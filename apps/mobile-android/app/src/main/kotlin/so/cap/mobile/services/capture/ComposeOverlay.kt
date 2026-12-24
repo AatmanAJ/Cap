@@ -23,6 +23,8 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** A context that windows over other apps can be added from, or null without the permission. */
 internal fun overlayContext(context: Context): Context? {
@@ -36,9 +38,53 @@ internal fun overlayContext(context: Context): Context? {
     else here
 }
 
-/** Compose in a window over other apps, with the lifecycle an activity would otherwise give it. */
+/** For a window over other apps, as large as what is in it. */
 // Every place is measured from the right edge of the screen, whichever way text runs.
 @SuppressLint("RtlHardcoded")
+internal fun overlayParams(title: String) =
+    WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        )
+        .apply {
+            this.title = title
+            gravity = Gravity.BOTTOM or Gravity.RIGHT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                setFitInsetsTypes(0)
+            } else {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            // Otherwise the window slides to each new position by itself and trails the finger.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                setCanPlayMoveAnimation(false)
+            }
+        }
+
+/** Takes the whole screen, under the system's bars too, so what is in it is where it says. */
+@SuppressLint("RtlHardcoded")
+internal fun WindowManager.LayoutParams.cover(context: Context) {
+    width = WindowManager.LayoutParams.MATCH_PARENT
+    height = WindowManager.LayoutParams.MATCH_PARENT
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
+    // Android 10 ends such a window at the bars unless it is told how large to be.
+    val screen = CapturedScreen.of(context, statusBar = 0).size
+    width = screen.width
+    height = screen.height
+    gravity = Gravity.TOP or Gravity.LEFT
+    flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+}
+
+/** Compose in a window over other apps, with the lifecycle an activity would otherwise give it. */
 internal class ComposeOverlay(
     context: Context,
     title: String,
@@ -57,53 +103,13 @@ internal class ComposeOverlay(
 
     val root = frame(context)
 
-    val params =
-        WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-                PixelFormat.TRANSLUCENT,
-            )
-            .apply {
-                this.title = title
-                gravity = Gravity.BOTTOM or Gravity.RIGHT
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                    setFitInsetsTypes(0)
-                } else {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-                // Otherwise the window slides to each new position by itself and trails the finger.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    setCanPlayMoveAnimation(false)
-                }
-            }
+    val params = overlayParams(title)
 
     init {
         saved.performRestore(null)
         root.setViewTreeLifecycleOwner(this)
         root.setViewTreeSavedStateRegistryOwner(this)
         root.addView(ComposeView(context).apply { setContent(content) })
-    }
-
-    /** Takes the whole screen, under the system's bars too, so what is in it is where it says. */
-    fun cover(context: Context) {
-        params.width = WindowManager.LayoutParams.MATCH_PARENT
-        params.height = WindowManager.LayoutParams.MATCH_PARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
-        // Android 10 ends such a window at the bars unless it is told how large to be.
-        val screen = CapturedScreen.of(context, statusBar = 0).size
-        params.width = screen.width
-        params.height = screen.height
-        params.gravity = Gravity.TOP or Gravity.LEFT
-        params.flags = params.flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
     }
 
     fun open(): Boolean {
@@ -150,4 +156,9 @@ internal fun systemEdges(context: Context): Rect {
 internal fun View.afterDrawn(then: () -> Unit) {
     viewTreeObserver.registerFrameCommitCallback { post(then) }
     invalidate()
+}
+
+/** Returns once what [this] shows now has reached the screen. */
+internal suspend fun View.drawn() = suspendCancellableCoroutine { waiting ->
+    afterDrawn { if (waiting.isActive) waiting.resume(Unit) }
 }

@@ -87,7 +87,7 @@ fun ScreenshotRoute(
     val whole = remember { read.opening != Opening.Reading || firstFrame.held }
     var deleted by remember { mutableStateOf(false) }
     LaunchedEffect(id) {
-        ahead.forget()
+        ahead.forget(id)
         deleted = withContext(Dispatchers.IO) { projects.load(id) } == null
     }
     CapMediaTheme {

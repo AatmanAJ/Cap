@@ -19,7 +19,6 @@ import androidx.compose.ui.util.lerp
 import java.io.File
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -173,15 +172,14 @@ internal class LongScreenshot(
                 val more = ceil(step.screens) > ceil(length) && step.moved
                 length = step.screens
                 moved = step.moved
-                if (more) haptics?.detent()
+                if (more || state.says is ScrollSays.GoBack) haptics?.detent()
                 if (warned == null) say()
             }
             is PageStep.Lost -> {
                 // Only finding the page again helps then, not another way of scrolling.
-                if (!moved || state.says == ScrollSays.GoBack) return
-                val says = if (step.still) ScrollSays.GoBack else ScrollSays.Slower
-                if (state.says != says) haptics?.reject()
-                state.says = says
+                if (!moved || state.says is ScrollSays.GoBack) return
+                if (state.says != ScrollSays.Slower) haptics?.detent()
+                state.says = if (step.still) ScrollSays.GoBack(up = !step.up) else ScrollSays.Slower
                 warned?.cancel()
                 warned = null
                 if (step.still) return
@@ -251,9 +249,7 @@ internal class LongScreenshot(
     }
 
     private suspend fun drawn() {
-        val done = CompletableDeferred<Unit>()
-        control?.root?.afterDrawn { done.complete(Unit) }
-        withTimeoutOrNull(DRAWN_MILLIS) { done.await() }
+        withTimeoutOrNull(DRAWN_MILLIS) { control?.root?.drawn() }
     }
 
     private fun place(): ControlPlace? {

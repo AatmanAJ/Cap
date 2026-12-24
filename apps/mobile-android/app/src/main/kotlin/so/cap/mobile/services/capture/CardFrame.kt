@@ -68,22 +68,14 @@ internal class CardFrame(context: Context, private val hand: CardHand) : FrameLa
             }
             MotionEvent.ACTION_MOVE -> {
                 track(event)
-                val byX = event.rawX - fromX
-                val byY = event.rawY - fromY
-                if (!dragging && hypot(byX, byY) > slop) {
-                    removeCallbacks(hold)
-                    dragging = true
-                    taken = true
-                    fromX = event.rawX
-                    fromY = event.rawY
-                } else if (dragging) {
-                    hand.dragged(byX, byY)
-                }
+                moved(event)
             }
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(hold)
                 track(event)
+                // A busy phone can give a quick swipe no moves of its own, only where it ended.
+                if (event.actionMasked == MotionEvent.ACTION_UP) moved(event)
                 val speed = velocity
                 speed?.computeCurrentVelocity(1_000)
                 if (dragging && event.actionMasked == MotionEvent.ACTION_UP)
@@ -95,6 +87,20 @@ internal class CardFrame(context: Context, private val hand: CardHand) : FrameLa
             }
         }
         return taken
+    }
+
+    private fun moved(event: MotionEvent) {
+        val byX = event.rawX - fromX
+        val byY = event.rawY - fromY
+        val far = hypot(byX, byY)
+        if (dragging) return hand.dragged(byX, byY)
+        if (far <= slop) return
+        removeCallbacks(hold)
+        dragging = true
+        taken = true
+        fromX += byX / far * slop
+        fromY += byY / far * slop
+        hand.dragged(event.rawX - fromX, event.rawY - fromY)
     }
 
     private fun track(event: MotionEvent) {

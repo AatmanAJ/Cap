@@ -97,11 +97,11 @@ class CaptureNotices(
      * The card for a recording as a heads-up. It goes by itself like the card does, because the
      * recording has a lasting notification of its own.
      */
-    fun recording(picture: Bitmap?, length: String, status: String, open: Intent, share: Intent?) {
+    fun recording(picture: Bitmap?, status: String, open: Intent, share: Intent?) {
         val builder =
             builder(CapIcons.CheckCircle)
                 .setContentTitle(context.getString(R.string.screen_recording_saved))
-                .setContentText("$length · $status")
+                .setContentText(status)
                 .setLargeIcon(picture?.top(1f))
                 .setTimeoutAfter(RECORDING_MILLIS)
                 .setContentIntent(activity(OPEN_REQUEST, open))

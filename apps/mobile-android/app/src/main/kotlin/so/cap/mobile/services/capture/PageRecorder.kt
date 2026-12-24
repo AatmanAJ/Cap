@@ -34,8 +34,11 @@ internal sealed interface PageStep {
         val screens: Float,
     ) : PageStep
 
-    /** The screen fits nowhere on the page. It is [still] if that isn't from scrolling fast. */
-    data class Lost(val still: Boolean) : PageStep
+    /**
+     * The screen fits nowhere on the page. It is [still] if that isn't from scrolling fast, and the
+     * page was left on the way [up], or down.
+     */
+    data class Lost(val still: Boolean, val up: Boolean) : PageStep
 
     data object Full : PageStep
 
@@ -215,7 +218,8 @@ internal class PageRecorder(
         if (ended || lostSince == 0L) return
         val step = now.page.settle()
         if (step != null) return keep(now, step, image.planes[0])
-        if (now.page.hurried) main.post { onStep(PageStep.Lost(still = true)) }
+        if (now.page.hurried)
+            main.post { onStep(PageStep.Lost(still = true, up = !now.page.further)) }
         if (earlier == null && now.page.rows < area.height() * LONG) {
             earlier = now
             take = null
@@ -264,7 +268,7 @@ internal class PageRecorder(
                     // A page pulled past its end stretches until it is let go. That starts from
                     // rest, and scrolling too fast doesn't.
                     if (now - lostSince < if (page.hurried) HURRY_MILLIS else PULL_MILLIS) return
-                    PageStep.Lost(still = false)
+                    PageStep.Lost(still = false, up = !page.further)
                 }
                 StitchStep.Outcome.PLAIN -> return
                 StitchStep.Outcome.FULL,

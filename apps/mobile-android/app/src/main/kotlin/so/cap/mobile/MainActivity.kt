@@ -286,7 +286,7 @@ class MainActivity : ComponentActivity() {
             services.putAwayFinished()
             ScreenshotService.reopen(it)
             when {
-                firstFrame.shows(it) -> services.screenshotAhead.forget()
+                firstFrame.shows(it) -> services.screenshotAhead.forget(it)
                 opensScreenshot(it) -> {
                     services.screenshotAhead.start(it)
                     if (!onScreen) firstFrame.hold(this)

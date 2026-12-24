@@ -68,9 +68,9 @@ class ScreenshotAhead(context: Context, private val projects: ScreenshotProjects
         return taken
     }
 
-    /** For a page that still has its edit, which is newer than what was read. */
-    internal fun forget() {
-        read = null
+    /** For a page that still has its edit, which is newer, or one that nobody opened after all. */
+    internal fun forget(id: String) {
+        if (read?.id == id) read = null
     }
 
     private fun open(id: String, plain: (Bitmap?) -> Unit): Opening {

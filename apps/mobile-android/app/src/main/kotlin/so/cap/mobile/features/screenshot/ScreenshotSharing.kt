@@ -18,6 +18,7 @@ import java.util.Locale
 import so.cap.mobile.R
 import so.cap.mobile.app.ToastCenter
 import so.cap.mobile.designsystem.CapIcons
+import so.cap.mobile.features.sharein.withoutCap
 
 internal fun File.shared(context: Context): Uri =
     FileProvider.getUriForFile(context, context.packageName + ".files", this)
@@ -55,6 +56,7 @@ internal fun shareSheet(context: Context, file: File): Intent {
                 .apply { clipData = ClipData.newRawUri(null, uri) },
             null,
         )
+        .withoutCap(context)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 

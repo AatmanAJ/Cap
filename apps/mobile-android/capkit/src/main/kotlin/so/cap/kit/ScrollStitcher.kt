@@ -51,6 +51,10 @@ class ScrollStitcher(val usable: Int, private val maxRows: Int = MAX_ROWS) {
     var hurried = false
         private set
 
+    /** Whether the page was on its way down when its place was last lost, so it is further up. */
+    var further = true
+        private set
+
     val top: Int
         get() = page.top
 
@@ -75,7 +79,10 @@ class ScrollStitcher(val usable: Int, private val maxRows: Int = MAX_ROWS) {
                 StitchStep(StitchStep.Outcome.PLAIN)
             }
             ScrollMatch.None -> {
-                if (!lost) hurried = abs(speed) >= STILL
+                if (!lost) {
+                    hurried = abs(speed) >= STILL
+                    further = speed >= 0
+                }
                 lost = true
                 speed = 0
                 keep(next)
