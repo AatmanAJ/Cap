@@ -1,5 +1,6 @@
 package so.cap.mobile.features.record
 
+import androidx.compose.runtime.snapshots.Snapshot
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -9,6 +10,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -286,6 +288,65 @@ class RecordModelTest {
         assertEquals(RecordPhase.Preparing, world.model.phase)
         assertFalse(commands.any { it is RecorderCommand.Start })
         assertTrue(world.recordings.jobs.isEmpty())
+    }
+
+    @Test
+    fun aCameraThatDropsOutDuringTheCountdownIsWaitedFor() {
+        val world = world()
+        world.ready()
+        world.model.cameraInterrupted()
+        assertEquals(RecordPhase.Preparing, world.model.phase)
+
+        runBlocking {
+            val recording = launch(start = CoroutineStart.UNDISPATCHED) { world.model.record() }
+            assertFalse(commands.any { it is RecorderCommand.Start })
+            world.model.cameraRunning(Facing.FRONT)
+            Snapshot.sendApplyNotifications()
+            recording.join()
+        }
+
+        assertTrue(world.model.phase is RecordPhase.Recording)
+        assertEquals(1, commands.count { it is RecorderCommand.Start })
+    }
+
+    @Test
+    fun leavingWhileTheCameraIsWaitedForStartsNothing() {
+        val world = world()
+        world.ready()
+        world.model.cameraInterrupted()
+
+        runBlocking {
+            val recording = launch(start = CoroutineStart.UNDISPATCHED) { world.model.record() }
+            world.model.pause()
+            Snapshot.sendApplyNotifications()
+            recording.join()
+        }
+        world.ready()
+
+        assertEquals(RecordPhase.Ready, world.model.phase)
+        assertFalse(commands.any { it is RecorderCommand.Start })
+        assertTrue(world.recordings.jobs.isEmpty())
+    }
+
+    @Test
+    fun turningThePhoneAsARecordingStartsRecordsTheNewShape() {
+        lateinit var world: World
+        var turned = false
+        world =
+            world(
+                capVideoFrameRate = { _, _, fps ->
+                    if (!turned) {
+                        turned = true
+                        world.model.setDisplayRotation(90)
+                    }
+                    fps
+                }
+            )
+        world.ready()
+        runBlocking { world.model.record() }
+
+        val start = commands.filterIsInstance<RecorderCommand.Start>().single()
+        assertEquals(RecordingJob.Format(1920, 1080, 60), start.job.format)
     }
 
     @Test

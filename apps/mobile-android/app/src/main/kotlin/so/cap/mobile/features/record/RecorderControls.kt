@@ -288,9 +288,13 @@ internal fun RecorderControls(
             else -> model.stop()
         }
     }
+    val cancelFloats =
+        (model.screen as? ScreenRecordingState.Counting)?.overCap == true ||
+            (studio.state as? StudioRecordingState.Counting)?.overCap == true
     val primary =
         when {
             result != null -> result.primary
+            visualPhase == RecorderVisualPhase.Countdown && cancelFloats -> null
             visualPhase == RecorderVisualPhase.Countdown ->
                 RecorderAction(
                     stringResource(R.string.action_cancel),

@@ -1,8 +1,10 @@
 package so.cap.mobile.features.record
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -13,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -147,7 +150,7 @@ class RecordModel(
     private var rotation = 0
     private var recordingRotation: Int? = null
     private var starting = false
-    private var stateVersion = 0
+    private var stateVersion by mutableIntStateOf(0)
 
     val recordingQuality: Int
         get() = defaults.quality
@@ -235,27 +238,37 @@ class RecordModel(
         send(RecorderCommand.Rotate(degrees))
     }
 
+    /** Waits for a camera that is still opening, and starts over if the phone is turned. */
     suspend fun record() {
-        if (phase != RecordPhase.Ready || starting) return
+        if (starting) return
         starting = true
-        val version = stateVersion
-        val rotationAtStart = rotation
-        val format =
-            try {
-                withContext(Dispatchers.Default) {
-                    RecordingVideoFormats.camera(
-                        defaults.quality,
-                        defaults.framesPerSecond,
-                        rotationAtStart % 180 != 0,
-                        capVideoFrameRate,
-                    )
+        try {
+            val version = stateVersion
+            while (true) {
+                snapshotFlow { phase != RecordPhase.Preparing || version != stateVersion }
+                    .first { it }
+                if (phase != RecordPhase.Ready || version != stateVersion) return
+                val rotationAtStart = rotation
+                val format =
+                    withContext(Dispatchers.Default) {
+                        RecordingVideoFormats.camera(
+                            defaults.quality,
+                            defaults.framesPerSecond,
+                            rotationAtStart % 180 != 0,
+                            capVideoFrameRate,
+                        )
+                    }
+                if (version != stateVersion) return
+                if (phase == RecordPhase.Ready && rotationAtStart == rotation) {
+                    return begin(format, rotationAtStart)
                 }
-            } finally {
-                starting = false
             }
-        if (phase != RecordPhase.Ready || version != stateVersion || rotationAtStart != rotation) {
-            return
+        } finally {
+            starting = false
         }
+    }
+
+    private fun begin(format: RecordingJob.Format, rotationAtStart: Int) {
         val job =
             RecordingJob(
                 userId = session.credentials.userId,

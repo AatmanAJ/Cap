@@ -218,7 +218,7 @@ class ScreenRecordingTest {
         val uploads = app.services.recordingUploads
         val existing = uploads.jobs.map { it.id }.toSet()
         compose.onNode(hasContentDescription("Start recording")).performClick()
-        acceptCaptureConsent()
+        acceptAndComeBack()
         compose.waitUntil(LONG_MILLIS) {
             uploads.jobs.any { it.id !in existing && (it.recordedDuration ?: 0.0) >= 3.0 }
         }
@@ -312,7 +312,7 @@ class ScreenRecordingTest {
                         .isNotEmpty()
                 }
                 compose.onNode(hasContentDescription("Start recording")).performClick()
-                if (screen) acceptCaptureConsent()
+                if (screen) acceptAndComeBack()
                 compose.waitUntil(WAIT_MILLIS) {
                     hold.isHolding &&
                         uploads.jobs.any {
@@ -356,7 +356,7 @@ class ScreenRecordingTest {
             compose.onNode(hasTestTag("recording-source")).performClick()
             compose.onNode(hasText("Screen") and hasTestTag("source-SCREEN")).performClick()
             compose.onNode(hasContentDescription("Start recording")).performClick()
-            acceptCaptureConsent()
+            acceptAndComeBack()
             compose.waitUntil(WAIT_MILLIS) { relay.bodies.containsKey(create) }
             return JSONObject(relay.bodies.getValue(create))
         }
@@ -390,7 +390,7 @@ class ScreenRecordingTest {
     fun theShutterStillStopsAPausedScreenRecordingAfterRecreation() {
         relay.createsRecordings = true
         compose.onNode(hasContentDescription("Start recording")).performClick()
-        acceptCaptureConsent()
+        acceptAndComeBack()
         compose.waitUntil(WAIT_MILLIS) {
             ScreenRecordingService.current.value is ScreenRecordingState.Recording
         }
@@ -547,7 +547,7 @@ class ScreenRecordingTest {
     fun signingOutFromCapDuringARecordingStopsItBeforeRemovingItsFiles() {
         relay.createsRecordings = true
         compose.onNode(hasContentDescription("Start recording")).performClick()
-        acceptCaptureConsent()
+        acceptAndComeBack()
         runBlocking {
             ScreenRecordingService.current.first { it is ScreenRecordingState.Recording }
         }
@@ -569,7 +569,7 @@ class ScreenRecordingTest {
         relay.createsRecordings = true
         val existingJobs = app.services.recordingUploads.jobs.map { it.id }.toSet()
         compose.onNode(hasContentDescription("Start recording")).performClick()
-        acceptCaptureConsent()
+        acceptAndComeBack()
         runBlocking {
             ScreenRecordingService.current.first { it is ScreenRecordingState.Recording }
         }
@@ -611,7 +611,7 @@ class ScreenRecordingTest {
         relay.refusesCompletion = true
         val existingJobs = app.services.recordingUploads.jobs.map { it.id }.toSet()
         compose.onNode(hasContentDescription("Start recording")).performClick()
-        acceptCaptureConsent()
+        acceptAndComeBack()
         runBlocking {
             ScreenRecordingService.current.first { it is ScreenRecordingState.Recording }
         }
@@ -654,7 +654,7 @@ class ScreenRecordingTest {
         val uploads = app.services.recordingUploads
         val existing = uploads.jobs.map { it.id }.toSet()
         compose.onNode(hasContentDescription("Start recording")).performClick()
-        acceptCaptureConsent()
+        acceptAndComeBack()
         compose.waitUntil(WAIT_MILLIS) { uploads.jobs.any { it.id !in existing } }
         val notifications = app.getSystemService(NotificationManager::class.java)
         compose.waitUntil(WAIT_MILLIS) {
@@ -785,6 +785,11 @@ class ScreenRecordingTest {
         compose.waitUntil(2_000) {
             compose.onAllNodes(hasContentDescription("Cancel")).fetchSemanticsNodes().isEmpty()
         }
+    }
+
+    private fun acceptAndComeBack() {
+        acceptCaptureConsent()
+        returnToTheRecording(app)
     }
 
     private fun acceptCaptureConsent() {

@@ -72,8 +72,15 @@ import so.cap.mobile.features.studio.StudioAhead
 sealed interface StudioRecordingState {
     data object Idle : StudioRecordingState
 
-    /** [floats] when the countdown stands over other apps, with its own Cancel. */
-    data class Counting(val recordingAt: Long, val floats: Boolean = false) : StudioRecordingState
+    /**
+     * [floats] when the countdown stands over other apps, with its own Cancel, and [overCap] when
+     * it stands over Cap's own page too.
+     */
+    data class Counting(
+        val recordingAt: Long,
+        val floats: Boolean = false,
+        val overCap: Boolean = false,
+    ) : StudioRecordingState
 
     data class Recording(override val startedAt: Long, override val pausedAt: Long? = null) :
         StudioRecordingState, TimedRecordingState {
@@ -227,6 +234,10 @@ class StudioRecordingService : Service() {
     private fun busy(): Boolean =
         state.value is StudioRecordingState.Counting || state.value == StudioRecordingState.Saving
 
+    private fun countOnThePage() = state.update {
+        (it as? StudioRecordingState.Counting)?.copy(overCap = false) ?: it
+    }
+
     private fun granted(permission: String): Boolean =
         checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -261,6 +272,7 @@ class StudioRecordingService : Service() {
             types,
         )
         val countdown = RecordingCountdown(seconds)
+        val leaves = intent.getBooleanExtra(EXTRA_LEAVES, false)
         RecordingReadiness.obstacle(this, RecordingKind.STUDIO)?.let {
             return fail(it)
         }
@@ -268,11 +280,26 @@ class StudioRecordingService : Service() {
         if (countdown.counts) {
             status.recordingAt = recordingAt
             if (intent.getBooleanExtra(EXTRA_OVERLAY, false)) overlay = overlay(status)
-            state.value = StudioRecordingState.Counting(recordingAt, floats = overlay != null)
+            val floats = overlay != null
+            state.value =
+                StudioRecordingState.Counting(recordingAt, floats, overCap = floats && leaves)
         }
+        val window = (application as CapApplication).window
         preparing = scope.launch {
             var prepared: Prepared? = null
             try {
+                // With the countdown over other apps Cap goes at once, which leaves the time to get
+                // to the one to show. Without it Cap's page counts, and goes when it is done.
+                val floating = overlay.takeIf { countdown.counts }
+                val leaving = async {
+                    if (!leaves || (countdown.counts && floating == null)) return@async false
+                    if (floating?.takeOver() == false) {
+                        countOnThePage()
+                        return@async false
+                    }
+                    window.leave()
+                    true
+                }
                 val opened =
                     opening(::abandon) { prepare(intent, projection, withCamera, status) }
                         .also { prepared = it }
@@ -290,7 +317,12 @@ class StudioRecordingService : Service() {
                         opened.feed,
                     )
                 delay(countdown.untilOverlayClears())
+                val left = leaving.await()
                 overlay?.clear()
+                if (leaves && !left) {
+                    delay(countdown.left())
+                    window.leave()
+                }
                 val readyNs = CaptureClock.nowNs()
                 delay(countdown.left())
                 prepared = null
@@ -880,6 +912,7 @@ class StudioRecordingService : Service() {
         private const val EXTRA_STATUS_BAR = "status-bar"
         private const val EXTRA_STATUS_BAR_TURNED = "status-bar-turned"
         private const val EXTRA_OVERLAY = "overlay"
+        private const val EXTRA_LEAVES = "leaves"
         private const val EXTRA_QUALITY = "quality"
         private const val EXTRA_FPS = "fps"
         private const val EXTRA_COUNTDOWN = "countdown"
@@ -905,6 +938,7 @@ class StudioRecordingService : Service() {
             ready.value = null
         }
 
+        /** [leaves] takes Cap's own page off the screen, so it isn't in the film. */
         fun start(
             context: Context,
             consent: Intent,
@@ -917,6 +951,7 @@ class StudioRecordingService : Service() {
             countdownSeconds: Int,
             countdownSeen: Boolean = true,
             oneApp: Boolean = false,
+            leaves: Boolean = false,
         ) {
             if (countdownSeconds > 0) countdownRequested.set(true)
             context.startForegroundService(
@@ -933,6 +968,7 @@ class StudioRecordingService : Service() {
                     .putExtra(EXTRA_COUNTDOWN, countdownSeconds)
                     .putExtra(EXTRA_COUNTDOWN_SEEN, countdownSeen)
                     .putExtra(EXTRA_ONE_APP, oneApp)
+                    .putExtra(EXTRA_LEAVES, leaves)
             )
         }
 
