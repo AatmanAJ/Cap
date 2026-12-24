@@ -615,19 +615,26 @@ impl Scan {
             changed,
             duplicate,
             rois: prepared_rois,
-            rgb,
+            mut rgb,
             pending,
             fine,
         } = prepared;
         if let Some(detector) = &mut model.faces {
             let started = Instant::now();
-            let found = match &rgb {
-                Some((rgb, _)) => detector.detect(rgb, &prepared_rois)?,
+            let faces = self
+                .faces
+                .get_or_insert_with(|| crate::face::Tracks::new(self.segment, self.to_track));
+            let found = match &mut rgb {
+                Some((rgb, partial)) => {
+                    let rois = faces.whole_faces(&prepared_rois, &changed, rgb);
+                    if *partial {
+                        frames::fill_rgb(&video, rgb, &rois);
+                    }
+                    detector.detect(rgb, &rois)?
+                }
                 None => Vec::new(),
             };
-            self.faces
-                .get_or_insert_with(|| crate::face::Tracks::new(self.segment, self.to_track))
-                .update(time, previous_luma.as_deref(), &luma, &changed, found);
+            faces.update(time, previous_luma.as_deref(), &luma, &changed, found);
             stats.faces += started.elapsed();
         }
         let Some(model) = &mut model.text else {
