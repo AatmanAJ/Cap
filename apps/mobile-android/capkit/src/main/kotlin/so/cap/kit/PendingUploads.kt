@@ -120,7 +120,8 @@ class PendingUploads(val directory: File) {
             val cutoff = Instant.now().minus(olderThan).toEpochMilli()
             for (item in directory.listFiles().orEmpty()) {
                 if (item.name == store.name || item.name in referenced) continue
-                if (item.lastModified() < cutoff) item.deleteRecursively()
+                // One that was moved away since the folder was listed has no time at all.
+                if (item.lastModified() in 1..<cutoff) item.deleteRecursively()
             }
         }
     }
