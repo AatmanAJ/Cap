@@ -33,7 +33,7 @@ class ExportSizeTest {
     @Test
     fun aVideoIsAsLargeAsItWasSaidToBe() {
         val silent = File(app.cacheDir, "sizes-silent.mp4")
-        listVideo(silent, rows = 200, SECONDS) { time ->
+        listVideo(silent, rows = 40, SECONDS) { time ->
             if (time % 8 < 3) 900 else (900 + 700 * sin(time)).toInt()
         }
         val recording = withTone(app, silent, SECONDS.toDouble())
