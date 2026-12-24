@@ -31,6 +31,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
+import coil3.ImageLoader
+import coil3.asImage
+import coil3.memory.MemoryCache
 import java.time.Instant
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -41,6 +45,7 @@ import org.junit.Test
 import so.cap.kit.CapSummary
 import so.cap.mobile.designsystem.CapColorTokens
 import so.cap.mobile.designsystem.CapTheme
+import so.cap.mobile.designsystem.LocalImageLoader
 import so.cap.mobile.features.record.CaptureMode
 import so.cap.mobile.features.record.DialWords
 import so.cap.mobile.features.record.RecorderVisualPhase
@@ -61,7 +66,7 @@ class RecorderHomeEntryTest {
     }
 
     @Test
-    fun theLatestCapIsNamedAndFramedWhileItsThumbnailLoads() {
+    fun theLatestCapIsNamedAndTheIconStaysUntilItsThumbnailCanBeDrawn() {
         show(darkTheme = true) { latestCap = cap }
 
         compose
@@ -74,8 +79,24 @@ class RecorderHomeEntryTest {
                     "Latest Cap: Quarterly walkthrough",
                 )
             )
-        compose.onNodeWithTag("recorder-library-thumbnail", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("recorder-library-glyph", useUnmergedTree = true).assertExists()
+        compose
+            .onNodeWithTag("recorder-library-thumbnail", useUnmergedTree = true)
+            .assertDoesNotExist()
         assertNoMockArtwork("recorder-library")
+    }
+
+    @Test
+    fun aThumbnailThatIsAlreadyDecodedStandsInTheLibraryTileAtOnce() {
+        val images = ImageLoader(compose.activity)
+        val key = MemoryCache.Key("cap-thumbnail:${cap.id}:${cap.updatedAt.toEpochMilli()}@320")
+        checkNotNull(images.memoryCache)[key] = MemoryCache.Value(createBitmap(320, 180).asImage())
+        compose.mainClock.autoAdvance = false
+
+        show(darkTheme = false, images = images) { latestCap = cap }
+
+        compose.onNodeWithTag("recorder-library-thumbnail", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("recorder-library-glyph", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -291,12 +312,16 @@ class RecorderHomeEntryTest {
         width: Int = 412,
         height: Int = 915,
         fontScale: Float = 1f,
+        images: ImageLoader? = null,
         prepare: RecorderHomeSample.() -> Unit = {},
     ) {
         home.prepare()
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale),
+                LocalImageLoader provides images,
+            ) {
                 CapTheme(darkTheme = darkTheme) {
                     Box(Modifier.requiredWidth(width.dp).requiredHeight(height.dp)) {
                         home.Content()
