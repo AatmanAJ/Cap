@@ -60,9 +60,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -155,7 +154,7 @@ fun ToastHost(center: ToastCenter, modifier: Modifier = Modifier) {
                         }
                     }
             ) {
-                if (toast != null) CapToast(toast, onDismiss = { center.dismiss(toast.id) })
+                if (toast != null) SaidToast(toast, center)
             }
         }
     }
@@ -182,7 +181,7 @@ internal fun SheetToast() {
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = ToastGap),
             contentAlignment = Alignment.Center,
         ) {
-            if (toast != null) CapToast(toast, onDismiss = { center.dismiss(toast.id) })
+            if (toast != null) SaidToast(toast, center)
         }
     }
 }
@@ -221,6 +220,11 @@ internal suspend fun untilKeyboardIsDecided(isUp: () -> Boolean, isLeaving: () -
     withTimeoutOrNull(KEYBOARD_LEAVES) { snapshotFlow(isUp).first { !it } }
 }
 
+/** A new one for each toast, so a screen reader also says the same words a second time. */
+@Composable
+private fun SaidToast(toast: Toast, center: ToastCenter) =
+    key(toast.id) { CapToast(toast, onDismiss = { center.dismiss(toast.id) }) }
+
 /** Keeps what a toast said until it has left the screen. */
 @Composable
 private fun latest(current: Toast?): Toast? {
@@ -229,11 +233,15 @@ private fun latest(current: Toast?): Toast? {
     return last.value
 }
 
+/**
+ * TalkBack passes over a live region that comes together with its words, and one whose words can be
+ * pressed. What it says at once, without moving its cursor, is the title of a new pane.
+ */
 @Composable
 fun CapToast(toast: Toast, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    key(toast.id) { ContentMark("toast") }
+    ContentMark("toast")
     val dark = CapTheme.isDark
-    val pull = remember(toast.id) { Animatable(0f) }
+    val pull = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val dismissAt = with(LocalDensity.current) { 20.dp.toPx() }
     val shape = RoundedCornerShape(24.dp)
@@ -261,7 +269,7 @@ fun CapToast(toast: Toast, onDismiss: () -> Unit, modifier: Modifier = Modifier)
                     onClickLabel = stringResource(R.string.toast_dismiss),
                     onClick = onDismiss,
                 )
-                .semantics { liveRegion = LiveRegionMode.Polite }
+                .semantics { paneTitle = toast.message }
                 .defaultMinSize(minHeight = CapTheme.touchTarget),
         verticalAlignment = Alignment.CenterVertically,
     ) {
