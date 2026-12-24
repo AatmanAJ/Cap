@@ -294,7 +294,12 @@ internal fun PictureBar(picture: PictureView, viewer: ViewerState, title: String
  * of the picture. The rest of a recording keeps its own colours.
  */
 @Composable
-internal fun ControlsShade(viewer: ViewerState, controls: StageControls, aspect: Float) {
+internal fun ControlsShade(
+    viewer: ViewerState,
+    controls: StageControls,
+    aspect: Float,
+    presence: () -> Float,
+) {
     if (viewer.isStrip) return
     val shows by remember(controls) { derivedStateOf { controls.strength > 0.01f } }
     if (!shows) return
@@ -311,7 +316,7 @@ internal fun ControlsShade(viewer: ViewerState, controls: StageControls, aspect:
             val below = Brush.verticalGradient(StripShade, room.bottom, room.bottom - fade)
             onDrawBehind {
                 val full = viewer.fullness
-                val shown = controls.strength
+                val shown = controls.strength * presence()
                 if (full < 1f && covered) {
                     val corner =
                         if (viewer.openBeside) viewer.corner(picture.width, STAGE_CORNER.toPx())
