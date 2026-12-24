@@ -291,6 +291,7 @@ class OverlayTest {
                 .first()
         }
             .startedAt
+        returnToTheRecording(app)
         device.pressHome()
 
         openControls()
@@ -323,7 +324,7 @@ class OverlayTest {
         assertNotNull(project)
         val recorded = project!!.recording.duration
         val cap = project.recording.cap
-        assertEquals(0.0, cap.screens.first().start, 0.0)
+        assertTrue("${cap.screens}", cap.screens.first().start > 0)
         assertTrue("${cap.screens} in $recorded s", cap.screens.first().end < recorded)
         val card = cap.controls.last { it.open }
         assertEquals(card.start, checkNotNull(project.recording.closing), 0.0)
@@ -501,6 +502,7 @@ class OverlayTest {
     fun capsOwnRecordingScreenIsTheOnlyDialWhileItIsInFront() {
         overlay(allowed = true)
         startInstant()
+        returnToTheRecording(app)
         assertNotNull(device.wait(Until.findObject(By.desc(BUBBLE)), WAIT_MILLIS))
         compose.waitUntil(WAIT_MILLIS) { !device.hasObject(By.desc(HANDLE)) }
 

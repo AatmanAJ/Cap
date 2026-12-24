@@ -22,7 +22,6 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -155,15 +154,14 @@ class ScreenRecordingTest {
         acceptCaptureConsent()
         awaitServiceCountdown()
 
-        scenario.moveToState(Lifecycle.State.CREATED)
-        val started = runBlocking {
-            withTimeoutOrNull(5_000) {
-                ScreenRecordingService.current.first { it is ScreenRecordingState.Recording }
-            }
+        device.pressHome()
+        returnToTheRecording(app)
+        compose.waitUntil(WAIT_MILLIS) {
+            compose
+                .onAllNodes(hasContentDescription("Stop recording"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         }
-        scenario.moveToState(Lifecycle.State.RESUMED)
-
-        assertNotNull(started)
     }
 
     @Test
