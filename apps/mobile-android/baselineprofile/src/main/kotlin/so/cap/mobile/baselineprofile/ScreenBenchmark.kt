@@ -17,12 +17,13 @@ import so.cap.mobile.baselineprofile.Journeys.closeCap
 import so.cap.mobile.baselineprofile.Journeys.dragShareSheet
 import so.cap.mobile.baselineprofile.Journeys.find
 import so.cap.mobile.baselineprofile.Journeys.freshHome
+import so.cap.mobile.baselineprofile.Journeys.holdFirstCap
 import so.cap.mobile.baselineprofile.Journeys.openFirstCap
 import so.cap.mobile.baselineprofile.Journeys.openStudioMode
 import so.cap.mobile.baselineprofile.Journeys.scrollLibrary
 import so.cap.mobile.baselineprofile.Journeys.scrollPage
 import so.cap.mobile.baselineprofile.Journeys.switchModes
-import so.cap.mobile.baselineprofile.Journeys.tapFeedback
+import so.cap.mobile.baselineprofile.Journeys.tapDelete
 import so.cap.mobile.baselineprofile.Journeys.tapFirstCap
 import so.cap.mobile.baselineprofile.Journeys.tapLibrary
 import so.cap.mobile.baselineprofile.Journeys.tapResume
@@ -172,10 +173,12 @@ class ScreenBenchmark {
             "cap:toast",
             setup = {
                 freshHome()
-                awaitSignOut()
+                tapLibrary()
+                awaitLibrary()
+                holdFirstCap()
             },
         ) {
-            tapFeedback()
+            tapDelete()
         }
 
     @Test
