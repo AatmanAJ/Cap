@@ -272,9 +272,12 @@ private fun HideLost(
                     )
                 is HideDoubt.Here ->
                     CapButton(
-                        stringResource(R.string.hide_until_here),
-                        { hide.endBeforeLoss(doubt.area) },
-                        Modifier.testTag("hide-end-here"),
+                        stringResource(
+                            if (doubt.before) R.string.hide_start_later
+                            else R.string.hide_until_here
+                        ),
+                        { hide.leaveOutLoss(doubt.area) },
+                        Modifier.testTag("hide-leave-out"),
                         CapButtonStyle.Quiet,
                         CapButtonSize.Medium,
                     )

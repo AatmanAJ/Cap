@@ -21,6 +21,7 @@ import so.cap.kit.HideBox
 import so.cap.kit.HideColor
 import so.cap.kit.HideFollowing
 import so.cap.kit.HideFrames
+import so.cap.kit.HideLoss
 import so.cap.kit.HideStyle
 import so.cap.kit.Hiding
 import so.cap.kit.LumaFrame
@@ -51,7 +52,8 @@ sealed interface HideDoubt {
 
     data class At(override val area: String, val time: Double) : HideDoubt
 
-    data class Here(override val area: String) : HideDoubt
+    /** In the picture on show. [before] it was found, so the cover could start later instead. */
+    data class Here(override val area: String, val before: Boolean) : HideDoubt
 
     data class Everywhere(override val area: String) : HideDoubt
 }
@@ -137,7 +139,7 @@ class HideModel(
             val gap = area.lossAt(time)
             return when {
                 couldNotFollow(area) -> HideDoubt.Everywhere(area.id)
-                gap != null -> HideDoubt.Here(area.id)
+                gap != null -> HideDoubt.Here(area.id, area.isBefore(gap))
                 else -> editor.unchecked(area)?.let { HideDoubt.At(area.id, it) }
             }
         }
@@ -153,11 +155,16 @@ class HideModel(
         editor.amend { project -> project.changingHidden(id) { it.checked(time) } }
     }
 
-    /** Ends the cover just before it got lost in the picture on show. */
-    fun endBeforeLoss(id: String) {
+    private fun HiddenArea.isBefore(gap: HideLoss) = gap.end <= placedKeys.first().time
+
+    /** Leaves out the loss in the picture on show, and what lies beyond it. */
+    fun leaveOutLoss(id: String) {
         val area = areas.firstOrNull { it.id == id } ?: return
         val gap = area.lossAt(time) ?: return
-        change(editor.project.trimmingHidden(id, area.start, gap.start - BEFORE))
+        change(
+            if (area.isBefore(gap)) editor.project.trimmingHidden(id, gap.end, area.end)
+            else editor.project.trimmingHidden(id, area.start, gap.start - BEFORE)
+        )
     }
 
     fun look(next: StillFrame?) {

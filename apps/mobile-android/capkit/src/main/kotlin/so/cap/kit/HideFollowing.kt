@@ -287,7 +287,7 @@ object HideFollowing {
     /**
      * While lost, the last place stays covered, and just before it is found again both are. A loss
      * that only led up to it being gone needn't be looked at, and with [quiet] neither does one
-     * that went before it was there.
+     * that went before it was there, or is over in a blink at the very start.
      */
     private fun settled(samples: List<Sample>, quiet: Boolean): List<Sample> {
         val result = samples.toMutableList()
@@ -299,7 +299,12 @@ object HideFollowing {
             }
             val start = index
             while (index < samples.size && samples[index].lost) index++
-            val again = samples.getOrNull(index) ?: break
+            val again = samples.getOrNull(index)
+            if (again == null) {
+                if (quiet && abs(samples.last().time - samples[start].time) < BLINK)
+                    for (i in start until index) result[i] = samples[i].with(State.CARRIED)
+                break
+            }
             if (again.gone) {
                 if (quiet || abs(again.time - samples[start].time) < BLINK)
                     for (i in start until index) result[i] = samples[i].with(State.CARRIED)

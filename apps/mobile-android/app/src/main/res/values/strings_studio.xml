@@ -183,6 +183,7 @@
     <string name="hide_all_short">All the way</string>
     <string name="hide_from_here">Start here</string>
     <string name="hide_until_here">End here</string>
+    <string name="hide_start_later">Start later</string>
     <string name="hide_throughout">Whole video</string>
     <string name="hide_remove">Delete</string>
     <string name="hide_for_good">Left out of exports. The original keeps it.</string>

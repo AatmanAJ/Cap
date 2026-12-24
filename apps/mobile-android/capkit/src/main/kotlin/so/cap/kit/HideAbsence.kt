@@ -60,7 +60,9 @@ internal class HideAbsence(
             if (settled && abs(frame.time - before.frame.time) < RARELY) return before.gone
             if (before.frame.looksLike(frame)) return before.gone
         }
-        val gone = (anyway || isAnother(frame)) && !shows(frame)
+        // What had no shape can't be looked for, but it is gone with its page.
+        val shapeless = patterns.first() == null
+        val gone = (anyway && !shapeless || isAnother(frame)) && !shows(frame)
         last = Verdict(frame, before?.takeIf { it.gone == gone }?.since ?: frame.time, gone)
         return gone
     }
@@ -108,7 +110,7 @@ internal class HideAbsence(
 
     private fun shows(frame: LumaFrame): Boolean {
         val small = frame.smaller()
-        return patterns.any { it == null || small.has(it) }
+        return patterns.any { it != null && small.has(it) }
     }
 
     private fun Small.pattern(place: HideBox, size: Double): Pattern? {
@@ -280,7 +282,7 @@ internal class HideAbsence(
         const val SHAPELESS = 3.0
         const val ROUGHLY = 5
         const val MAYBE = 0.35
-        const val ALIKE = 0.8
+        const val ALIKE = 0.87
         const val ALREADY = 0.75
         const val NEAR = 3
         const val UNCHANGED = 2.0

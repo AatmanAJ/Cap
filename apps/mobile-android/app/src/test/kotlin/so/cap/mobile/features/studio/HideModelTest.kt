@@ -111,10 +111,10 @@ class HideModelTest {
         editor.closePanel()
         editor.check(lost)
         assertEquals(area, hide.current)
-        assertEquals(HideDoubt.Here(area.id), hide.doubt)
+        assertEquals(HideDoubt.Here(area.id, before = false), hide.doubt)
         hide.looked(area.id)
         assertNull(editor.firstUnchecked)
-        assertEquals(HideDoubt.Here(area.id), hide.doubt)
+        assertEquals(HideDoubt.Here(area.id, before = false), hide.doubt)
         editor.seek(0.0)
         assertNull(hide.doubt)
         assertTrue(hide.areas.single().matches(area))
@@ -128,13 +128,29 @@ class HideModelTest {
         hide.followed()
         editor.check(hide.doubt as HideDoubt.At)
         val id = hide.areas.single().id
-        hide.endBeforeLoss(id)
+        hide.leaveOutLoss(id)
         hide.followed()
         val area = hide.areas.single()
         assertTrue(area.endChosen)
         assertEquals(20 / 30.0, area.end, 0.1)
         assertNull(area.coverOver(1.0, 1.0))
         assertNull(hide.doubt)
+        assertNull(editor.firstUnchecked)
+    }
+
+    @Test
+    fun aCoverCanStartAfterItWasLostOnTheWayBack() = hiding { hide ->
+        speed = 0
+        change = { frame, luma -> covered(FRAMES - 1 - frame, luma) }
+        editor.seek(1.6)
+        hide.hide(box)
+        hide.followed()
+        editor.check(hide.doubt as HideDoubt.At)
+        val area = hide.areas.single()
+        assertEquals(HideDoubt.Here(area.id, before = true), hide.doubt)
+        hide.leaveOutLoss(area.id)
+        hide.followed()
+        assertEquals(40 / 30.0, hide.areas.single().start, 0.1)
         assertNull(editor.firstUnchecked)
     }
 
