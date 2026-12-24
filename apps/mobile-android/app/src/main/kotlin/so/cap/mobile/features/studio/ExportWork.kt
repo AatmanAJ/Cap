@@ -178,7 +178,7 @@ internal class ExportWork(
         const val AGAIN = 1.2
 
         /** A picture half as large has half the pixels but more than half the detail. */
-        const val DETAIL = 0.65
+        const val DETAIL = 0.55
 
         fun share(at: StudioRect, track: VideoTrack): Double =
             AGAIN * (at.width * at.height / (track.width * track.height)).pow(DETAIL)

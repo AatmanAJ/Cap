@@ -2,14 +2,19 @@ package so.cap.mobile.features.studio
 
 import android.media.MediaMetadataRetriever
 import android.os.Debug
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.MainScope
@@ -26,15 +31,18 @@ import so.cap.kit.CaptionSettings
 import so.cap.kit.CaptionStyle
 import so.cap.kit.CaptionTrack
 import so.cap.kit.EditRange
+import so.cap.kit.EditTimeline
 import so.cap.kit.HiddenArea
 import so.cap.kit.HideBox
 import so.cap.kit.HideKey
+import so.cap.kit.RemainingTime
 import so.cap.kit.SpokenWord
 import so.cap.kit.StudioProject
 import so.cap.kit.StudioRecording
 import so.cap.kit.StudioTrack
 import so.cap.kit.ZoomSegment
 import so.cap.mobile.CapApplication
+import so.cap.mobile.features.edit.playPreview
 
 /**
  * Exports a 60 s 1080 x 2400 recording six ways and logs time, memory and size under `CapExport`.
@@ -45,6 +53,8 @@ import so.cap.mobile.CapApplication
 @RunWith(AndroidJUnit4::class)
 class StudioExportBenchmark {
     private val arguments = InstrumentationRegistry.getArguments()
+    private val label by lazy { checkNotNull(arguments.getString("capBenchmark")) }
+    private val runs = arguments.getString("capBenchmarkRuns")?.toInt() ?: 2
     private val app = ApplicationProvider.getApplicationContext<CapApplication>()
     private val directory by lazy {
         File(app.getExternalFilesDir(null), "bench").apply { mkdirs() }
@@ -217,10 +227,38 @@ class StudioExportBenchmark {
         }
     }
 
+    @OptIn(UnstableApi::class)
+    @Test
+    fun iPlayingWithAHiddenArea() {
+        val length = 12.0
+        val area =
+            HiddenArea("area", 0.0, length, listOf(HideKey(0.0, HideBox(0.1, 0.4, 0.8, 0.12))))
+        val timeline = EditTimeline(duration(screen), listOf(EditRange(0.0, length)))
+        repeat(runs) { run ->
+            val shown = ConcurrentLinkedQueue<Long>()
+            val asked = SystemClock.elapsedRealtimeNanos()
+            val worked = Process.getElapsedCpuTime()
+            playPreview(timeline, screen, area, 1080, 2400) {
+                shown += SystemClock.elapsedRealtimeNanos()
+            }
+            val gaps = shown.toList().zipWithNext { a, b -> (b - a) / 1e6 }.sorted()
+            Log.i(
+                "CapExport",
+                "$label playing run=$run frames=${shown.size} first=%.0fms cpu=%dms gaps median=%.0f p95=%.0f most=%.0f over50=%d"
+                    .format(
+                        (shown.first() - asked) / 1e6,
+                        Process.getElapsedCpuTime() - worked,
+                        gaps[gaps.size / 2],
+                        gaps[gaps.size * 95 / 100],
+                        gaps.last(),
+                        gaps.count { it > 50 },
+                    ),
+            )
+        }
+    }
+
     private fun measure(name: String, project: StudioProject, captions: CaptionTrack? = null) {
-        val label = checkNotNull(arguments.getString("capBenchmark"))
         val out = File(directory, "$label-$name.mp4")
-        val runs = arguments.getString("capBenchmarkRuns")?.toInt() ?: 2
         repeat(runs) { run ->
             Runtime.getRuntime().gc()
             val before = pss()
@@ -244,8 +282,16 @@ class StudioExportBenchmark {
                     )
                     .size()
             out.delete()
+            val remaining = RemainingTime()
+            val told = ArrayList<Pair<Double, Long?>>()
+            val course = ArrayList<Pair<Double, Float>>()
             val started = SystemClock.elapsedRealtimeNanos()
-            export(project, captions, out)
+            export(project, captions, out) { fraction ->
+                val elapsed = (SystemClock.elapsedRealtimeNanos() - started) / 1e9
+                val left = remaining.at(elapsed, fraction.toDouble())
+                told += elapsed to left?.let { ceil(it).toLong() }
+                course += elapsed to fraction
+            }
             val wall = (SystemClock.elapsedRealtimeNanos() - started) / 1e9
             sampler.shutdown()
             sampler.awaitTermination(5, TimeUnit.SECONDS)
@@ -263,7 +309,27 @@ class StudioExportBenchmark {
                         length,
                     ),
             )
+            Log.i("CapExport", "$label $name run=$run left ${timeTold(told, wall)}")
+            for (part in course.chunked(COURSE_LINE)) Log.i(
+                "CapExport",
+                part.joinToString(" ", "$label $name run=$run course ") { (elapsed, fraction) ->
+                    "%.2f:%.4f".format(elapsed, fraction)
+                },
+            )
         }
+    }
+
+    /** What the screen said was left, whenever it changed, and what was. */
+    private fun timeTold(told: List<Pair<Double, Long?>>, wall: Double): String {
+        var last: String? = null
+        return told
+            .mapNotNull { (elapsed, left) ->
+                val said = exportTimeLeft(app.resources, left)
+                if (said == last) return@mapNotNull null
+                last = said
+                "%.1fs: %s (%.1f)".format(elapsed, said, wall - elapsed)
+            }
+            .joinToString("; ")
     }
 
     private fun pss(): Long = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss.toLong()
@@ -282,6 +348,7 @@ class StudioExportBenchmark {
         screen: File = this.screen,
         camera: File? = this.camera.takeIf { project.recording.camera != null },
         quality: ExportQuality = ExportQuality.FULL_HD,
+        onProgress: (Float) -> Unit = {},
     ) {
         val result = CompletableDeferred<StudioExportResult>()
         val scope = MainScope()
@@ -296,7 +363,7 @@ class StudioExportBenchmark {
                 captions,
                 out,
                 scope,
-                onProgress = {},
+                onProgress = onProgress,
                 onFinished = { result.complete(it) },
             )
         }
@@ -306,6 +373,7 @@ class StudioExportBenchmark {
     }
 
     private companion object {
+        const val COURSE_LINE = 200
         const val SECONDS = 60
     }
 }

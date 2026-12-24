@@ -33,6 +33,18 @@ internal class ExportFile(private val out: File) {
 
     fun open(): Mp4Output = Mp4Output(stream())
 
+    private val free: Long
+        get() = checkNotNull(out.parentFile).usableSpace
+
+    /** Whether a write that failed did so for want of room. */
+    val phoneIsFull: Boolean
+        get() = free < FULL
+
+    /** What is there now makes room for what comes. */
+    fun checkRoom(bytes: Long) {
+        if (free + out.length() < bytes + FULL) throw PhoneFull()
+    }
+
     @Synchronized
     private fun stream(): FileOutputStream {
         if (cancelled) throw CancellationException()
@@ -73,6 +85,10 @@ internal class ExportFile(private val out: File) {
         out.delete()
     }
 }
+
+internal class PhoneFull : IOException("Not enough room for the export")
+
+private const val FULL = 1_000_000L
 
 /** An MP4 being written: one track of pictures and one of sound, each from its own thread. */
 @OptIn(UnstableApi::class)

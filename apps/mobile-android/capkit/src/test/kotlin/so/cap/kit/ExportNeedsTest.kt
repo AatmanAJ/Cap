@@ -40,14 +40,14 @@ class ExportNeedsTest {
     fun theSizeIsWhatWasRecordedTimesTheShareThatIsNeeded() {
         val all = recorded.bytes(0, 300).toDouble()
         val whole = frames(EditRange(0.0, 10.0))
-        assertEquals(1.0, needs(whole).bytes / all, 0.15)
-        assertEquals(0.5, needs(whole, share = 0.5).bytes / all, 0.1)
+        assertEquals(1.1, needs(whole).bytes / all, 0.15)
+        assertEquals(0.55, needs(whole, share = 0.5).bytes / all, 0.1)
     }
 
     @Test
     fun onlyWhatIsKeptCounts() {
         val scrolling = needs(frames(EditRange(6.0, 9.0))).bytes
-        assertEquals(1.0, scrolling / recorded.bytes(180, 270).toDouble(), 0.15)
+        assertEquals(1.1, scrolling / recorded.bytes(180, 270).toDouble(), 0.15)
     }
 
     @Test
@@ -83,5 +83,32 @@ class ExportNeedsTest {
     fun aClipThatStartsInsideAGroupPaysForAWholePicture() {
         val needs = needs(frames(EditRange(1.0, 1.5)))
         assertTrue("${needs.bytes}", needs.bytes > 60_000)
+    }
+
+    @Test
+    fun theVideoGetsTheSizeItWasSaidToWhateverTheEncoderIsLike() {
+        val whole = frames(EditRange(0.0, 10.0), EditRange(0.0, 10.0), EditRange(5.0, 10.0))
+        for (habit in listOf(0.6, 0.8, 1.0)) {
+            val needs = needs(whole)
+            var made = 0L
+            for ((index, frame) in whole.withIndex()) {
+                val bytes = (needs.bitrate(index) / 30 / 8 * habit).toInt()
+                needs.encoded(frame.outputUs, bytes, whole = index % 60 == 0)
+                made += bytes
+            }
+            assertEquals("$habit", 1.0, made / needs.bytes.toDouble(), 0.1)
+        }
+    }
+
+    @Test
+    fun aGuessedSizeIsNotSaidToTheLastByte() {
+        fun shown(bytes: Long) = ExportSize(bytes, exact = false).shown
+        assertEquals(17_000_000, shown(17_240_000))
+        assertEquals(38_000_000, shown(38_290_000))
+        assertEquals(65_000_000, shown(66_900_000))
+        assertEquals(4_400_000, shown(4_321_000))
+        assertEquals(100_000_000, shown(98_000_000))
+        assertEquals(0, shown(0))
+        assertEquals(38_290_123, ExportSize(38_290_123, exact = true).shown)
     }
 }

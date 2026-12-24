@@ -6,10 +6,13 @@ import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
+import android.system.ErrnoException
+import android.system.Os
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.WorkInfo
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,7 @@ import so.cap.mobile.FreshAppState
 import so.cap.mobile.LIST_HEIGHT
 import so.cap.mobile.LIST_ROW
 import so.cap.mobile.LIST_WIDTH
+import so.cap.mobile.R
 import so.cap.mobile.listVideo
 import so.cap.mobile.services.StudioExportWorker
 import so.cap.mobile.solidVideo
@@ -110,6 +114,42 @@ class StudioExportsTest {
         saved.forEach { app.contentResolver.delete(it, null, null) }
         assertEquals(1, saved.size)
         onMain { exports.seen() }
+    }
+
+    @Test
+    fun anExportThatFindsNoRoomSaysSoAndIsMadeOnceThereIsSome() {
+        val request = request(2)
+        val filler = File(app.cacheDir, "filler")
+        val full =
+            try {
+                fillPhone(filler)
+                onMain { exports.start(request, null) }
+                runBlocking { finished(exports) }.result
+            } finally {
+                filler.delete()
+            }
+
+        assertEquals(StudioBatchResult.Failed(R.string.export_failed_space), full)
+
+        onMain { exports.start(request, null) }
+        val file =
+            (runBlocking { finished(exports) }.result as StudioBatchResult.Done).files.single()
+        assertTrue(file.length() > 0)
+        onMain { exports.seen() }
+    }
+
+    /** Leaves less room than any export takes. */
+    private fun fillPhone(filler: File) {
+        RandomAccessFile(filler, "rw").use { file ->
+            var piece = app.cacheDir.usableSpace
+            while (app.cacheDir.usableSpace > 500_000 && piece > 100_000) {
+                try {
+                    Os.posix_fallocate(file.fd, file.length(), piece)
+                } catch (_: ErrnoException) {
+                    piece /= 2
+                }
+            }
+        }
     }
 
     private fun videos(name: String): List<Uri> {

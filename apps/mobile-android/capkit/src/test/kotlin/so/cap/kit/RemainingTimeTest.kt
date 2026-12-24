@@ -55,6 +55,17 @@ class RemainingTimeTest {
     }
 
     @Test
+    fun workThatOutlastsItsTimeIsNotSaidToBeDone() {
+        val time = RemainingTime()
+        for (second in 0..8) time.at(second.toDouble(), second * 0.1)
+
+        for (half in 1..4) {
+            val left = checkNotNull(time.at(10.0 + half * 0.5, 0.9 + half * 0.01))
+            assertTrue("$left", left > 0)
+        }
+    }
+
+    @Test
     fun neverGoesBelowZero() {
         val time = RemainingTime()
         for (second in 0..9) time.at(second.toDouble(), second * 0.1)

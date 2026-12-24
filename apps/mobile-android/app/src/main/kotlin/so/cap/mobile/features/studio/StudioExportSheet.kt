@@ -162,7 +162,7 @@ private fun Choosing(
             ) {
                 if (size != null)
                     Text(
-                        Formatter.formatShortFileSize(context, size.bytes).let {
+                        Formatter.formatShortFileSize(context, size.shown).let {
                             if (size.exact) it else stringResource(R.string.export_size, it)
                         },
                         Modifier.padding(horizontal = 20.dp).testTag("export-size"),
@@ -276,7 +276,7 @@ internal fun ExportQualityChoice(
             stringResource(
                 if (size.exact) R.string.export_quality_exact_size else guessed,
                 name,
-                Formatter.formatShortFileSize(context, size.bytes),
+                Formatter.formatShortFileSize(context, size.shown),
             )
     }
 }

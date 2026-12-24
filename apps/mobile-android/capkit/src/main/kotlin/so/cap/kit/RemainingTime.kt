@@ -29,7 +29,11 @@ class RemainingTime {
         if (done > 0) {
             val expected = elapsed + (1 - fraction) * (elapsed - from.elapsed) / done
             val shown = end
-            if (shown == null || abs(expected - shown) > max(SLACK, (expected - elapsed) * DRIFT))
+            if (
+                shown == null ||
+                    shown <= elapsed ||
+                    abs(expected - shown) > max(SLACK, (expected - elapsed) * DRIFT)
+            )
                 end = expected
         }
         return end?.let { max(0.0, it - elapsed) }

@@ -1,12 +1,24 @@
 package so.cap.kit
 
+import kotlin.math.floor
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /** How many bytes a video takes. [exact] when it is a copy of one that is already there. */
-data class ExportSize(val bytes: Long, val exact: Boolean)
+data class ExportSize(val bytes: Long, val exact: Boolean) {
+    /** No finer than a guess can be: 1.7, 4.4, 17, 38 or 65 MB. */
+    val shown: Long
+        get() {
+            if (exact || bytes <= 0) return bytes
+            val whole = 10.0.pow(floor(log10(bytes.toDouble())))
+            val step = whole / if (bytes < 2 * whole) 10 else if (bytes < 5 * whole) 5 else 2
+            return ((bytes / step).roundToLong() * step).roundToLong()
+        }
+}
 
 /** A video some of an export's pictures are made of, and how much of its bytes they need. */
 class ExportSource(val samples: SampleTimes, val share: Double)
@@ -27,12 +39,23 @@ class ExportNeeds(
 ) {
     private val bitrates: IntArray
 
+    /** What the pictures before each one, and then all of them, are likely to take, in bits. */
+    private val expected: DoubleArray
+    private var made = 0L
+
+    /**
+     * How much more to ask for than was planned, so that the video gets the size it was said to.
+     */
+    @Volatile private var correction = 1.0
+
     /** What the pictures are likely to take, in bytes. */
     val bytes: Long
+        get() = (expected.last() / 8).roundToLong()
 
     init {
         val whole = DoubleArray(frames.size)
         val changes = DoubleArray(frames.size)
+        val likely = DoubleArray(frames.size)
         var before: ExportFrame? = null
         frames.forEachIndexed { index, frame ->
             for ((source, last, now) in
@@ -51,11 +74,16 @@ class ExportNeeds(
                         samples.bytes(max(last, group) + 1, now + 1) * 8 * source.share
                     else picture
             }
-            if (moving(frame)) changes[index] = max(changes[index], MOVING * most / rate)
+            likely[index] = changes[index] * AGAIN
+            if (moving(frame)) {
+                changes[index] = max(changes[index], MOVING * most / rate)
+                likely[index] = max(likely[index], MOVED * most / rate)
+            }
             before = frame
         }
         val still = average(whole, GROUP_US / 2)
         val motion = average(changes, MOMENT_US)
+        val used = average(likely, MOMENT_US)
         val wanted = DoubleArray(frames.size) { (still[it] + motion[it] * SPARE) * rate }
         val lasting = average(wanted, GROUP_US)
         bitrates =
@@ -64,10 +92,9 @@ class ExportNeeds(
                     .coerceIn(LEAST * most, BURST * most)
                     .roundToInt()
             }
-        bytes =
-            (frames.indices.sumOf { min(still[it] + motion[it], bitrates[it].toDouble() / rate) } /
-                    8)
-                .roundToLong()
+        expected = DoubleArray(frames.size + 1)
+        for (index in frames.indices) expected[index + 1] =
+            expected[index] + min(still[index] + used[index], bitrates[index].toDouble() / rate)
     }
 
     /** What pictures get on average from [around] before each one to as long after it. */
@@ -85,7 +112,28 @@ class ExportNeeds(
     }
 
     /** What to ask of an encoder, in bits a second, from picture [index] on. */
-    fun bitrate(index: Int): Int = bitrates[index]
+    fun bitrate(index: Int): Int =
+        (bitrates[index] * correction).coerceIn(LEAST * most, BURST * most).roundToInt()
+
+    /**
+     * Notes what the encoder made of the picture at [timeUs]. Encoders differ in what they do with
+     * what they are asked for, so after every group the next ones make up for it.
+     */
+    fun encoded(timeUs: Long, bytes: Int, whole: Boolean) {
+        if (whole && made > 0) {
+            val next = frames.indexAt(timeUs)
+            val later = frames.indexAt(timeUs + MAKE_UP_US)
+            val planned = expected[later] - expected[next]
+            if (planned > 0)
+                correction = (1 - (made * 8 - expected[next]) / planned).coerceIn(LESS, MORE)
+        }
+        made += bytes
+    }
+
+    private fun List<ExportFrame>.indexAt(timeUs: Long): Int {
+        val found = binarySearch { it.outputUs.compareTo(timeUs) }
+        return if (found < 0) -found - 1 else found
+    }
 
     private companion object {
         /** An encoder makes a whole picture this often. */
@@ -94,8 +142,17 @@ class ExportNeeds(
 
         /** Pictures that move lose detail each time they are compressed, unless they get more. */
         const val SPARE = 1.8
+
+        /** How much of that an encoder uses. */
+        const val AGAIN = 1.2
         const val LEAST = 0.05
         const val MOVING = 0.75
+        const val MOVED = 0.65
+
+        /** How long a group too large or too small is made up for, and how far that may go. */
+        const val MAKE_UP_US = 3_000_000L
+        const val LESS = 0.6
+        const val MORE = 1.5
 
         /** What a fast scroll may take for a moment, as the recorder allows it to. */
         const val BURST = 2.5

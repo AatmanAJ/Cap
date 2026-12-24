@@ -135,10 +135,14 @@ internal class ExportRun(
                         export()
                         null
                     } catch (error: Exception) {
+                        val full = error is PhoneFull || file.phoneIsFull
                         file.discard()
                         if (!cancelled) Log.w(TAG, "Studio export failed", error)
-                        if (error is EncoderFailed) R.string.export_failed_encoder
-                        else R.string.export_failed
+                        when {
+                            error is EncoderFailed -> R.string.export_failed_encoder
+                            full -> R.string.export_failed_space
+                            else -> R.string.export_failed
+                        }
                     }
                 onFinished(failure)
             }
@@ -169,7 +173,9 @@ internal class ExportRun(
     }
 
     private fun export() {
-        if (file.holds(key) || (work.copiesAll && copyWhole())) return
+        if (file.holds(key)) return
+        file.checkRoom(work.size()?.bytes ?: 0)
+        if (work.copiesAll && copyWhole()) return
         var software = Software()
         var copying = work.parts != null
         while (true) {
@@ -369,7 +375,7 @@ internal class ExportRun(
             }
 
         fun draw(shots: List<ExportFrame>, sink: EncodedPictures) =
-            PictureEncoder(format, software.encoder, sink).use { encoder ->
+            PictureEncoder(format, software.encoder, Weighed(sink)).use { encoder ->
                 canvas.attach(encoder.input, format.width, format.height)
                 for (shot in shots) {
                     checkRunning()
@@ -383,6 +389,13 @@ internal class ExportRun(
                 encoder.finish()
                 canvas.detach()
             }
+
+        private inner class Weighed(private val sink: EncodedPictures) : EncodedPictures by sink {
+            override fun encoded(data: ByteBuffer, info: MediaCodec.BufferInfo) {
+                needs.encoded(info.presentationTimeUs, info.size, info.isSync)
+                sink.encoded(data, info)
+            }
+        }
 
         override fun close() {
             scene.release()

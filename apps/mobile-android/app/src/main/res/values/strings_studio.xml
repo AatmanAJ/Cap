@@ -106,6 +106,7 @@
     <string name="studio_recording_saved">Ready to edit</string>
     <string name="export_failed">Cap couldn\'t export your video. Your recording is still on this phone, so you can try again.</string>
     <string name="export_failed_encoder">This phone can\'t encode video at this size. Try 720p.</string>
+    <string name="export_failed_space">There isn\'t enough space for this video. Free some up on your phone, then try again.</string>
     <string name="export_saved">Saved to your phone</string>
     <string name="export_place">In Movies, in the Cap folder</string>
     <string name="export_save_failed">Cap couldn\'t save the video to your phone.</string>
