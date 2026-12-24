@@ -293,7 +293,10 @@ class StudioRecordingService : Service() {
                 val floating = overlay.takeIf { countdown.counts }
                 val leaving = async {
                     if (!leaves || (countdown.counts && floating == null)) return@async false
-                    launch { if (floating?.takeOver() == false) countOnThePage() }
+                    if (floating?.takeOver() == false) {
+                        countOnThePage()
+                        return@async false
+                    }
                     window.leave()
                     true
                 }
