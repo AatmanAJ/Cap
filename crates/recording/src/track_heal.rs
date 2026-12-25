@@ -790,12 +790,14 @@ mod tests {
                         cursor: None,
                         keyboard: None,
                         display_notch: None,
+                        audio_only: false,
                         cursor_shape_version: None,
                     }],
                     cursors: Cursors::default(),
                     status: None,
                     cursor_shape_version: 0,
                     audio_only: false,
+                    blank: false,
                 },
             })),
         }
@@ -848,6 +850,35 @@ mod tests {
             .collect();
         let project = display_project(&timestamps, |display| get_video_fps(display).unwrap());
         assert_eq!(stored_display_fps(project.path()), 30);
+        assert!(!heal_average_display_fps(project.path()).unwrap());
+        assert_eq!(stored_display_fps(project.path()), 30);
+    }
+
+    #[test]
+    fn a_jittered_variable_rate_display_at_its_average_is_healed() {
+        let timestamps: Vec<Duration> = (0..24u64)
+            .flat_map(|burst| (0..5).map(move |i| (burst, burst * 20 + i)))
+            .map(|(burst, slot)| {
+                let jitter_us = (burst * 7919 + slot * 104_729) % 2_000;
+                Duration::from_nanos(slot * 1_000_000_000 / 30 + jitter_us * 1_000)
+            })
+            .collect();
+        let project = display_project(&timestamps, |display| get_video_fps(display).unwrap());
+        let average = stored_display_fps(project.path());
+        assert!(average < 10, "fixture averages {average} fps");
+
+        assert!(heal_average_display_fps(project.path()).unwrap());
+        assert_eq!(stored_display_fps(project.path()), 30);
+        assert!(!heal_average_display_fps(project.path()).unwrap());
+        assert_eq!(stored_display_fps(project.path()), 30);
+    }
+
+    #[test]
+    fn a_display_fps_that_differs_from_its_track_is_left_alone() {
+        let timestamps: Vec<Duration> = (0..180u64)
+            .map(|i| Duration::from_nanos(i * 1_000_000_000 / 60))
+            .collect();
+        let project = display_project(&timestamps, |_| 30);
         assert!(!heal_average_display_fps(project.path()).unwrap());
         assert_eq!(stored_display_fps(project.path()), 30);
     }
@@ -1234,6 +1265,11 @@ mod tests {
                 glide_direction: Default::default(),
                 glide_speed: 0.5,
                 instant_animation: false,
+                in_speed: 1.0,
+                out_speed: 1.0,
+                instant_in: false,
+                instant_out: false,
+                separate_transition_speeds: false,
                 edge_snap_ratio: 0.25,
             }],
             scene_segments: vec![],
@@ -1386,6 +1422,11 @@ mod tests {
                 glide_direction: Default::default(),
                 glide_speed: 0.5,
                 instant_animation: false,
+                in_speed: 1.0,
+                out_speed: 1.0,
+                instant_in: false,
+                instant_out: false,
+                separate_transition_speeds: false,
                 edge_snap_ratio: 0.25,
             }],
             scene_segments: vec![],
