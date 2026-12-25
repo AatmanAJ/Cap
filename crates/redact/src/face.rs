@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use anyhow::{Context, ensure};
 use cap_project::{
     RedactCategory,
@@ -9,7 +11,7 @@ use serde::Deserialize;
 use crate::{
     analyze::{merge_overlapping, region_id, simplify_keys},
     image::{GrayImage, Rect, RgbImage},
-    motion::ChangeMap,
+    motion::{ChangeMap, Flow, Step},
 };
 
 #[derive(Deserialize)]
@@ -19,6 +21,8 @@ struct Thresholds {
 }
 
 const MISS_SECONDS: f64 = 0.25;
+/// Changed frames a new face is followed back through.
+const HISTORY: usize = 900;
 const TILE: f32 = 1216.;
 const MARGIN: f32 = 16.;
 const COARSE_STEP: f32 = 4.;
@@ -30,16 +34,99 @@ pub(crate) struct Tracks {
     segment: u32,
     to_track: f32,
     live: Vec<Track>,
-    /// Faces that scrolled off the screen, kept in step with those still on it:
-    /// one coming back is hidden before enough of it shows to be detected.
-    away: Vec<Rect>,
-    closed: Vec<RedactionRegion>,
+    /// Faces that scrolled out of view, kept in step with the page: one coming
+    /// back is hidden before enough of it shows to be detected.
+    away: Vec<Face>,
+    closed: Vec<Path>,
+    /// When the screen changed, and how the page moved each time.
+    history: VecDeque<(f64, Option<Flow>)>,
 }
 
 struct Track {
-    rect: Rect,
+    face: Face,
+    path: Path,
     missing_since: Option<f64>,
-    region: RedactionRegion,
+}
+
+#[derive(Clone, Copy)]
+struct Face {
+    rect: Rect,
+    /// The part of the screen the face scrolls in, once it has.
+    pane: Option<Rect>,
+    look: Look,
+}
+
+/// Where a face was, from each time on.
+struct Path {
+    stops: Vec<(f64, Rect)>,
+    end: f64,
+}
+
+impl Path {
+    fn at(&self, time: f64) -> Option<Rect> {
+        let after = self.stops.partition_point(|(t, _)| *t <= time);
+        self.stops[..after].last().map(|(_, rect)| *rect)
+    }
+
+    fn put(&mut self, time: f64, rect: Rect) {
+        let at = self.stops.partition_point(|(t, _)| *t < time);
+        match self.stops.get_mut(at) {
+            Some(stop) if stop.0 == time => stop.1 = rect,
+            _ => self.stops.insert(at, (time, rect)),
+        }
+    }
+}
+
+/// A few pixels of a face, to tell it from something else in its place.
+#[derive(Clone, Copy)]
+struct Look([Option<u8>; 64]);
+
+impl Look {
+    fn points(rect: Rect) -> impl Iterator<Item = (f32, f32)> {
+        (0..64).map(move |i| {
+            let (x, y) = ((i % 8) as f32 + 0.5, (i / 8) as f32 + 0.5);
+            (rect.x + rect.w * x / 8., rect.y + rect.h * y / 8.)
+        })
+    }
+
+    fn new(image: &GrayImage, rect: Rect, shows: impl Fn(f32, f32) -> bool) -> Self {
+        let mut points = Self::points(rect);
+        Self(std::array::from_fn(|_| {
+            let (x, y) = points.next()?;
+            shows(x, y).then(|| image.get(x as i32, y as i32))
+        }))
+    }
+
+    /// Whether what shows at `rect` is still this face; `None` while too
+    /// little of it shows to tell.
+    fn matches(
+        &self,
+        image: &GrayImage,
+        rect: Rect,
+        shows: impl Fn(f32, f32) -> bool,
+    ) -> Option<bool> {
+        let (mut sum, mut count) = (0, 0);
+        for (pixel, (x, y)) in self.0.iter().zip(Self::points(rect)) {
+            if let Some(pixel) = pixel
+                && shows(x, y)
+            {
+                sum += u32::from(pixel.abs_diff(image.get(x as i32, y as i32)));
+                count += 1;
+            }
+        }
+        (count >= 16).then(|| sum <= count * 16)
+    }
+}
+
+fn mask(rect: Rect, screen: Rect) -> Rect {
+    rect.expand(rect.w * 0.38, rect.h * 0.39)
+        .translate(0., -rect.h * 0.09)
+        .overlap(&screen)
+}
+
+fn covers(outer: Rect, inner: Rect, screen: Rect) -> bool {
+    let inner = mask(inner, screen);
+    mask(outer, screen).intersection(&inner) >= 0.99 * inner.area()
 }
 
 impl Tracks {
@@ -50,6 +137,7 @@ impl Tracks {
             live: Vec::new(),
             away: Vec::new(),
             closed: Vec::new(),
+            history: VecDeque::from([(0., None)]),
         }
     }
 
@@ -59,7 +147,7 @@ impl Tracks {
         let touched = self
             .live
             .iter()
-            .map(|track| track.rect)
+            .map(|track| track.face.rect)
             .filter(|rect| changed.intersects(rect.scale(self.to_track)))
             .map(|rect| {
                 rect.expand(rect.w * 0.5, rect.h * 0.5)
@@ -76,60 +164,57 @@ impl Tracks {
         changed: &ChangeMap,
         mut found: Vec<Rect>,
     ) {
-        let (w, h) = (current.width as f32, current.height as f32);
-        let mask = |r: Rect| {
-            r.expand(r.w * 0.38, r.h * 0.39)
-                .translate(0., -r.h * 0.09)
-                .clamp_to(current.width, current.height)
+        let screen = Rect::new(0., 0., current.width as f32, current.height as f32);
+        let mut moved = false;
+        if let Some(previous) = previous
+            && !changed.is_empty()
+        {
+            let flow = Flow::between(previous, current, changed, self.to_track);
+            self.history.push_back((time, Some(flow)));
+            if self.history.len() > HISTORY {
+                self.history.pop_front();
+            }
+            moved = true;
+        }
+        let flow = self
+            .history
+            .back()
+            .and_then(|(_, flow)| flow.as_ref())
+            .filter(|_| moved);
+        let follow = |face: &Face| match flow {
+            Some(flow) => flow.forward(face.rect, face.pane),
+            None => Some(Step::still(face.rect, face.pane)),
         };
-        let key = |t: f64, m: Rect| RedactionKey {
-            t,
-            x: m.x / w,
-            y: m.y / h,
-            w: m.w / w,
-            h: m.h / h,
-        };
-        let shown = |r: Rect| r.clamp_to(current.width, current.height).area() > 0.;
-        let whole = |r: Rect| r.x >= 0. && r.y >= 0. && r.right() <= w && r.bottom() <= h;
-        let step = |track: &Track, hint| {
-            if track.missing_since.is_some() {
-                None
-            } else if !changed.intersects(track.rect.scale(self.to_track)) {
-                Some((0., 0.))
-            } else {
-                motion(previous?, current, track.rect, hint)
+        let shows = |step: Step| {
+            move |x: f32, y: f32| {
+                screen.contains(x, y)
+                    && step.pane.is_none_or(|pane| pane.contains(x, y))
+                    && !flow.is_some_and(|flow| flow.blocks(step.way, x, y))
             }
         };
-        let mut moves = self
-            .live
-            .iter()
-            .filter(|track| whole(track.rect))
-            .filter_map(|track| Some((track.rect, step(track, None)?)))
-            .collect::<Vec<_>>();
-        let shared = moves
-            .iter()
-            .filter(|a| moves.iter().filter(|b| a.1 == b.1).count() > 1)
-            .copied()
-            .collect::<Vec<_>>();
-        if !shared.is_empty() {
-            moves = shared;
-        }
-        let nearest = |to: Rect| {
-            let away = |r: Rect| (r.x - to.x).abs() + (r.y - to.y).abs();
-            moves
-                .iter()
-                .min_by(|a, b| away(a.0).total_cmp(&away(b.0)))
-                .copied()
-        };
-        let away = std::mem::take(&mut self.away);
+
+        self.away.retain_mut(|face| {
+            let Some(step) = follow(face) else {
+                return false;
+            };
+            (face.rect, face.pane) = (step.rect, step.pane);
+            let back = face.look.matches(current, face.rect, shows(step));
+            if back == Some(true) && !found.iter().any(|f| f.iou(&face.rect) > 0.25) {
+                found.push(face.rect);
+            }
+            back.is_none() && near(face.rect, screen)
+        });
+
+        let mut grown = Vec::new();
         let mut live = Vec::with_capacity(self.live.len());
         for mut track in std::mem::take(&mut self.live) {
-            let rect = track.rect;
-            let moved = match nearest(rect) {
-                Some((own, moved)) if own == rect => Some(moved),
-                other => step(&track, other.map(|(_, moved)| moved)),
-            };
-            let predicted = moved.map_or(rect, |(x, y)| rect.translate(x, y));
+            let rect = track.face.rect;
+            let followed = follow(&track.face);
+            let step = followed.unwrap_or(Step::still(rect, track.face.pane));
+            let predicted = step.rect;
+            let kept = followed.is_some()
+                && (track.missing_since.is_none()
+                    || track.face.look.matches(current, predicted, shows(step)) == Some(true));
             let best = found
                 .iter()
                 .enumerate()
@@ -137,156 +222,154 @@ impl Tracks {
                 .filter(|(_, iou)| *iou > 0.25)
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(i, _)| found.swap_remove(i));
+            let view = step.pane.map_or(screen, |pane| pane.overlap(&screen));
+            let whole = predicted.intersection(&view) >= 0.99 * predicted.area();
             let next = match best {
-                Some(face) if moved.is_none() || whole(predicted) => face,
+                Some(face) if followed.is_none() || whole => face,
                 Some(face) => predicted.union(&face),
                 None => predicted,
             };
-            let left = !shown(next);
-            if best.is_some() || moved.is_some() {
+            (track.face.rect, track.face.pane) = (next, step.pane);
+            let left = best.is_none() && !Look::points(next).any(|(x, y)| shows(step)(x, y));
+            if best.is_some() || kept {
                 track.missing_since = None;
             }
             if left
                 || (best.is_none()
-                    && moved.is_none()
+                    && !kept
                     && time - *track.missing_since.get_or_insert(time) > MISS_SECONDS)
             {
-                track.region.end = time;
-                self.closed.push(track.region);
+                track.path.end = time;
+                self.closed.push(track.path);
                 if left {
-                    self.away.push(next);
+                    self.away.push(track.face);
                 }
                 continue;
             }
+            if best.is_some() && whole {
+                track.face.look = Look::new(current, next, shows(step));
+            }
             if next != rect {
-                let keys = &mut track.region.keys;
-                if let Some(&last) = keys.last()
-                    && time - 1e-4 > last.t
-                {
-                    keys.push(RedactionKey {
-                        t: time - 1e-4,
-                        ..last
-                    });
-                }
-                keys.push(key(time, mask(next)));
-                track.rect = next;
+                track.path.put(time, next);
+            }
+            if best.is_some() && followed.is_some() && !covers(predicted, next, screen) {
+                grown.push(live.len());
             }
             live.push(track);
         }
-        for rect in away {
-            let Some((_, (x, y))) = nearest(rect) else {
-                continue;
-            };
-            let rect = rect.translate(x, y);
-            if !shown(rect) {
-                if rect.x.abs() < 2. * w && rect.y.abs() < 2. * h {
-                    self.away.push(rect);
-                }
-            } else if !found.iter().any(|face| face.iou(&rect) > 0.25) {
-                found.push(rect);
-            }
-        }
+
         found.sort_by(|a, b| b.area().total_cmp(&a.area()));
-        for face in found {
-            let rect = mask(face);
+        for rect in found {
             if live
                 .iter()
-                .any(|track| mask(track.rect).intersection(&rect) >= 0.99 * rect.area())
+                .any(|track| covers(track.face.rect, rect, screen))
             {
                 continue;
             }
-            let mut keys = vec![key(time, rect)];
-            let near = face.expand(face.w * 0.6, face.h * 0.6);
-            let entry = near.clamp_to(current.width, current.height);
-            if previous.is_some() && near != entry {
-                let entry = entry.union(&rect);
-                keys.insert(0, key(time - 1e-4, entry));
-                keys.insert(0, key((time - MISS_SECONDS).max(0.), entry));
-            }
+            grown.push(live.len());
             live.push(Track {
-                rect: face,
-                missing_since: None,
-                region: RedactionRegion {
-                    id: region_id(self.segment, RedactCategory::Face, time, &key(time, rect)),
-                    segment: self.segment,
-                    category: RedactCategory::Face,
-                    start: keys[0].t,
-                    end: time,
-                    keys,
+                face: Face {
+                    rect,
+                    pane: None,
+                    look: Look::new(current, rect, |x, y| screen.contains(x, y)),
                 },
+                path: Path {
+                    stops: vec![(time, rect)],
+                    end: f64::INFINITY,
+                },
+                missing_since: None,
             });
         }
         self.live = live;
+        for i in grown {
+            self.fill_back(i, screen);
+        }
+    }
+
+    /// Covers a face in the frames before it was found, for as long as the
+    /// page can be followed back.
+    fn fill_back(&mut self, i: usize, screen: Rect) {
+        let Face {
+            mut rect, mut pane, ..
+        } = self.live[i].face;
+        let mut earlier: Option<Path> = None;
+        let mut hidden = false;
+        for at in (1..self.history.len()).rev() {
+            let (from, until) = (self.history[at - 1].0, self.history[at].0);
+            let flow = self.history[at].1.as_ref();
+            let Some(step) = flow.and_then(|flow| flow.back(rect, pane)) else {
+                break;
+            };
+            (rect, pane) = (step.rect, step.pane);
+            if !near(rect, screen) {
+                break;
+            }
+            let view = pane.map_or(screen, |pane| pane.overlap(&screen));
+            if rect.intersection(&view) <= 0. {
+                hidden = true;
+                continue;
+            }
+            let apart = hidden || earlier.is_some();
+            let hides = |path: &Path| {
+                path.at(from).is_some_and(|own| {
+                    covers(own, rect, screen) || (apart && own.iou(&rect) > 0.25)
+                })
+            };
+            let ended = self.closed.iter().rev().take_while(|p| p.end >= until);
+            if self.live.iter().map(|t| &t.path).chain(ended).any(hides) {
+                break;
+            }
+            if std::mem::take(&mut hidden) {
+                self.closed.extend(earlier.replace(Path {
+                    stops: Vec::new(),
+                    end: until,
+                }));
+            }
+            let path = earlier.as_mut().unwrap_or(&mut self.live[i].path);
+            let own = path.at(from);
+            path.put(from, own.map_or(rect, |own| own.union(&rect)));
+        }
+        self.closed.extend(earlier);
+        self.closed.sort_by(|a, b| a.end.total_cmp(&b.end));
     }
 
     pub fn regions(&self, end: f64, w: f32, h: f32) -> impl Iterator<Item = RedactionRegion> + '_ {
-        self.closed
-            .iter()
-            .cloned()
-            .chain(self.live.iter().map(move |track| RedactionRegion {
-                end,
-                ..track.region.clone()
-            }))
-            .map(move |mut region| {
-                region.keys = simplify_keys(&region.keys, 0.5 / w, 0.5 / h);
-                region
-            })
+        let live = self.live.iter().map(|track| &track.path);
+        self.closed.iter().chain(live).map(move |path| {
+            let mut keys = Vec::<RedactionKey>::with_capacity(path.stops.len() * 2);
+            for (t, rect) in &path.stops {
+                if let Some(&last) = keys.last()
+                    && t - 1e-4 > last.t
+                {
+                    keys.push(RedactionKey {
+                        t: t - 1e-4,
+                        ..last
+                    });
+                }
+                let mask = mask(*rect, Rect::new(0., 0., w, h));
+                keys.push(RedactionKey {
+                    t: *t,
+                    x: mask.x / w,
+                    y: mask.y / h,
+                    w: mask.w / w,
+                    h: mask.h / h,
+                });
+            }
+            RedactionRegion {
+                id: region_id(self.segment, RedactCategory::Face, keys[0].t, &keys[0]),
+                segment: self.segment,
+                category: RedactCategory::Face,
+                start: keys[0].t,
+                end: path.end.min(end),
+                keys: simplify_keys(&keys, 0.5 / w, 0.5 / h),
+            }
+        })
     }
 }
 
-/// How far the content of `rect` moved, down, up or sideways. `hint` is the
-/// move of a face nearby, which holds for one that is leaving the screen.
-fn motion(
-    last: &GrayImage,
-    now: &GrayImage,
-    rect: Rect,
-    hint: Option<(f32, f32)>,
-) -> Option<(f32, f32)> {
-    const SAME: u32 = 8;
-    const ALIKE: u32 = 144;
-    let (w, h) = (now.width as i32, now.height as i32);
-    let seen = rect.clamp_to(now.width, now.height);
-    let step = (seen.w.min(seen.h) / 12.).max(1.) as usize;
-    let points = (seen.y as i32..seen.bottom() as i32)
-        .step_by(step)
-        .flat_map(|y| {
-            (seen.x as i32..seen.right() as i32)
-                .step_by(step)
-                .map(move |x| (x, y))
-        })
-        .map(|(x, y)| (x, y, last.get(x, y)))
-        .collect::<Vec<_>>();
-    let error = |dx: i32, dy: i32| {
-        let (mut sum, mut count) = (0, 0);
-        for &(x, y, value) in &points {
-            let (x, y) = (x + dx, y + dy);
-            if (0..w).contains(&x) && (0..h).contains(&y) {
-                sum += u32::from(now.data[(y * w + x) as usize].abs_diff(value));
-                count += 1;
-            }
-        }
-        (count > 0 && count * 4 >= points.len() as u32).then(|| sum * 16 / count)
-    };
-    let mut best = (error(0, 0)?, (0, 0));
-    if best.0 > SAME
-        && let Some((x, y)) = hint
-        && error(x as i32, y as i32).is_none_or(|error| error <= ALIKE)
-    {
-        return hint;
-    }
-    for d in 1..=(h / 6).min(320) {
-        if best.0 <= SAME {
-            break;
-        }
-        for shift in [(0, d), (0, -d), (d, 0), (-d, 0)] {
-            if let Some(error) = error(shift.0, shift.1)
-                && error < best.0
-            {
-                best = (error, shift);
-            }
-        }
-    }
-    (best.0 <= ALIKE).then_some((best.1.0 as f32, best.1.1 as f32))
+/// Whether a face out of view is still close enough to scroll back.
+fn near(rect: Rect, screen: Rect) -> bool {
+    rect.x.abs() < 4. * screen.w && rect.y.abs() < 4. * screen.h
 }
 
 /// Splits a side into tiles that share enough for every face the coarse pass
@@ -524,6 +607,23 @@ mod tests {
             let r = regions[0].rect_at(time).unwrap();
             assert!(r.y * 256. <= y - 10.);
             assert!((r.y + r.h) * 256. >= y + 28.);
+        }
+    }
+
+    #[test]
+    fn a_face_found_late_is_covered_since_it_came_into_view() {
+        let mut tracks = Tracks::new(0, 1.);
+        let changed = ChangeMap::full(128, 256);
+        tracks.update(0., None, &frame(100), &changed, vec![]);
+        tracks.update(0.1, Some(&frame(100)), &frame(67), &changed, vec![]);
+        let face = Rect::new(40., 34., 24., 24.);
+        tracks.update(0.2, Some(&frame(67)), &frame(34), &changed, vec![face]);
+        let regions = tracks.regions(0.3, 128., 256.).collect::<Vec<_>>();
+        assert_eq!(regions.len(), 1);
+        for (time, y) in [(0., 100.), (0.09, 100.), (0.1, 67.), (0.2, 34.)] {
+            let r = regions[0].rect_at(time).unwrap();
+            assert!(r.y * 256. <= y && (r.y + r.h) * 256. >= y + 24.);
+            assert!(r.h * 256. < 48.);
         }
     }
 
