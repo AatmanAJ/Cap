@@ -171,7 +171,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let mask = masks[in.index];
     let p = in.position.xy;
     let away = edge_distance(mask, p);
-    var alpha = clamp(0.5 - away, 0.0, 1.0);
+    var alpha = clamp(1.0 - away, 0.0, 1.0);
     if mask.feather > 0.0 {
         alpha = 1.0 - smoothstep(0.0, mask.feather, away);
     }

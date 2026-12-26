@@ -533,9 +533,9 @@ async fn a_picture_is_hidden_in_its_own_colours_and_nothing_beside_it_changes() 
                 let deepest = (0..4)
                     .max_by(|a, b| depth(*a).total_cmp(&depth(*b)))
                     .unwrap();
-                if depth(deepest) < -0.5 {
+                if depth(deepest) < -1. {
                     assert_eq!(before, after, "{style:?} changed the page at {x},{y}");
-                } else if depth(deepest) > 0.5 && depth(1 - deepest % 2 + deepest / 2 * 2) < -0.5 {
+                } else if depth(deepest) >= 0. && depth(1 - deepest % 2 + deepest / 2 * 2) < -1. {
                     let channel = places[deepest].3;
                     assert!(
                         (130..=210).contains(&after[channel]),
