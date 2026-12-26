@@ -398,9 +398,8 @@ pub(crate) struct Detector {
 
 impl Detector {
     pub fn load() -> anyhow::Result<Self> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let thresholds: Thresholds =
-            serde_json::from_slice(&std::fs::read(dir.join("face-detector.json"))?)?;
+            serde_json::from_slice(include_bytes!("../assets/face-detector.json"))?;
         ensure!(
             (0.0..=1.0).contains(&thresholds.nms_threshold)
                 && thresholds.score_threshold > 0.0
@@ -409,7 +408,9 @@ impl Detector {
         );
         cap_camera_effects::initialize_onnx_runtime()?;
         Ok(Self {
-            session: crate::model::session(&dir.join("face-detector.onnx"), 2, true)?,
+            session: crate::model::session_builder(2, true)?
+                .commit_from_memory(include_bytes!("../assets/face-detector.onnx"))
+                .context("load the face detector")?,
             thresholds,
             input: Vec::new(),
             turn: 0,
