@@ -54,7 +54,7 @@ impl Page {
 
     /// How far out from `at` a picture turns into the page, where the two can
     /// be told apart.
-    fn edge(self, image: &RgbImage, at: (f32, f32), out: (f32, f32)) -> Option<f32> {
+    fn edge(self, image: &RgbImage, at: (f32, f32), out: (f32, f32), far: f32) -> Option<f32> {
         let differs = |by: f32| {
             let p = pixel(image, at.0 + out.0 * by, at.1 + out.1 * by)?;
             Some(apart(p, self.colour))
@@ -63,7 +63,7 @@ impl Page {
         let outside = |step: i32| {
             differs(step as f32 * 0.25).is_some_and(|d| u32::from(d) * 5 < u32::from(inside) * 2)
         };
-        (-10..=12)
+        (-10..=(far * 4.) as i32)
             .find(|step| (*step..step + 4).all(outside))
             .map(|step| step as f32 * 0.25)
     }
@@ -157,6 +157,33 @@ impl Outline {
         self.radius * 2. >= self.rect.w.min(self.rect.h) - 0.01
     }
 
+    fn circle(&self) -> Option<Circle> {
+        self.is_circle().then_some(Circle {
+            x: self.rect.x + self.radius,
+            y: self.rect.y + self.radius,
+            r: self.radius,
+            score: 0.,
+        })
+    }
+
+    /// Whether more of the face than the picture's edge is outside a circle: a
+    /// chin, a hat or dark hair can have a rounder edge than the picture's own.
+    pub fn leaves_out(&self, image: &RgbImage, face: Rect) -> bool {
+        let Some(circle) = self.circle() else {
+            return false;
+        };
+        let points = (0..256).map(|i| {
+            let (x, y) = ((i % 16) as f32 + 0.5, (i / 16) as f32 + 0.5);
+            (face.x + face.w * x / 16., face.y + face.h * y / 16.)
+        });
+        let outside = points.filter(|(x, y)| (x - circle.x).hypot(y - circle.y) > circle.r + 1.);
+        let colours = outside.filter_map(|(x, y)| pixel(image, x, y));
+        colours
+            .filter(|p| apart(*p, self.page.colour) > EVEN)
+            .count()
+            > 12
+    }
+
     /// Whether all of the picture has been in view.
     pub fn is_whole(&self) -> bool {
         self.sure == [true; 4]
@@ -180,28 +207,31 @@ impl Outline {
     /// How far the picture's edge now is from where this has it; `None` when
     /// it is not there.
     pub fn moved(&self, image: &RgbImage) -> Option<(f32, f32)> {
-        let r = self.rect;
-        if self.is_circle() {
-            let circle = Circle {
-                x: r.x + self.radius,
-                y: r.y + self.radius,
-                r: self.radius,
-                score: 0.,
-            };
+        if let Some(circle) = self.circle() {
             let now = circle.measured(image, self.page)?;
             return ((now.r - circle.r).abs() < 1.5)
                 .then_some((now.x - circle.x, now.y - circle.y));
         }
-        let shift = |before: Option<f32>, after: Option<f32>| match (before, after) {
+        // One edge alone may be more of the picture coming out, not a move.
+        let one = |side: usize, by: f32| {
+            if self.sure[side] || by.abs() <= STILL {
+                by
+            } else {
+                0.
+            }
+        };
+        let shift = |side: usize, before: Option<f32>, after: Option<f32>| match (before, after) {
             (Some(a), Some(b)) if a.abs().min(b.abs()) <= STILL && (a + b).abs() >= 1.5 => Some(0.),
             (Some(a), Some(b)) => ((a + b).abs() < 1.5).then_some((b - a) * 0.5),
-            (a, b) => Some(b.or(a.map(|a| -a)).unwrap_or(0.)),
+            (Some(a), None) => Some(-one(side, a)),
+            (None, Some(b)) => Some(one(side + 2, b)),
+            (None, None) => Some(0.),
         };
         let found = self.sides(image);
         (found.iter().flatten().count() >= 2).then_some(())?;
         Some((
-            shift(found[LEFT], found[RIGHT])?,
-            shift(found[TOP], found[BOTTOM])?,
+            shift(LEFT, found[LEFT], found[RIGHT])?,
+            shift(TOP, found[TOP], found[BOTTOM])?,
         ))
     }
 
@@ -214,7 +244,7 @@ impl Outline {
                     let along = (i as f32 / 23. - 0.5) * 0.5;
                     let x = r.x + r.w * (0.5 + out.0 * 0.5 + out.1.abs() * along);
                     let y = r.y + r.h * (0.5 + out.1 * 0.5 + out.0.abs() * along);
-                    self.page.edge(image, (x, y), out)
+                    self.page.edge(image, (x, y), out, 3.)
                 })
                 .collect::<Vec<_>>();
             found.sort_by(f32::total_cmp);
@@ -222,49 +252,96 @@ impl Outline {
         })
     }
 
-    /// Takes in what the page's move by `(dx, dy)` brought out of a picture
-    /// that something was cutting short. Returns whether it had to.
-    pub fn grow(&mut self, image: &RgbImage, (dx, dy): (f32, f32)) -> bool {
-        if self.is_circle() || dx.abs().max(dy.abs()) < 1. {
+    /// Moves out each side that the picture now goes on past: as far as the
+    /// page's move by `(dx, dy)` brought more of it out, or as far as `least`
+    /// while no page shows there. `view` is the part of the screen it is in,
+    /// and `lost` when its edge is not where it should be. Returns whether a
+    /// side moved.
+    pub fn grow(
+        &mut self,
+        image: &RgbImage,
+        (dx, dy): (f32, f32),
+        face: Rect,
+        least: Rect,
+        view: Rect,
+        lost: bool,
+    ) -> bool {
+        if let Some(circle) = self.circle() {
+            let now = circle.measured(image, self.page);
+            let now = now.filter(|now| now.r > circle.r + 0.5).unwrap_or(circle);
+            let seen = now.seen(image, self.page);
+            for (i, side) in [RIGHT, BOTTOM, LEFT, TOP].into_iter().enumerate() {
+                let quarter = (0..24).filter(|j| seen[(i * 24 + j + 84) % 96]);
+                self.sure[side] |= quarter.count() >= 8;
+            }
+            *self = Self {
+                sure: self.sure,
+                ..now.outline(self.page)
+            };
             return false;
         }
-        let found = self.sides(image);
         let mut grew = false;
-        for (side, found) in found.into_iter().enumerate() {
-            let away = [dx, dy, -dx, -dy][side];
-            let there = found.is_some_and(|by| by <= STILL);
-            if there || (found.is_none() && (self.sure[side] || away < 1.)) {
-                self.sure[side] |= there && away.abs() >= 1.;
+        for side in 0..4 {
+            let r = self.rect;
+            let out = if side == LEFT || side == TOP { -1. } else { 1. };
+            let at = |r: Rect| [r.x, r.y, r.right(), r.bottom()][side];
+            let past = |r: Rect| (at(r) - at(self.rect)) * out;
+            let (away, left, over) = (
+                [dx, dy, -dx, -dy][side],
+                past(view),
+                past(face).min(past(view)),
+            );
+            if left <= -1. || !(left < 1. || away >= 1. || over > 1. || lost) {
+                continue;
+            }
+            let across = |r: Rect, inset: f32| {
+                if side % 2 == LEFT {
+                    (r.y + inset * r.h, r.bottom() - inset * r.h)
+                } else {
+                    (r.x + inset * r.w, r.right() - inset * r.w)
+                }
+            };
+            let from = at(r) - if out < 0. { 1. } else { 0. };
+            let page = |i: usize, span| share(image, self.page, side, from + out * i as f32, span);
+            let ends = |i: usize| {
+                let span = across(r, 0.25);
+                page(i, span) + page(i + 1, span) >= 1.86
+            };
+            let bare = |i: usize| page(i, across(face.overlap(&view), 0.2)) >= 0.9;
+            let start = if over > 1. && !(0..over as usize).all(bare) {
+                over.ceil() as usize
+            } else {
+                0
+            };
+            if start == 0 && left >= 1. && ends(0) {
+                self.sure[side] |= away >= 1.;
+                continue;
+            }
+            let by = if left < 1. {
+                // Cut short right there: the last pixel in view is hidden too.
+                if self.sure[side] { 0. } else { left + 1. }
+            } else {
+                let most = past(least)
+                    .min(left)
+                    .max(if self.sure[side] { 0. } else { away });
+                let end = (start..most.ceil() as usize).find(|i| ends(*i));
+                end.map_or(most.max(start as f32), |i| i as f32)
+            };
+            if by <= 0. {
                 continue;
             }
             self.sure[side] = false;
-            let r = self.rect;
-            let out = if side == LEFT || side == TOP { -1. } else { 1. };
-            let from = [r.x - 1., r.y - 1., r.right(), r.bottom()][side];
-            let span = if side % 2 == LEFT {
-                (r.y + 0.25 * r.h, r.bottom() - 0.25 * r.h)
-            } else {
-                (r.x + 0.25 * r.w, r.right() - 0.25 * r.w)
-            };
-            let clear =
-                |i: &usize| share(image, self.page, side, from + out * *i as f32, span) >= 0.95;
-            let by = found.unwrap_or_else(|| {
-                let end = (0..away.ceil() as usize).find(clear);
-                end.map_or(away, |i| i as f32)
-            });
-            if side == LEFT || side == TOP {
-                *(if side == LEFT {
-                    &mut self.rect.x
-                } else {
-                    &mut self.rect.y
-                }) -= by;
+            if side == LEFT {
+                self.rect.x -= by;
+            } else if side == TOP {
+                self.rect.y -= by;
             }
             *(if side % 2 == LEFT {
                 &mut self.rect.w
             } else {
                 &mut self.rect.h
             }) += by;
-            grew |= by > 0.;
+            grew = true;
         }
         grew
     }
@@ -447,6 +524,9 @@ impl Circle {
             ..circle
         })
         .filter(|circle| circle.on_page(image, page, face))
+        .filter(|circle| {
+            circle.is_round(image, page) || circle.inside_ring(image, page, face).is_some()
+        })
     }
 
     /// Whether the page starts right outside the circle. Dark hair on a dark
@@ -467,11 +547,28 @@ impl Circle {
         even * 100 >= near.len() * 55 && (!tight || even * 100 >= close * 88)
     }
 
+    /// Where its edge is seen, all round.
+    fn seen(&self, image: &RgbImage, page: Page) -> Vec<bool> {
+        let edge = |(cos, sin)| {
+            let at = (self.x + cos * self.r, self.y + sin * self.r);
+            let by = page.edge(image, at, (cos, sin), 3.);
+            by.is_some_and(|by| by.abs() <= 1.75)
+        };
+        around(96).map(edge).collect()
+    }
+
+    /// Whether its edge is seen on more than one half of it. Less of a picture
+    /// that is cut short fits circles of other sizes nearly as well.
+    fn is_round(&self, image: &RgbImage, page: Page) -> bool {
+        let seen = self.seen(image, page);
+        (0..96).all(|from| (from..from + 48).any(|i| seen[i % 96]))
+    }
+
     /// This circle where the picture turns into the page, all round.
     fn measured(self, image: &RgbImage, page: Page) -> Option<Self> {
         let edge = |(cos, sin)| {
             let at = (self.x + cos * self.r, self.y + sin * self.r);
-            let by = self.r + page.edge(image, at, (cos, sin))?;
+            let by = self.r + page.edge(image, at, (cos, sin), 6.)?;
             Some((cos * by, sin * by))
         };
         let points = around(96).filter_map(edge).collect::<Vec<_>>();
@@ -526,7 +623,7 @@ impl Circle {
             rect: Rect::new(self.x - self.r, self.y - self.r, 2. * self.r, 2. * self.r),
             radius: self.r,
             page,
-            sure: [true; 4],
+            sure: [false; 4],
         }
     }
 }
@@ -872,10 +969,49 @@ pub(crate) mod tests {
                 let image = shown(start - up, floor);
                 let (dx, dy) = found.moved(&image).unwrap();
                 assert!(dx.abs().max(dy.abs()) <= 0.25);
-                assert_eq!(found.grow(&image, (0., -6.)), up < 20.);
+                let (face, view) = (face.translate(0., -up), Rect::new(0., 0., 300., 200.));
+                let grew = found.grow(&image, (0., -6.), face, face, view, false);
+                assert_eq!(grew, up < 20.);
                 assert!(close(found.rect, Rect::new(60., start - up, 64., height)));
             }
         }
+    }
+
+    #[test]
+    fn a_circle_seen_from_one_side_only_is_not_trusted() {
+        let round = |shows: f32| {
+            let mut image = page(300, 260);
+            let top = 200. - shows;
+            draw(&mut image, [150, 110, 90], |x, y| {
+                y < 200. && disc(150., top + 60., 60.)(x, y)
+            });
+            let page = Page {
+                colour: PAGE,
+                tolerance: TOLERANCES[0],
+            };
+            let circle = Circle {
+                x: 150.,
+                y: top + 60.,
+                r: 60.,
+                score: 0.,
+            };
+            circle.is_round(&image, page)
+        };
+        assert!(!round(30.) && !round(50.));
+        assert!(round(80.) && round(120.));
+    }
+
+    #[test]
+    fn a_circle_that_leaves_part_of_the_face_out_is_noticed() {
+        let mut image = page(300, 200);
+        draw(&mut image, [150, 110, 90], disc(100., 100., 24.));
+        let face = Rect::new(80., 66., 40., 54.);
+        let chin = Outline::find(&image, Rect::new(80., 80., 40., 40.)).unwrap();
+        assert!(chin.is_circle() && !chin.leaves_out(&image, face));
+        draw(&mut image, [150, 110, 90], |x, y| {
+            Rect::new(80., 66., 40., 30.).contains(x, y)
+        });
+        assert!(chin.leaves_out(&image, face));
     }
 
     #[test]

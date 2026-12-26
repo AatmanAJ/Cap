@@ -103,6 +103,9 @@ struct Picture {
     /// picture has come out since it was found.
     seen: (f32, f32),
     grew: bool,
+    /// Whether its edge has stayed right for further than the picture's size:
+    /// none of it was out of view when it was found.
+    out: bool,
 }
 
 impl Picture {
@@ -192,9 +195,19 @@ fn mask(rect: Rect, screen: Rect) -> Rect {
         .overlap(&screen)
 }
 
+/// Whether an oval around the face at `outer` hides all of the one at `inner`.
 fn covers(outer: Rect, inner: Rect, screen: Rect) -> bool {
-    let inner = mask(inner, screen);
-    mask(outer, screen).intersection(&inner) >= 0.99 * inner.area()
+    let inner = inner.overlap(&screen);
+    let drawn = outer.expand(0.15 * outer.w, 0.15 * outer.h);
+    drawn.intersection(&inner) >= 0.99 * inner.area()
+}
+
+/// Whether `inner` is a part of the face at `outer` found again, not another
+/// face beside it: that one may be in a picture of its own.
+fn repeats(outer: Rect, inner: Rect, screen: Rect) -> bool {
+    let all = mask(inner, screen);
+    mask(outer, screen).intersection(&all) >= 0.99 * all.area()
+        && outer.intersection(&inner) >= 0.5 * inner.area()
 }
 
 impl Tracks {
@@ -311,6 +324,13 @@ impl Tracks {
                 rect: next,
                 ..last.follow(predicted)
             };
+            let jumped =
+                |face: Rect| (next.x - face.x).abs() + (next.y - face.y).abs() > 0.25 * face.w;
+            if followed.is_none() && jumped(last.rect) {
+                self.pictures.push(Picture::default());
+                track.face.spot.picture = self.pictures.len() - 1;
+            }
+            let placed = track.face.pane.is_none() && step.pane.is_some();
             track.face.pane = step.pane;
             track.whole = best.is_some() && whole;
             let left = best.is_none() && !Look::points(next).any(|(x, y)| shows(step)(x, y));
@@ -335,7 +355,8 @@ impl Tracks {
             if track.face.spot != last {
                 track.path.put(time, track.face.spot);
             }
-            if best.is_some() && followed.is_some() && !covers(predicted, next, screen) {
+            let more = next.intersection(&predicted) < 0.99 * next.area();
+            if best.is_some() && followed.is_some() && (more || placed) {
                 grown.push(live.len());
             }
             live.push(track);
@@ -345,7 +366,7 @@ impl Tracks {
         for rect in found {
             if live
                 .iter()
-                .any(|track| covers(track.face.spot.rect, rect, screen))
+                .any(|track| repeats(track.face.spot.rect, rect, screen))
             {
                 continue;
             }
@@ -391,6 +412,7 @@ impl Tracks {
             let spot = &mut track.face.spot;
             let face = spot.rect;
             let known = self.pictures[spot.picture].outline;
+            let view = track.face.pane.map_or(screen, |pane| pane.overlap(&screen));
             let mut lost = false;
             if let Some(known) = known {
                 let here = known.translate(spot.moved.0, spot.moved.1);
@@ -399,29 +421,35 @@ impl Tracks {
                     (spot.moved.0 - picture.seen.0, spot.moved.1 - picture.seen.1)
                 };
                 let (dx, dy) = by(spot, picture);
-                fill(image, here.rect.expand(dx.abs() + 4., dy.abs() + 4.));
-                if let Some((dx, dy)) = here.moved(image) {
-                    if dx.abs().max(dy.abs()) >= 0.5 {
-                        spot.moved = (spot.moved.0 + dx, spot.moved.1 + dy);
-                        track.path.put(time, *spot);
-                    }
-                    let mut here = known.translate(spot.moved.0, spot.moved.1);
-                    let by = by(spot, picture);
-                    let grew = here.grow(image, by);
-                    if by.0.abs().max(by.1.abs()) >= 1. {
-                        picture.seen = spot.moved;
-                    }
+                let least = mask(face, screen);
+                let around = here.rect.expand(dx.abs() + 8., dy.abs() + 8.);
+                fill(image, around.union(&least.expand(4., 4.)));
+                let moved = here.moved(image);
+                lost = moved.is_none();
+                if let Some((dx, dy)) = moved.filter(|(dx, dy)| dx.abs().max(dy.abs()) >= 0.5) {
+                    spot.moved = (spot.moved.0 + dx, spot.moved.1 + dy);
+                    track.path.put(time, *spot);
+                }
+                let mut here = known.translate(spot.moved.0, spot.moved.1);
+                let by = by(spot, picture);
+                picture.grew |= here.grow(image, by, face, least, view, lost);
+                if by.0.abs().max(by.1.abs()) >= 1. {
+                    picture.seen = spot.moved;
+                }
+                if here != known.translate(spot.moved.0, spot.moved.1) {
+                    picture.set(here.translate(-spot.moved.0, -spot.moved.1), face, screen);
+                }
+                let far = (spot.moved.0 - picture.tried.0).hypot(spot.moved.1 - picture.tried.1);
+                picture.out |= !lost && (here.is_whole() || far > here.rect.w);
+                let late = lost && here.is_circle() && !picture.out;
+                if late || here.leaves_out(image, face.overlap(&view)) {
+                    *picture = Picture::default();
+                } else if !lost {
                     picture.tries = 0;
-                    if here != known.translate(spot.moved.0, spot.moved.1) {
-                        picture.set(here.translate(-spot.moved.0, -spot.moved.1), face, screen);
-                    }
-                    picture.grew |= grew;
                     if !(picture.grew && here.is_whole() && track.whole) {
                         continue;
                     }
                     picture.grew = false;
-                } else {
-                    lost = true;
                 }
             }
             if !track.whole {
@@ -442,7 +470,11 @@ impl Tracks {
                 picture.tried = spot.moved;
                 fill(image, outline::window(face));
                 found = Outline::find(image, face)
-                    .filter(holds)
+                    .filter(|found| holds(found) && !found.leaves_out(image, face))
+                    .map(|mut found| {
+                        found.grow(image, (0., 0.), face, mask(face, screen), view, true);
+                        found
+                    })
                     .map(|found| found.translate(-spot.moved.0, -spot.moved.1));
             }
             if let Some(known) = self.pictures[spot.picture].outline {
@@ -467,15 +499,17 @@ impl Tracks {
         }
     }
 
-    /// Covers a face in the frames before it was found, for as long as the
-    /// page can be followed back.
+    /// Covers a face in the frames before it was found, or before all of it
+    /// was, for as long as the page can be followed back.
     fn fill_back(&mut self, i: usize, screen: Rect) {
         let Face {
             mut spot, mut pane, ..
         } = self.live[i].face;
         let mut earlier: Option<Path> = None;
-        let mut hidden = false;
-        for at in (1..self.history.len()).rev() {
+        let (mut hidden, mut again) = (false, false);
+        let mut at = self.history.len();
+        while at > 1 {
+            at -= 1;
             let (from, until) = (self.history[at - 1].0, self.history[at].0);
             let flow = self.history[at].1.as_ref();
             let Some(step) = flow.and_then(|flow| flow.back(spot.rect, pane)) else {
@@ -488,6 +522,9 @@ impl Tracks {
             }
             let view = pane.map_or(screen, |pane| pane.overlap(&screen));
             if rect.intersection(&view) <= 0. {
+                if again {
+                    break;
+                }
                 hidden = true;
                 continue;
             }
@@ -500,15 +537,26 @@ impl Tracks {
                     shown.intersection(&rect) >= 0.95 * rect.area()
                 })
             };
-            let hides = |path: &Path| {
-                path.at(from).is_some_and(|own| {
-                    covers(own.rect, rect, screen)
-                        || in_picture(own)
-                        || (apart && own.rect.iou(&rect) > 0.25)
-                })
+            let hides = |own: Spot| {
+                covers(own.rect, rect, screen)
+                    || in_picture(own)
+                    || (apart && own.rect.iou(&rect) > 0.25)
             };
+            let own = &self.live[i].path;
+            if !apart && let Some(here) = own.at(from).filter(|own| hides(*own)) {
+                let (start, first) = own.stops[0];
+                let (dx, dy) = (first.moved.0 - here.moved.0, first.moved.1 - here.moved.1);
+                spot = Spot {
+                    rect: rect.translate(dx, dy),
+                    ..first
+                };
+                at = self.history.partition_point(|(t, _)| *t <= start);
+                again = true;
+                continue;
+            }
             let ended = self.closed.iter().rev().take_while(|p| p.end >= until);
-            if self.live.iter().map(|t| &t.path).chain(ended).any(hides) {
+            let paths = self.live.iter().map(|t| &t.path).chain(ended);
+            if paths.filter_map(|path| path.at(from)).any(hides) {
                 break;
             }
             if std::mem::take(&mut hidden) {
@@ -1060,6 +1108,155 @@ mod tests {
             assert!((left - 170.).abs() < 1.2 && (up - 870. + top).abs() < 1.2);
             assert!((r.w - first.w).abs() < 1e-6 && (left / w as f32 - first.x).abs() < 1e-6);
         }
+    }
+
+    /// How many of 256 points of a face show and are in no mask.
+    fn showing(
+        regions: &[RedactionRegion],
+        time: f64,
+        screen: Rect,
+        face: Rect,
+        shown: impl Fn(f32, f32) -> bool,
+    ) -> usize {
+        let hides = |region: &RedactionRegion, x: f32, y: f32| {
+            region.rect_at(time).is_some_and(|r| {
+                let (a, b) = (0.5 * r.w * screen.w, 0.5 * r.h * screen.h);
+                let (dx, dy) = (x - r.x * screen.w - a, y - r.y * screen.h - b);
+                match region.shape.as_ref().and_then(|shape| shape.radius) {
+                    Some(radius) => {
+                        let radius = radius * 2. * a.min(b);
+                        let (dx, dy) = (dx.abs() - a + radius, dy.abs() - b + radius);
+                        dx.max(0.).hypot(dy.max(0.)) <= radius && dx.max(dy) <= radius
+                    }
+                    None => (dx / a).hypot(dy / b) <= 1.,
+                }
+            })
+        };
+        (0..256)
+            .map(|i| ((i % 16) as f32 + 0.5, (i / 16) as f32 + 0.5))
+            .map(|(x, y)| (face.x + face.w * x / 16., face.y + face.h * y / 16.))
+            .filter(|(x, y)| screen.contains(*x, *y) && shown(*x, *y))
+            .filter(|(x, y)| !regions.iter().any(|region| hides(region, *x, *y)))
+            .count()
+    }
+
+    /// Scrolls a picture with a face into a pane from one of its edges, with a
+    /// step back on the way, and checks that all of the face that shows is
+    /// hidden on every frame since it was found. The first of the picture to
+    /// show is too close to the page's colour to make out its edge, and there
+    /// is a stripe of that colour further in.
+    fn comes_in(edge: usize, pane: Rect, panel: [u8; 3], size: f32, step: f32, round: bool) {
+        let (w, h) = (240, 200);
+        let whole = Rect::new(0., 0., w as f32, h as f32);
+        let far = [pane.x - size, pane.y - size, pane.right(), pane.bottom()][edge];
+        let picture = |by: f32| {
+            let along = if edge < 2 { far + by } else { far - by };
+            if edge % 2 == 0 {
+                Rect::new(along, pane.y + 30., size, size)
+            } else {
+                Rect::new(pane.x + 40., along, size, size)
+            }
+        };
+        let holds = |r: Rect, x: f32, y: f32| {
+            let (dx, dy) = (x - r.x - 0.5 * size, y - r.y - 0.5 * size);
+            r.contains(x, y) && (!round || dx.hypot(dy) <= 0.5 * size)
+        };
+        let shown = |by: f32| {
+            let mut image = crate::outline::tests::page(w, h);
+            let r = picture(by);
+            for (i, pixel) in image.data.chunks_exact_mut(3).enumerate() {
+                let (x, y) = (i % w as usize, i / w as usize);
+                let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                if !pane.contains(x, y) {
+                    let mark = x as i32 % 12 < 5 && y as i32 % 12 < 5;
+                    pixel.copy_from_slice(if mark { &[90, 90, 90] } else { &panel });
+                } else if holds(r, x, y) {
+                    let deep = [r.right() - x, r.bottom() - y, x - r.x, y - r.y][edge];
+                    let (x, y) = ((x - r.x) as i32, (y - r.y) as i32);
+                    let grain = (x * 37 + y * 91 + x * y * 13) % 40;
+                    let dark = match deep / size {
+                        deep if deep < 0.12 => 24,
+                        deep if (0.6..0.68).contains(&deep) => 0,
+                        _ => 100 + grain,
+                    };
+                    pixel.iter_mut().for_each(|v| *v -= dark as u8);
+                } else if !r.expand(8., 8.).contains(x, y) {
+                    let (x, y) = ((x - r.x).floor() as i32, (y - r.y).floor() as i32);
+                    let letter = (x.div_euclid(3) * 7 + y.div_euclid(14) * 5).rem_euclid(9) < 5;
+                    if y.rem_euclid(14) < 5 && letter {
+                        pixel.copy_from_slice(&[60, 60, 70]);
+                    }
+                }
+            }
+            image
+        };
+        let face = |by: f32| {
+            let r = picture(by);
+            Rect::new(r.x + 0.2 * size, r.y + 0.15 * size, 0.6 * size, 0.7 * size).overlap(&pane)
+        };
+        let mut moves = vec![0.];
+        for (to, step) in [(0.7 * size, step), (0.55 * size, -step), (size + 30., step)] {
+            while (to - moves[moves.len() - 1]) * step.signum() > 0. {
+                moves.push(moves[moves.len() - 1] + step);
+            }
+        }
+        let mut tracks = Tracks::new(0, 1.);
+        let changed = ChangeMap::full(w, h);
+        let mut last = None::<GrayImage>;
+        let mut since = None;
+        for (i, by) in moves.iter().enumerate() {
+            let mut image = shown(*by);
+            let now = image.luma();
+            let seen = i % 3 == 0 && face(*by).area() > 0.25 * size * size;
+            since = since.or(seen.then_some(i));
+            let found = seen.then(|| face(*by)).into_iter().collect();
+            let time = i as f64 * 0.1;
+            tracks.show(time, last.as_ref(), &now, &changed, found);
+            tracks.outline(time, &mut image, |_, _| {});
+            last = Some(now);
+        }
+        let end = moves.len() as f64 * 0.1;
+        let regions = tracks.regions(end, whole.w, whole.h).collect::<Vec<_>>();
+        for (i, by) in moves.iter().enumerate().skip(since.unwrap()) {
+            let (face, picture) = (face(*by), picture(*by));
+            let shown = |x: f32, y: f32| holds(picture, x, y);
+            let showing = showing(&regions, i as f64 * 0.1 + 0.05, whole, face, shown);
+            assert!(
+                showing <= 2,
+                "edge {edge} {pane:?} {panel:?} size {size} step {step} round {round} frame {i}: {showing}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_coming_into_view_is_hidden_as_far_as_it_shows() {
+        let screen = Rect::new(0., 0., 240., 200.);
+        let pane = Rect::new(32., 32., 176., 136.);
+        for edge in 0..4 {
+            for (pane, panel) in [
+                (screen, [0; 3]),
+                (pane, [90, 120, 160]),
+                (pane, [236, 238, 244]),
+            ] {
+                for (size, step) in [(40., 2.), (40., 9.), (96., 3.), (96., 20.)] {
+                    comes_in(edge, pane, panel, size, step, false);
+                    comes_in(edge, pane, panel, size, step, true);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_face_beside_a_bigger_one_is_hidden_on_its_own() {
+        let screen = Rect::new(0., 0., 400., 320.);
+        let mut tracks = Tracks::new(0, 1.);
+        let big = Rect::new(150., 120., 120., 150.);
+        let small = Rect::new(120., 80., 20., 24.);
+        assert!(mask(big, screen).intersection(&small) >= small.area());
+        let now = GrayImage::new(400, 320);
+        let changed = ChangeMap::full(400, 320);
+        tracks.show(0., None, &now, &changed, vec![big, small]);
+        assert_eq!(tracks.regions(0.1, 400., 320.).count(), 2);
     }
 
     #[test]
