@@ -23,7 +23,7 @@ use crate::{
     frames::{self, Convert},
     image::{GrayImage, Rect, RgbImage},
     model::{DetectStarter, PendingDetect},
-    motion::{ChangeMap, TILE, diff_tiles, mean_difference},
+    motion::{ChangeMap, Flow, TILE, diff_tiles, mean_difference},
 };
 
 /// The scan's mechanisms. All are on in every normal build; a build with the
@@ -624,17 +624,21 @@ impl Scan {
             let faces = self
                 .faces
                 .get_or_insert_with(|| crate::face::Tracks::new(self.segment, self.to_track));
+            let flow = previous_luma
+                .as_deref()
+                .filter(|_| !changed.is_empty())
+                .map(|last| Flow::between(last, &luma, &changed, self.to_track));
             let found = match &mut rgb {
                 Some((rgb, partial)) => {
                     let rois = faces.whole_faces(&prepared_rois, &changed, rgb);
                     if *partial {
                         frames::fill_rgb(&video, rgb, &rois);
                     }
-                    detector.detect(rgb, &rois)?
+                    detector.detect(rgb, &rois, flow.as_ref().is_none_or(Flow::brings_new))?
                 }
                 None => Vec::new(),
             };
-            faces.update(time, previous_luma.as_deref(), &luma, &changed, found);
+            faces.update(time, &luma, flow, found);
             stats.faces += started.elapsed();
         }
         let Some(model) = &mut model.text else {
@@ -2518,9 +2522,8 @@ mod tests {
         let mut faces = crate::face::Tracks::new(0, 0.96);
         faces.update(
             0.,
-            None,
             &GrayImage::new(1000, 500),
-            &ChangeMap::full(960, 480),
+            None,
             vec![Rect::new(100., 100., 32., 40.)],
         );
         scan.faces = Some(faces);

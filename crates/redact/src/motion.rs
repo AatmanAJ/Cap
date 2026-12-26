@@ -182,6 +182,13 @@ impl Flow {
         flow
     }
 
+    /// Whether most of what changed is something new, not something that moved.
+    pub fn brings_new(&self) -> bool {
+        let changed = self.cells.iter().flatten().filter(|cell| **cell & 1 == 0);
+        let new = changed.clone().filter(|cell| **cell == 0).count();
+        2 * new > changed.count()
+    }
+
     /// The part of the screen that move `way` takes, out to whatever stays
     /// still beside it.
     fn pane(&self, way: usize) -> Rect {
@@ -481,10 +488,12 @@ mod tests {
         assert_eq!(flow.forward(left, None).unwrap().rect, left);
         assert_eq!(flow.forward(right, None).unwrap().rect, moved);
         assert_eq!(flow.back(moved, None).unwrap().rect, right);
+        assert!(!flow.brings_new());
 
         let other = textured(640, 480, 0, 1000);
         let flow = Flow::between(&last, &other, &diff_tiles(&last, &other), 1.);
         assert!(flow.forward(left, None).is_none());
+        assert!(flow.brings_new());
     }
 
     #[test]

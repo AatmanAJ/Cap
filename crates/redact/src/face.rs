@@ -29,6 +29,9 @@ const COARSE_STEP: f32 = 4.;
 const COARSE_FACE: f32 = 192.;
 const SMALL_FACE: f32 = 32.;
 const PATCH: f32 = 96.;
+/// While the page scrolls, faint small faces are looked at again on one scan
+/// in this many: one that is found once stays covered.
+const RECHECK_EVERY: u32 = 4;
 
 pub(crate) struct Tracks {
     segment: u32,
@@ -159,22 +162,17 @@ impl Tracks {
     pub fn update(
         &mut self,
         time: f64,
-        previous: Option<&GrayImage>,
         current: &GrayImage,
-        changed: &ChangeMap,
+        flow: Option<Flow>,
         mut found: Vec<Rect>,
     ) {
         let screen = Rect::new(0., 0., current.width as f32, current.height as f32);
-        let mut moved = false;
-        if let Some(previous) = previous
-            && !changed.is_empty()
-        {
-            let flow = Flow::between(previous, current, changed, self.to_track);
-            self.history.push_back((time, Some(flow)));
+        let moved = flow.is_some();
+        if moved {
+            self.history.push_back((time, flow));
             if self.history.len() > HISTORY {
                 self.history.pop_front();
             }
-            moved = true;
         }
         let flow = self
             .history
@@ -395,6 +393,7 @@ pub(crate) struct Detector {
     session: Session,
     thresholds: Thresholds,
     input: Vec<f32>,
+    turn: u32,
 }
 
 impl Detector {
@@ -413,10 +412,22 @@ impl Detector {
             session: crate::model::session(&dir.join("face-detector.onnx"), 2, true)?,
             thresholds,
             input: Vec::new(),
+            turn: 0,
         })
     }
 
-    pub fn detect(&mut self, rgb: &RgbImage, rois: &[Rect]) -> anyhow::Result<Vec<Rect>> {
+    /// Faces in `rois`; `new` when they show something new, not a scroll.
+    pub fn detect(
+        &mut self,
+        rgb: &RgbImage,
+        rois: &[Rect],
+        new: bool,
+    ) -> anyhow::Result<Vec<Rect>> {
+        self.turn = if new {
+            0
+        } else {
+            (self.turn + 1) % RECHECK_EVERY
+        };
         let accepted = self.thresholds.score_threshold;
         let mut found = Vec::new();
         for roi in rois {
@@ -440,7 +451,7 @@ impl Detector {
             small.sort_by(|a, b| b.score.total_cmp(&a.score));
             let mut patches = Vec::<Rect>::new();
             for c in &small {
-                if patches.len() as f32 >= roi.area() / 250_000. {
+                if self.turn != 0 || patches.len() as f32 >= roi.area() / 250_000. {
                     break;
                 }
                 let covered = |r: &Rect| r.intersection(&c.rect) > 0.5 * c.rect.area();
@@ -575,6 +586,21 @@ mod tests {
         frame
     }
 
+    impl Tracks {
+        fn show(
+            &mut self,
+            time: f64,
+            last: Option<&GrayImage>,
+            now: &GrayImage,
+            changed: &ChangeMap,
+            found: Vec<Rect>,
+        ) {
+            let last = last.filter(|_| !changed.is_empty());
+            let flow = last.map(|last| Flow::between(last, now, changed, 1.));
+            self.update(time, now, flow, found);
+        }
+    }
+
     #[test]
     fn a_partial_detection_inside_a_full_mask_does_not_need_a_second_exclusion() {
         let mut tracks = Tracks::new(0, 1.);
@@ -582,8 +608,8 @@ mod tests {
         let changed = ChangeMap::full(128, 256);
         let face = Rect::new(30., 65., 70., 95.);
         let partial = Rect::new(52., 105., 22., 26.);
-        tracks.update(0., None, &frame, &changed, vec![partial, face]);
-        tracks.update(0.1, Some(&frame), &frame, &changed, vec![face, partial]);
+        tracks.show(0., None, &frame, &changed, vec![partial, face]);
+        tracks.show(0.1, Some(&frame), &frame, &changed, vec![face, partial]);
         assert_eq!(tracks.regions(0.2, 128., 256.).count(), 1);
     }
 
@@ -592,9 +618,9 @@ mod tests {
         let mut tracks = Tracks::new(0, 1.);
         let changed = ChangeMap::full(128, 256);
         let face = Rect::new(40., 100., 24., 24.);
-        tracks.update(0., None, &frame(100), &changed, vec![face]);
-        tracks.update(0.1, Some(&frame(100)), &frame(67), &changed, vec![]);
-        tracks.update(
+        tracks.show(0., None, &frame(100), &changed, vec![face]);
+        tracks.show(0.1, Some(&frame(100)), &frame(67), &changed, vec![]);
+        tracks.show(
             0.2,
             Some(&frame(67)),
             &frame(34),
@@ -614,10 +640,10 @@ mod tests {
     fn a_face_found_late_is_covered_since_it_came_into_view() {
         let mut tracks = Tracks::new(0, 1.);
         let changed = ChangeMap::full(128, 256);
-        tracks.update(0., None, &frame(100), &changed, vec![]);
-        tracks.update(0.1, Some(&frame(100)), &frame(67), &changed, vec![]);
+        tracks.show(0., None, &frame(100), &changed, vec![]);
+        tracks.show(0.1, Some(&frame(100)), &frame(67), &changed, vec![]);
         let face = Rect::new(40., 34., 24., 24.);
-        tracks.update(0.2, Some(&frame(67)), &frame(34), &changed, vec![face]);
+        tracks.show(0.2, Some(&frame(67)), &frame(34), &changed, vec![face]);
         let regions = tracks.regions(0.3, 128., 256.).collect::<Vec<_>>();
         assert_eq!(regions.len(), 1);
         for (time, y) in [(0., 100.), (0.09, 100.), (0.1, 67.), (0.2, 34.)] {
@@ -631,15 +657,15 @@ mod tests {
     fn an_edge_mask_reaches_back_to_entry_and_follows_a_reversal() {
         let mut tracks = Tracks::new(0, 1.);
         let changed = ChangeMap::full(128, 256);
-        tracks.update(
+        tracks.show(
             0.2,
             Some(&frame(0)),
             &frame(12),
             &changed,
             vec![Rect::new(40., 12., 24., 24.)],
         );
-        tracks.update(0.3, Some(&frame(12)), &frame(50), &changed, vec![]);
-        tracks.update(0.4, Some(&frame(50)), &frame(12), &changed, vec![]);
+        tracks.show(0.3, Some(&frame(12)), &frame(50), &changed, vec![]);
+        tracks.show(0.4, Some(&frame(50)), &frame(12), &changed, vec![]);
         let regions = tracks.regions(0.5, 128., 256.).collect::<Vec<_>>();
         assert_eq!(regions.len(), 1);
         assert!(regions[0].rect_at(0.1).unwrap().y <= 0.);
@@ -654,11 +680,11 @@ mod tests {
         let changed = ChangeMap::full(128, 256);
         let face = Rect::new(40., 100., 24., 24.);
         let blank = GrayImage::new(128, 256);
-        tracks.update(0., None, &frame(100), &changed, vec![face]);
-        tracks.update(0.1, Some(&frame(100)), &blank, &changed, vec![]);
-        tracks.update(0.3, Some(&blank), &frame(100), &changed, vec![face]);
-        tracks.update(0.4, Some(&frame(100)), &blank, &changed, vec![]);
-        tracks.update(0.7, Some(&blank), &blank, &ChangeMap::new(128, 256), vec![]);
+        tracks.show(0., None, &frame(100), &changed, vec![face]);
+        tracks.show(0.1, Some(&frame(100)), &blank, &changed, vec![]);
+        tracks.show(0.3, Some(&blank), &frame(100), &changed, vec![face]);
+        tracks.show(0.4, Some(&frame(100)), &blank, &changed, vec![]);
+        tracks.show(0.7, Some(&blank), &blank, &ChangeMap::new(128, 256), vec![]);
         let regions = tracks.regions(1., 128., 256.).collect::<Vec<_>>();
         assert_eq!(regions.len(), 1);
         assert!(regions[0].rect_at(0.2).is_some());
@@ -685,11 +711,11 @@ mod tests {
         let mut tracks = Tracks::new(0, 1.);
         let changed = ChangeMap::full(128, 256);
         let found = faces.map(|(x, y)| Rect::new(x, y, 24., 24.));
-        tracks.update(0., None, &page(0), &changed, found.to_vec());
+        tracks.show(0., None, &page(0), &changed, found.to_vec());
         for (i, tops) in [0, 30, 70, 90, 60, 52].windows(2).enumerate() {
             let time = (i + 1) as f64 * 0.1;
             let (last, now) = (page(tops[0]), page(tops[1]));
-            tracks.update(time, Some(&last), &now, &changed, vec![]);
+            tracks.show(time, Some(&last), &now, &changed, vec![]);
         }
         let masks = tracks
             .regions(0.6, 128., 256.)
