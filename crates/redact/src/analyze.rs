@@ -768,7 +768,8 @@ const TIME_STEP: f64 = 1e6;
 fn round_region(mut region: RedactionRegion) -> RedactionRegion {
     region.start = (region.start * TIME_STEP).floor() / TIME_STEP;
     region.end = (region.end * TIME_STEP).ceil() / TIME_STEP;
-    for key in &mut region.keys {
+    let within = region.shape.iter_mut().flat_map(|shape| &mut shape.within);
+    for key in region.keys.iter_mut().chain(within) {
         key.t = (key.t * TIME_STEP).round() / TIME_STEP;
         let (x, w) = round_span(key.x, key.w);
         let (y, h) = round_span(key.y, key.h);
@@ -952,6 +953,7 @@ fn join(a: &RedactionRegion, b: &RedactionRegion) -> RedactionRegion {
         start: a.start.min(b.start),
         end: a.end.max(b.end),
         keys,
+        shape: None,
     }
 }
 
@@ -1091,6 +1093,7 @@ mod tests {
             start: 0.0,
             end: 2.0,
             keys: simplified,
+            shape: None,
         };
         for original in &keys {
             let rect = region.rect_at(original.t).unwrap();
@@ -1122,6 +1125,7 @@ mod tests {
             start,
             end,
             keys: vec![at(start), at(end)],
+            shape: None,
         }
     }
 
@@ -1178,6 +1182,7 @@ mod tests {
                 start: original.t,
                 end: original.t + 0.5,
                 keys: vec![original],
+                shape: None,
             };
             let rounded = round_region(region.clone());
             let key = rounded.keys[0];

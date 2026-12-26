@@ -639,6 +639,13 @@ impl Scan {
                 None => Vec::new(),
             };
             faces.update(time, &luma, flow, found);
+            if let Some((rgb, partial)) = &mut rgb {
+                faces.outline(time, rgb, |rgb, part| {
+                    if *partial {
+                        frames::fill_rgb(&video, rgb, &[part]);
+                    }
+                });
+            }
             stats.faces += started.elapsed();
         }
         let Some(model) = &mut model.text else {
@@ -1386,6 +1393,7 @@ impl Scan {
                         start,
                         end,
                         keys: simplify_keys(keys, 0.5 / w, 0.5 / h),
+                        shape: None,
                     });
                     keys.clear();
                 };
@@ -1569,6 +1577,7 @@ impl Scan {
                 start,
                 end,
                 keys: simplify_keys(keys, 0.5 / w, 0.5 / h),
+                shape: None,
             });
             keys.clear();
         };
@@ -2426,6 +2435,7 @@ mod tests {
                 w: 0.2,
                 h: 0.04,
             }],
+            shape: None,
         };
         let mut regions = vec![
             region(0.0, 0.5, 0.2),

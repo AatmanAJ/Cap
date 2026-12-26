@@ -13,6 +13,7 @@ pub mod image;
 pub mod model;
 pub mod motion;
 mod names;
+mod outline;
 mod reread;
 mod scan;
 mod wdet;

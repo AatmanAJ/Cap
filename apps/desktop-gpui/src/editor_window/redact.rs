@@ -769,7 +769,34 @@ impl EditorWindow {
                 category_row(category, count, cx).into_any_element()
             })
             .collect::<Vec<_>>();
-        let style = config.style;
+        let style_control = |id: &'static str,
+                             style: RedactStyle,
+                             of: fn(&mut AutoRedactConfiguration) -> &mut RedactStyle,
+                             cx: &mut Context<Self>| {
+            ui::SegmentedControl::editor(
+                &theme,
+                id,
+                vec![
+                    ui::SegmentOption::new(
+                        tr::editor::redact::style_pixelate(),
+                        style == RedactStyle::Pixelate,
+                    ),
+                    ui::SegmentOption::new(
+                        tr::editor::redact::style_blur(),
+                        style == RedactStyle::Blur,
+                    ),
+                ],
+            )
+            .fill()
+            .on_select(cx.listener(move |this, choice: &usize, window, cx| {
+                let style = if *choice == 1 {
+                    RedactStyle::Blur
+                } else {
+                    RedactStyle::Pixelate
+                };
+                this.set_redact_style(of, style, window, cx);
+            }))
+        };
         let card = div()
             .id("redact-card")
             .w(px(CARD_WIDTH))
@@ -845,31 +872,27 @@ impl EditorWindow {
             )
             .child(div().flex().flex_col().gap(px(1.)).children(rows))
             .child(div().h(px(1.)).bg(Hsla::from(editor.line)))
-            .child(
-                ui::SegmentedControl::editor(
-                    &theme,
-                    "redact-style",
-                    vec![
-                        ui::SegmentOption::new(
-                            tr::editor::redact::style_pixelate(),
-                            style == RedactStyle::Pixelate,
-                        ),
-                        ui::SegmentOption::new(
-                            tr::editor::redact::style_blur(),
-                            style == RedactStyle::Blur,
-                        ),
-                    ],
+            .child(style_control(
+                "redact-style",
+                config.style,
+                |config| &mut config.style,
+                cx,
+            ))
+            .when(config.has_category(RedactCategory::Face), |card| {
+                card.child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(Hsla::from(editor.text_2))
+                        .child(category_label(RedactCategory::Face)),
                 )
-                .fill()
-                .on_select(cx.listener(|this, choice: &usize, window, cx| {
-                    let style = if *choice == 1 {
-                        RedactStyle::Blur
-                    } else {
-                        RedactStyle::Pixelate
-                    };
-                    this.set_redact_style(style, window, cx);
-                })),
-            );
+                .child(style_control(
+                    "redact-face-style",
+                    config.face_style,
+                    |config| &mut config.face_style,
+                    cx,
+                ))
+            });
         Some(
             gpui::anchored()
                 .anchor(gpui::Anchor::TopRight)
@@ -937,14 +960,16 @@ impl EditorWindow {
 
     pub(crate) fn set_redact_style(
         &mut self,
+        of: fn(&mut AutoRedactConfiguration) -> &mut RedactStyle,
         style: RedactStyle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.edit_redact(
             |config| {
-                let changed = config.style != style;
-                config.style = style;
+                let current = of(config);
+                let changed = *current != style;
+                *current = style;
                 changed
             },
             window,
@@ -1625,6 +1650,7 @@ mod tests {
                 w: 0.1,
                 h: 0.02,
             }],
+            shape: None,
         };
         (start, end, region)
     }

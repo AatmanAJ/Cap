@@ -182,6 +182,21 @@ impl Flow {
         flow
     }
 
+    /// Where each move of the page would take `rect`.
+    pub fn ways(&self, rect: Rect) -> impl Iterator<Item = Step> + '_ {
+        let moves = self.moves.iter().enumerate().skip(1);
+        moves
+            .map(move |(way, m)| Step {
+                rect: rect.translate(m.by.0 as f32, m.by.1 as f32),
+                pane: Some(m.pane),
+                way,
+            })
+            .filter(|step| {
+                step.pane
+                    .is_some_and(|pane| step.rect.intersection(&pane) > 0.)
+            })
+    }
+
     /// Whether most of what changed is something new, not something that moved.
     pub fn brings_new(&self) -> bool {
         let changed = self.cells.iter().flatten().filter(|cell| **cell & 1 == 0);
