@@ -816,13 +816,15 @@ impl EditorWindow {
                     .text_color(Hsla::from(editor.text_2))
                     .child(tr::editor::redact::body()),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(Hsla::from(editor.text_1))
-                    .child(tr::editor::redact::review()),
-            )
+            .when(config.has_category(RedactCategory::Face), |card| {
+                card.child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(Hsla::from(editor.text_1))
+                        .child(tr::editor::redact::review()),
+                )
+            })
             .children(status)
             .when(on && text_unavailable, |card| {
                 card.child(
